@@ -1,0 +1,164 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'muted', 'sfxVolume', 'musicVolume', 'lofiEnabled',
+          'lofiTrackIndex', 'cameraDistance', 'lookSensitivity',
+          'buildingCutaway', 'showObjectives', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'muted', 'sfxVolume', 'musicVolume', 'lofiEnabled',
+          'lofiTrackIndex', 'cameraDistance', 'lookSensitivity',
+          'buildingCutaway', 'showObjectives', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.muted is bool
+        && data.sfxVolume is number && data.sfxVolume >= 0 && data.sfxVolume <= 1
+        && data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1
+        && data.lofiEnabled is bool
+        && data.lofiTrackIndex is number && data.lofiTrackIndex >= 0 && data.lofiTrackIndex <= 20
+        && data.cameraDistance is number && data.cameraDistance >= 0.5 && data.cameraDistance <= 2.0
+        && data.lookSensitivity is number && data.lookSensitivity >= 0.2 && data.lookSensitivity <= 3.0
+        && data.buildingCutaway is bool
+        && data.showObjectives is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSaveSlot(data, userId, saveId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'savedAt', 'day', 'facilityTier',
+          'balanceLTC', 'heat', 'gameState', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'savedAt', 'day', 'facilityTier',
+          'balanceLTC', 'heat', 'gameState', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == saveId && isValidId(data.id)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.savedAt is string && data.savedAt.size() >= 10 && data.savedAt.size() <= 64
+        && data.day is number && data.day >= 1 && data.day <= 100000
+        && data.facilityTier in ['basement', 'studio', 'warehouse', 'bunker']
+        && data.balanceLTC is number && data.balanceLTC >= 0 && data.balanceLTC <= 1000000
+        && data.heat is number && data.heat >= 0 && data.heat <= 100
+        && data.gameState is map
+        && data.gameState.keys().hasAll(['version', 'day', 'facilityTier', 'balanceLTC', 'growSlots', 'inventory'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && prefId == 'settings' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && prefId == 'settings'
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidPreferences(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && prefId == 'settings'
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidPreferences(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'muted', 'sfxVolume', 'musicVolume', 'lofiEnabled',
+            'lofiTrackIndex', 'cameraDistance', 'lookSensitivity',
+            'buildingCutaway', 'showObjectives', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /saves/{saveId} {
+        allow get: if isValidId(userId) && isValidId(saveId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(saveId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidSaveSlot(incoming(), userId, saveId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(saveId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidSaveSlot(incoming(), userId, saveId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'savedAt', 'day', 'facilityTier', 'balanceLTC', 'heat', 'gameState', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(saveId) && isVerifiedUser() && isOwner(userId);
+      }
+    }
+  }
+}

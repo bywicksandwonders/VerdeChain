@@ -1,0 +1,2634 @@
+import { loadSavedAppearance, sanitizeAppearance } from '../data/appearance';
+import {
+  BASE_PRICES_LTC,
+  BUILDING_RENOVATIONS,
+  CITY_BUSINESSES,
+  CITY_UPGRADES,
+  DISTRIBUTORS,
+  EMPLOYEES,
+  FACILITY_ORDER,
+  FACILITY_TIERS,
+  INITIAL_ECONOMY_SECTORS,
+  STRAINS,
+  SUPPLY_ITEMS,
+  UPGRADE_CATALOG,
+} from '../data/catalog';
+import { POLICE_PATROLS } from '../data/cityMap';
+import {
+  ActiveOrder,
+  CityBusinessId,
+  CityUpgradeId,
+  EconomySectorId,
+  ElectrumTx,
+  FacilitySiteState,
+  FacilityTierId,
+  FacilityUpgrades,
+  GameState,
+  GrowSlot,
+  GrowTool,
+  OwnedBusinessState,
+  PlantStage,
+  StrainId,
+  SupplyPreferences,
+  TxCategory,
+} from '../types/game';
+
+function makeTxId(): string {
+  const chars = '0123456789abcdef';
+  let out = '';
+  for (let i = 0; i < 64; i++) {
+    out += chars[Math.floor(Math.random() * 16)];
+  }
+  return out;
+}
+
+function makeLtcAddress(seedPrefix = 'ltc1q'): string {
+  const chars = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  let out = seedPrefix;
+  for (let i = 0; i < 34; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export function createEmptySlots(count: number, starterPot = false): GrowSlot[] {
+  return Array.from({ length: count }, (_, index) => ({
+    index,
+    stage: starterPot && index === 0 ? 'pot' : 'empty',
+    strainId: null,
+    water: 0,
+    growth: 0,
+    qualityScore: 1.0,
+  }));
+}
+
+export function createDefaultUpgrades(): FacilityUpgrades {
+  return {
+    lighting: 'cfl',
+    climate: 'none',
+    irrigation: 'manual',
+    co2Tank: false,
+    mylarWalls: false,
+    nutrientInjector: false,
+    smartHygrometer: false,
+    dryingRackLevel: 1,
+    trimStationLevel: 1,
+    curingJars: false,
+    rosinPress: false,
+    infusionKitchen: false,
+  };
+}
+
+export function createSiteState(
+  siteId: FacilityTierId,
+  unlocked: boolean,
+  starterPot = false
+): FacilitySiteState {
+  const tier = FACILITY_TIERS[siteId];
+  const spawnZ = (tier.roomDepth + 2) / 2 - 1.25;
+  return {
+    siteId,
+    unlocked,
+    growSlots: createEmptySlots(tier.maxGrowSlots, starterPot),
+    upgrades: createDefaultUpgrades(),
+    processingBatches: [],
+    employees: [],
+    interiorPos: { x: 0, z: spawnZ },
+  };
+}
+
+export function createDefaultSites(
+  activeTier: FacilityTierId = 'basement'
+): Record<FacilityTierId, FacilitySiteState> {
+  return {
+    basement: createSiteState('basement', true, activeTier === 'basement'),
+    studio: createSiteState('studio', activeTier === 'studio', false),
+    warehouse: createSiteState('warehouse', activeTier === 'warehouse', false),
+    bunker: createSiteState('bunker', activeTier === 'bunker', false),
+  };
+}
+
+export function createDefaultOwnedBusinesses(): Record<CityBusinessId, OwnedBusinessState> {
+  return {
+    biz_bodega: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_laundromat: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_auto: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_diner: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_lounge: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_records: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_courier: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_pharmacy: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_bakery: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+  };
+}
+
+export function createDefaultCityUpgrades(): Record<CityUpgradeId, boolean> {
+  return {
+    streetlights: false,
+    repavedRoads: false,
+    greenwayPark: false,
+    transitShelters: false,
+    publicSchool: false,
+    fireStation: false,
+    policeStation: false,
+    communityHospital: false,
+    newApartments: false,
+  };
+}
+
+export function createDefaultBuildingUpgrades(): Record<string, number> {
+  return {
+    b_sw_1: 0,
+    b_sw_4: 0,
+    b_nw_4: 0,
+    b_ne_1: 0,
+    b_se_1: 0,
+  };
+}
+
+export function createDefaultSupplyPreferences(
+  selectedSeed: StrainId = 'northern_brick'
+): SupplyPreferences {
+  return {
+    autoRestockEnabled: true,
+    lastPotBatchQty: 2,
+    lastSoilBatchQty: 4,
+    lastSeedStrainId: selectedSeed,
+    lastSeedBatchQty: 4,
+    totalAutoSpentLTC: 0,
+    lastAutoRestockLabel: null,
+    autoRestockCooldown: 0,
+  };
+}
+
+export function syncActiveSiteToRoot(state: GameState): GameState {
+  const siteId = state.activeSiteId || state.facilityTier || 'basement';
+  const site = state.sites?.[siteId];
+  if (!site) return state;
+  return {
+    ...state,
+    activeSiteId: siteId,
+    facilityTier: siteId,
+    growSlots: site.growSlots,
+    upgrades: site.upgrades,
+    processingBatches: site.processingBatches,
+    employees: site.employees,
+    interiorPos: site.interiorPos,
+  };
+}
+
+export function updateSiteAndSync(
+  state: GameState,
+  siteId: FacilityTierId,
+  updater: (site: FacilitySiteState) => FacilitySiteState
+): GameState {
+  const curSite = state.sites[siteId] || createSiteState(siteId, true, false);
+  const updated = updater(curSite);
+  const nextSites = {
+    ...state.sites,
+    [siteId]: updated,
+  };
+  return syncActiveSiteToRoot({
+    ...state,
+    sites: nextSites,
+  });
+}
+
+export function getUnlockedSites(state: GameState): FacilitySiteState[] {
+  if (!state.sites) return [];
+  return FACILITY_ORDER.map((id) => state.sites[id]).filter(
+    (s): s is FacilitySiteState => Boolean(s && s.unlocked)
+  );
+}
+
+export function getHighestUnlockedTierIndex(state: GameState): number {
+  const unlocked = getUnlockedSites(state);
+  if (unlocked.length === 0) return FACILITY_ORDER.indexOf(state.facilityTier);
+  return Math.max(...unlocked.map((s) => FACILITY_ORDER.indexOf(s.siteId)));
+}
+
+export function hasAnyUpgradeAcrossEmpire(
+  state: GameState,
+  pred: (u: FacilityUpgrades) => boolean
+): boolean {
+  const sites = getUnlockedSites(state);
+  if (sites.length === 0) return pred(state.upgrades);
+  return sites.some((s) => pred(s.upgrades));
+}
+
+export function hydrateGameState(raw: GameState): GameState {
+  const defaultBiz = createDefaultOwnedBusinesses();
+  const defaultUpgrades = createDefaultCityUpgrades();
+  const defaultPrefs = createDefaultSupplyPreferences(raw.selectedSeed || 'northern_brick');
+  const activeId: FacilityTierId = raw.activeSiteId || raw.facilityTier || 'basement';
+
+  const baseSites = createDefaultSites(activeId);
+  const hydratedSites = { ...baseSites };
+
+  if (raw.sites) {
+    for (const id of FACILITY_ORDER) {
+      const existing = raw.sites[id];
+      const fallback = baseSites[id];
+      if (existing) {
+        hydratedSites[id] = {
+          siteId: id,
+          unlocked: id === 'basement' ? true : Boolean(existing.unlocked),
+          growSlots: existing.growSlots?.length ? existing.growSlots : fallback.growSlots,
+          upgrades: { ...createDefaultUpgrades(), ...(existing.upgrades || {}) },
+          processingBatches: existing.processingBatches || [],
+          employees: existing.employees || [],
+          interiorPos: existing.interiorPos || fallback.interiorPos,
+        };
+      }
+    }
+  } else {
+    // Legacy single-site save migration: preserve active site's slots, upgrades, batches & crew
+    hydratedSites[activeId] = {
+      siteId: activeId,
+      unlocked: true,
+      growSlots: raw.growSlots?.length
+        ? raw.growSlots
+        : createEmptySlots(FACILITY_TIERS[activeId].maxGrowSlots, activeId === 'basement'),
+      upgrades: { ...createDefaultUpgrades(), ...(raw.upgrades || {}) },
+      processingBatches: raw.processingBatches || [],
+      employees: raw.employees || [],
+      interiorPos: raw.interiorPos || { x: 0, z: 2.3 },
+    };
+  }
+
+  const hydrated: GameState = {
+    ...raw,
+    activeZone: raw.activeZone || 'city',
+    cityPos: raw.cityPos || { x: -14.2, z: 5.5 },
+    interiorPos: hydratedSites[activeId].interiorPos,
+    activeSiteId: activeId,
+    facilityTier: activeId,
+    sites: hydratedSites,
+    appearance: sanitizeAppearance(raw.appearance),
+    pnl: {
+      revenueLTC: raw.pnl?.revenueLTC ?? 0,
+      businessRevenueLTC: raw.pnl?.businessRevenueLTC ?? 0,
+      seedSoilCostLTC: raw.pnl?.seedSoilCostLTC ?? 0,
+      upgradesCostLTC: raw.pnl?.upgradesCostLTC ?? 0,
+      rentCostLTC: raw.pnl?.rentCostLTC ?? 0,
+      wagesCostLTC: raw.pnl?.wagesCostLTC ?? 0,
+      bribesCostLTC: raw.pnl?.bribesCostLTC ?? 0,
+      civicInvestedLTC: raw.pnl?.civicInvestedLTC ?? 0,
+      networkFeesLTC: raw.pnl?.networkFeesLTC ?? 0.0001,
+    },
+    ownedBusinesses: {
+      ...defaultBiz,
+      ...(raw.ownedBusinesses || {}),
+    },
+    cityUpgrades: {
+      ...defaultUpgrades,
+      ...(raw.cityUpgrades || {}),
+    },
+    buildingUpgrades: {
+      ...createDefaultBuildingUpgrades(),
+      ...(raw.buildingUpgrades || {}),
+    },
+    copBribes: {
+      ...(raw.copBribes || {}),
+    },
+    supplyPreferences: {
+      ...defaultPrefs,
+      ...(raw.supplyPreferences || {}),
+      lastSeedStrainId:
+        raw.supplyPreferences?.lastSeedStrainId &&
+        STRAINS[raw.supplyPreferences.lastSeedStrainId]
+          ? raw.supplyPreferences.lastSeedStrainId
+          : defaultPrefs.lastSeedStrainId,
+    },
+  };
+
+  return syncActiveSiteToRoot(hydrated);
+}
+
+export function createInitialGameState(): GameState {
+  const starterAddr1 = 'ltc1qverde8x4k9m2p7a0w3n5z6c8y1r4t2u7e9h3k';
+  const starterAddr2 = 'ltc1qvault3m9n2v5c8x0z7l4k6j1h9g3f2d5s8a4q';
+  const starterTxId = makeTxId();
+
+  const initialOrders: ActiveOrder[] = [
+    {
+      id: 'ord_starter_1',
+      distributorId: 'dist_dante',
+      product: 'driedFlower',
+      quantity: 16,
+      payoutLTC: 0.22,
+      expiresDay: 6,
+      heatGain: 4,
+      message:
+        'Yo, got local buyers asking for 16g cured or dried bud. Dropping 0.22 LTC straight to your Electrum address soon as you pack it.',
+    },
+  ];
+
+  const sectors = JSON.parse(JSON.stringify(INITIAL_ECONOMY_SECTORS));
+  sectors.operation.inflowLTC = 1.45;
+
+  const sites = createDefaultSites('basement');
+
+  return {
+    version: 2,
+    day: 1,
+    dayProgress: 0,
+    simSpeed: 1,
+    paused: false,
+    activeZone: 'city',
+    cityPos: { x: -14.2, z: 5.5 },
+    interiorPos: sites.basement.interiorPos,
+    facilityTier: 'basement',
+    activeSiteId: 'basement',
+    sites,
+    lastRentPaidDay: 1,
+    heat: 8,
+    selectedTool: 'auto',
+    selectedSeed: 'northern_brick',
+    appearance: loadSavedAppearance(),
+    growSlots: sites.basement.growSlots,
+    upgrades: sites.basement.upgrades,
+    inventory: {
+      emptyPots: 2,
+      soilBags: 3,
+      seeds: {
+        northern_brick: 4,
+        emerald_kush: 0,
+        silver_haze: 0,
+        violet_diesel: 0,
+        chrono_og: 0,
+      },
+      wetBudGrams: 0,
+      wetBudStrainId: 'northern_brick',
+      wetBudQuality: 1.0,
+      driedFlowerGrams: 0,
+      curedFlowerGrams: 0,
+      trimGrams: 0,
+      oilGrams: 0,
+      ediblesUnits: 0,
+    },
+    processingBatches: sites.basement.processingBatches,
+    employees: sites.basement.employees,
+    activeOrders: initialOrders,
+    distributorTrust: {
+      dist_dante: 15,
+      dist_vespera: 0,
+      dist_harbor: 0,
+      dist_apex: 0,
+    },
+    messages: {
+      dist_dante: [
+        {
+          id: 'msg_init_1',
+          sender: 'Dante "Corner"',
+          body: 'Welcome to the block. Step inside your basement, grow 4 pots, dry the harvest, and ping me when 16g is ready. Zero banks, pure LTC.',
+          day: 1,
+          isPlayer: false,
+        },
+      ],
+      dist_vespera: [
+        {
+          id: 'msg_init_2',
+          sender: 'Vespera Private Club',
+          body: 'We source cured top-shelf batches once you lease the Backroom Lockup alongside your basement.',
+          day: 1,
+          isPlayer: false,
+        },
+      ],
+      dist_harbor: [
+        {
+          id: 'msg_init_3',
+          sender: 'Harbor Syndicate',
+          body: 'Bulk rosin oil contracts open once you add the Suburban Warehouse to your empire.',
+          day: 1,
+          isPlayer: false,
+        },
+      ],
+      dist_apex: [
+        {
+          id: 'msg_init_4',
+          sender: 'Atelier Dispensary Net',
+          body: 'Gourmet infused edibles move at peak margins once you unlock the Hydroponic Bunker.',
+          day: 1,
+          isPlayer: false,
+        },
+      ],
+    },
+    balanceLTC: 1.45,
+    unconfirmedLTC: 0,
+    blockHeight: 2891420,
+    receiveAddresses: [starterAddr1, starterAddr2],
+    utxos: [
+      {
+        id: 'utxo_genesis',
+        address: starterAddr1,
+        amountLTC: 1.45,
+        confirmations: 18,
+        label: 'Initial Self-Custody Stake',
+      },
+    ],
+    transactions: [
+      {
+        txid: starterTxId,
+        day: 1,
+        timestamp: 'Day 1 · 08:00',
+        amountLTC: 1.45,
+        feeLTC: 0.0001,
+        confirmations: 18,
+        blockHeight: 2891402,
+        address: starterAddr1,
+        label: 'Initial Cold-Wallet Transfer (No Bank)',
+        category: 'p2p_receive',
+        downstreamSector: 'operation',
+      },
+    ],
+    economySectors: sectors,
+    rippleLog: [
+      {
+        id: 'rip_init',
+        day: 1,
+        sourceTxLabel: 'Self-Custody Treasury Ready',
+        amountLTC: 1.45,
+        path: ['Cold Storage', 'Electrum-LTC Node', 'Local Operation'],
+        summary:
+          '1.4500 LTC loaded directly into your local SPV wallet. Reinvest into supplies, grow sites, storefronts, and rebuilding the slum.',
+      },
+    ],
+    streetDemandMultiplier: 1.0,
+    pnl: {
+      revenueLTC: 0,
+      businessRevenueLTC: 0,
+      seedSoilCostLTC: 0,
+      upgradesCostLTC: 0,
+      rentCostLTC: 0,
+      wagesCostLTC: 0,
+      bribesCostLTC: 0,
+      civicInvestedLTC: 0,
+      networkFeesLTC: 0.0001,
+    },
+    ownedBusinesses: createDefaultOwnedBusinesses(),
+    cityUpgrades: createDefaultCityUpgrades(),
+    buildingUpgrades: createDefaultBuildingUpgrades(),
+    copBribes: {},
+    supplyPreferences: createDefaultSupplyPreferences('northern_brick'),
+    raid: {
+      active: false,
+      reason: '',
+      bribeCostLTC: 0,
+      heatAtRaid: 0,
+    },
+    isArrested: false,
+    arrestReason: '',
+    lastSavedLabel: null,
+  };
+}
+
+export function getGrowthModifiers(state: GameState, upgradesOverride?: FacilityUpgrades) {
+  let speedBonus = 0;
+  let yieldBonus = 0;
+  let heatDelta = 0;
+
+  const upgrades = upgradesOverride || state.upgrades;
+
+  if (upgrades.lighting === 'hps') {
+    speedBonus += 0.25;
+    yieldBonus += 0.25;
+    heatDelta += 6;
+  } else if (upgrades.lighting === 'led') {
+    speedBonus += 0.45;
+    yieldBonus += 0.45;
+    heatDelta -= 8;
+  } else if (upgrades.lighting === 'led_uvb') {
+    speedBonus += 0.6;
+    yieldBonus += 0.7;
+    heatDelta -= 10;
+  }
+
+  if (upgrades.climate === 'box_fan') {
+    speedBonus += 0.08;
+    yieldBonus += 0.05;
+    heatDelta -= 4;
+  } else if (upgrades.climate === 'oscillating') {
+    speedBonus += 0.14;
+    yieldBonus += 0.12;
+    heatDelta -= 8;
+  } else if (upgrades.climate === 'carbon') {
+    speedBonus += 0.18;
+    yieldBonus += 0.15;
+    heatDelta -= 22;
+  } else if (upgrades.climate === 'hepa_silent') {
+    speedBonus += 0.25;
+    yieldBonus += 0.22;
+    heatDelta -= 34;
+  }
+
+  if (upgrades.irrigation === 'drip') {
+    speedBonus += 0.15;
+    yieldBonus += 0.1;
+    heatDelta += 1;
+  } else if (upgrades.irrigation === 'hydro') {
+    speedBonus += 0.35;
+    yieldBonus += 0.3;
+    heatDelta -= 2;
+  }
+
+  if (upgrades.mylarWalls) {
+    speedBonus += 0.1;
+    yieldBonus += 0.18;
+    heatDelta -= 3;
+  }
+  if (upgrades.co2Tank) {
+    speedBonus += 0.28;
+    yieldBonus += 0.32;
+    heatDelta += 2;
+  }
+  if (upgrades.nutrientInjector) {
+    speedBonus += 0.15;
+    yieldBonus += 0.25;
+  }
+  if (upgrades.smartHygrometer) {
+    speedBonus += 0.12;
+    yieldBonus += 0.12;
+    heatDelta -= 5;
+  }
+
+  return {
+    speedMult: 1 + speedBonus,
+    yieldMult: 1 + yieldBonus,
+    heatDelta,
+  };
+}
+
+export function getCityCivicModifiers(state: GameState) {
+  let ownedCount = 0;
+  let businessLevelsTotal = 0;
+  let dailyProfitLTC = 0;
+  let dailySpilloverLTC = 0;
+  let demandBonus = 0;
+  let stealthBonus = 0;
+  let jobsFunded = 0;
+  let cumulativeSpilloverLTC = 0;
+  let totalBaselineLocalDailyLTC = 0;
+  let totalBaselineJobs = 0;
+
+  const owned = state.ownedBusinesses || createDefaultOwnedBusinesses();
+  for (const def of CITY_BUSINESSES) {
+    totalBaselineLocalDailyLTC += def.baselineLocalRevenueLTC;
+    totalBaselineJobs += def.baselineJobs;
+    const st = owned[def.id];
+    if (st && st.level > 0) {
+      const idx = Math.min(2, Math.max(0, st.level - 1));
+      ownedCount += 1;
+      businessLevelsTotal += st.level;
+      dailyProfitLTC += def.dailyNetProfitLTC[idx];
+      dailySpilloverLTC += def.dailyLocalSpilloverLTC[idx];
+      demandBonus += def.demandBonus[idx];
+      stealthBonus += def.stealthBonus[idx];
+      jobsFunded += def.jobsSupported[idx];
+      cumulativeSpilloverLTC += st.totalSpilloverLTC;
+    }
+  }
+
+  let districtUpgradesCount = 0;
+  let districtVitality = 0;
+  const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
+  for (const u of CITY_UPGRADES) {
+    if (upgrades[u.id]) {
+      districtUpgradesCount += 1;
+      districtVitality += u.vitalityBoost;
+      demandBonus += u.demandBonus;
+      stealthBonus += u.stealthBonus;
+      jobsFunded += u.jobsSupported;
+    }
+  }
+
+  let buildingLevelsTotal = 0;
+  let buildingDailyRentLTC = 0;
+  const bUpgrades = state.buildingUpgrades || createDefaultBuildingUpgrades();
+  for (const bDef of BUILDING_RENOVATIONS) {
+    const lvl = bUpgrades[bDef.buildingId] ?? 0;
+    if (lvl > 0) {
+      const idx = Math.min(2, Math.max(0, lvl - 1));
+      buildingLevelsTotal += lvl;
+      buildingDailyRentLTC += bDef.dailyRentLTC[idx];
+      dailyProfitLTC += bDef.dailyRentLTC[idx];
+      dailySpilloverLTC += +(bDef.dailyRentLTC[idx] * 0.7).toFixed(3);
+      stealthBonus += bDef.stealthBonus[idx];
+      jobsFunded += bDef.jobsSupported[idx];
+      demandBonus += 0.02 * lvl;
+    }
+  }
+
+  const fireHeatRelief = upgrades.fireStation ? 12 : 0;
+  const precinctCover = upgrades.policeStation ? 10 : 0;
+  const civicMitigation = +(stealthBonus * 0.5 + fireHeatRelief + precinctCover).toFixed(1);
+
+  const pnl = state.pnl;
+  const directSpendStimulusLTC =
+    pnl.seedSoilCostLTC +
+    pnl.upgradesCostLTC +
+    pnl.rentCostLTC +
+    pnl.wagesCostLTC +
+    pnl.bribesCostLTC +
+    (pnl.civicInvestedLTC ?? 0);
+  const totalStimulatedLTC = +(directSpendStimulusLTC + cumulativeSpilloverLTC).toFixed(4);
+
+  const maxLevels = CITY_BUSINESSES.length * 3 + BUILDING_RENOVATIONS.length * 3;
+  const bizPct =
+    maxLevels > 0 ? ((businessLevelsTotal + buildingLevelsTotal) / maxLevels) * 40 : 0;
+  const civicPct = CITY_UPGRADES.length > 0 ? (districtUpgradesCount / CITY_UPGRADES.length) * 60 : 0;
+  const slumTransformationPct = Math.min(100, Math.round(bizPct + civicPct));
+
+  const vitalityScore = Math.min(
+    100,
+    Math.round(
+      24 +
+        slumTransformationPct * 0.62 +
+        Math.min(14, districtVitality * 0.1 + totalStimulatedLTC * 0.4)
+    )
+  );
+
+  // Greater city daily output comparison (plain-English economic share telemetry)
+  const unlockedSites = getUnlockedSites(state);
+  const dailyRentOutflow = unlockedSites.reduce(
+    (sum, s) => sum + FACILITY_TIERS[s.siteId].rentPerDayLTC,
+    0
+  );
+  const dailyWagesOutflow = unlockedSites.reduce(
+    (sum, s) =>
+      sum +
+      s.employees.reduce((w, emp) => {
+        const def = EMPLOYEES.find((e) => e.id === emp.defId);
+        return w + (def ? def.wagePerDayLTC : 0);
+      }, 0),
+    0
+  );
+  const avgDailyOpsSpend =
+    state.day > 0
+      ? (pnl.seedSoilCostLTC + pnl.upgradesCostLTC + (pnl.civicInvestedLTC ?? 0)) /
+        Math.max(1, state.day)
+      : 0;
+  const enterpriseDailyStimulusLTC = +(
+    dailyRentOutflow +
+    dailyWagesOutflow +
+    dailySpilloverLTC +
+    avgDailyOpsSpend
+  ).toFixed(3);
+  const baselineDistrictDailyLTC = +(totalBaselineLocalDailyLTC * 1.45).toFixed(2);
+  const greaterDistrictDailyLTC = +(
+    baselineDistrictDailyLTC +
+    enterpriseDailyStimulusLTC +
+    dailyProfitLTC
+  ).toFixed(2);
+  const enterpriseSharePct = Math.min(
+    95,
+    Math.round(
+      ((enterpriseDailyStimulusLTC + dailyProfitLTC) / Math.max(0.1, greaterDistrictDailyLTC)) * 100
+    )
+  );
+
+  return {
+    ownedCount,
+    businessLevelsTotal,
+    districtUpgradesCount,
+    dailyProfitLTC: +dailyProfitLTC.toFixed(4),
+    dailySpilloverLTC: +dailySpilloverLTC.toFixed(4),
+    demandBonus: +demandBonus.toFixed(3),
+    stealthBonus,
+    civicMitigation,
+    fireHeatRelief,
+    precinctCover,
+    jobsFunded,
+    totalBaselineJobs,
+    totalBaselineLocalDailyLTC: +totalBaselineLocalDailyLTC.toFixed(2),
+    directSpendStimulusLTC: +directSpendStimulusLTC.toFixed(4),
+    cumulativeSpilloverLTC: +cumulativeSpilloverLTC.toFixed(4),
+    totalStimulatedLTC,
+    slumTransformationPct,
+    vitalityScore,
+    enterpriseDailyStimulusLTC,
+    baselineDistrictDailyLTC,
+    greaterDistrictDailyLTC,
+    enterpriseSharePct,
+    dailyRentOutflow: +dailyRentOutflow.toFixed(3),
+    dailyWagesOutflow: +dailyWagesOutflow.toFixed(3),
+  };
+}
+
+export function getHeatBreakdown(state: GameState) {
+  const civic = getCityCivicModifiers(state);
+  const sites = getUnlockedSites(state);
+  const activeSites = sites.length > 0 ? sites : [createSiteState(state.facilityTier, true, false)];
+
+  let activePlants = 0;
+  let scentHeat = 0;
+  let staffHeat = 0;
+  let hardwareDelta = 0;
+  let facilityMitigation = 0;
+
+  for (const site of activeSites) {
+    const mods = getGrowthModifiers(state, site.upgrades);
+    hardwareDelta += mods.heatDelta;
+    facilityMitigation += FACILITY_TIERS[site.siteId].baseStealth * 0.38;
+
+    for (const s of site.growSlots) {
+      if (
+        s.strainId &&
+        (s.stage === 'seedling' ||
+          s.stage === 'veg' ||
+          s.stage === 'flowering' ||
+          s.stage === 'ready')
+      ) {
+        activePlants += 1;
+        scentHeat += STRAINS[s.strainId].scentHeat;
+      }
+    }
+
+    for (const emp of site.employees) {
+      const def = EMPLOYEES.find((e) => e.id === emp.defId);
+      if (def) staffHeat += def.plantCap * 0.65 * def.stealthFactor;
+    }
+  }
+
+  const targetHeat = Math.max(
+    4,
+    scentHeat +
+      staffHeat +
+      activePlants * 1.1 +
+      hardwareDelta -
+      facilityMitigation -
+      civic.civicMitigation
+  );
+  return {
+    activePlants,
+    scentHeat: +scentHeat.toFixed(1),
+    staffHeat: +staffHeat.toFixed(1),
+    hardwareDelta: +hardwareDelta.toFixed(1),
+    facilityMitigation: +facilityMitigation.toFixed(1),
+    civicMitigation: civic.civicMitigation,
+    targetHeat: Math.round(Math.min(100, targetHeat)),
+  };
+}
+
+function applyEconomyRipple(
+  state: GameState,
+  amountLTC: number,
+  sector: EconomySectorId,
+  label: string,
+  isIncoming: boolean,
+  category?: TxCategory
+): Pick<GameState, 'economySectors' | 'rippleLog' | 'streetDemandMultiplier'> {
+  const sectors = { ...state.economySectors };
+  const abs = Math.abs(amountLTC);
+  const civic = getCityCivicModifiers(state);
+  const demandFloor = +(0.88 + civic.demandBonus).toFixed(3);
+  const demandCeil = +(1.48 + civic.demandBonus).toFixed(3);
+
+  const cloneSector = (id: EconomySectorId) => ({ ...sectors[id] });
+
+  if (isIncoming && category === 'business') {
+    const op = cloneSector('operation');
+    const nb = cloneSector('neighborhood');
+    op.inflowLTC = +(op.inflowLTC + abs).toFixed(4);
+    op.vitalityIndex = Math.min(100, +(op.vitalityIndex + abs * 2.0).toFixed(1));
+    nb.outflowLTC = +(nb.outflowLTC + abs).toFixed(4);
+    sectors.operation = op;
+    sectors.neighborhood = nb;
+
+    const ripple = {
+      id: `rip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      day: state.day,
+      sourceTxLabel: label,
+      amountLTC: +abs.toFixed(4),
+      path: ['District Customers', 'Your City Storefronts', 'Your Electrum-LTC Node'],
+      summary: `${abs.toFixed(3)} LTC net daily profit settled from your city storefronts while local payrolls kept cash circulating.`,
+    };
+
+    return {
+      economySectors: sectors,
+      rippleLog: [ripple, ...state.rippleLog].slice(0, 28),
+      streetDemandMultiplier: Math.max(
+        demandFloor,
+        Math.min(demandCeil, state.streetDemandMultiplier)
+      ),
+    };
+  }
+
+  if (isIncoming) {
+    const op = cloneSector('operation');
+    const street = cloneSector('street_demand');
+    op.inflowLTC = +(op.inflowLTC + abs).toFixed(4);
+    op.vitalityIndex = Math.min(100, +(op.vitalityIndex + abs * 2.5).toFixed(1));
+    street.outflowLTC = +(street.outflowLTC + abs).toFixed(4);
+    sectors.operation = op;
+    sectors.street_demand = street;
+
+    const ripple = {
+      id: `rip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      day: state.day,
+      sourceTxLabel: label,
+      amountLTC: +abs.toFixed(4),
+      path: ['Street Buyers', 'Distributor Escrow', 'Your Electrum-LTC Node'],
+      summary: `${abs.toFixed(3)} LTC settled directly peer-to-peer into your wallet.`,
+    };
+
+    return {
+      economySectors: sectors,
+      rippleLog: [ripple, ...state.rippleLog].slice(0, 28),
+      streetDemandMultiplier: Math.max(
+        demandFloor,
+        +(state.streetDemandMultiplier - abs * 0.012).toFixed(3)
+      ),
+    };
+  }
+
+  const op = cloneSector('operation');
+  op.outflowLTC = +(op.outflowLTC + abs).toFixed(4);
+  sectors.operation = op;
+
+  const target = cloneSector(sector);
+  target.inflowLTC = +(target.inflowLTC + abs).toFixed(4);
+  target.vitalityIndex = Math.min(100, +(target.vitalityIndex + abs * 4.2).toFixed(1));
+  sectors[sector] = target;
+
+  const toNeighborhood = +(abs * 0.42).toFixed(4);
+  const toUtilities = +(abs * 0.18).toFixed(4);
+  const backToStreet = +(abs * 0.24).toFixed(4);
+
+  if (sector !== 'neighborhood') {
+    const nb = cloneSector('neighborhood');
+    nb.inflowLTC = +(nb.inflowLTC + toNeighborhood).toFixed(4);
+    nb.vitalityIndex = Math.min(100, +(nb.vitalityIndex + toNeighborhood * 3.5).toFixed(1));
+    sectors.neighborhood = nb;
+  }
+
+  if (sector !== 'utilities') {
+    const ut = cloneSector('utilities');
+    ut.inflowLTC = +(ut.inflowLTC + toUtilities).toFixed(4);
+    ut.vitalityIndex = Math.min(100, +(ut.vitalityIndex + toUtilities * 2.5).toFixed(1));
+    sectors.utilities = ut;
+  }
+
+  const street = cloneSector('street_demand');
+  street.inflowLTC = +(street.inflowLTC + backToStreet).toFixed(4);
+  street.vitalityIndex = Math.min(100, +(street.vitalityIndex + backToStreet * 4.0).toFixed(1));
+  sectors.street_demand = street;
+
+  const path =
+    sector === 'enforcement'
+      ? ['Your Wallet', 'Precinct Backchannel', 'Local Diners & Gear', 'Street Demand']
+      : [
+          'Your Wallet',
+          sectors[sector].name,
+          'Local Wages & Rent',
+          'Street Retail Demand',
+        ];
+
+  const ripple = {
+    id: `rip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    day: state.day,
+    sourceTxLabel: label,
+    amountLTC: +abs.toFixed(4),
+    path,
+    summary: `Paid ${abs.toFixed(3)} LTC to ${sectors[sector].name} -> ~${toNeighborhood.toFixed(3)} LTC flowed into local wages/rent -> ~${backToStreet.toFixed(3)} LTC returned as local consumer demand.`,
+  };
+
+  return {
+    economySectors: sectors,
+    rippleLog: [ripple, ...state.rippleLog].slice(0, 28),
+    streetDemandMultiplier: Math.min(
+      demandCeil,
+      +(state.streetDemandMultiplier + abs * 0.025).toFixed(3)
+    ),
+  };
+}
+
+export function recordTransaction(
+  state: GameState,
+  opts: {
+    amountLTC: number;
+    feeLTC?: number;
+    address?: string;
+    label: string;
+    category: TxCategory;
+    sector: EconomySectorId;
+  }
+): GameState {
+  const fee = opts.feeLTC ?? 0.0002;
+  const isIncoming = opts.amountLTC >= 0;
+  const netDelta = isIncoming ? opts.amountLTC : opts.amountLTC - fee;
+  const newBalance = Math.max(0, +(state.balanceLTC + netDelta).toFixed(5));
+  const hour = String(Math.floor((state.dayProgress / 100) * 24)).padStart(2, '0');
+  const min = String(Math.floor((state.dayProgress * 14.4) % 60)).padStart(2, '0');
+
+  const tx: ElectrumTx = {
+    txid: makeTxId(),
+    day: state.day,
+    timestamp: `Day ${state.day} · ${hour}:${min}`,
+    amountLTC: +opts.amountLTC.toFixed(5),
+    feeLTC: isIncoming ? 0 : fee,
+    confirmations: 1,
+    blockHeight: state.blockHeight + 1,
+    address: opts.address || makeLtcAddress(),
+    label: opts.label,
+    category: opts.category,
+    downstreamSector: opts.sector,
+  };
+
+  const pnl = { ...state.pnl };
+  if (isIncoming && opts.category === 'sale') {
+    pnl.revenueLTC = +(pnl.revenueLTC + opts.amountLTC).toFixed(4);
+  } else if (isIncoming && opts.category === 'business') {
+    pnl.businessRevenueLTC = +((pnl.businessRevenueLTC ?? 0) + opts.amountLTC).toFixed(4);
+  } else if (!isIncoming) {
+    const abs = Math.abs(opts.amountLTC);
+    if (opts.category === 'supplies') pnl.seedSoilCostLTC = +(pnl.seedSoilCostLTC + abs).toFixed(4);
+    if (opts.category === 'upgrade') pnl.upgradesCostLTC = +(pnl.upgradesCostLTC + abs).toFixed(4);
+    if (opts.category === 'rent') pnl.rentCostLTC = +(pnl.rentCostLTC + abs).toFixed(4);
+    if (opts.category === 'wages') pnl.wagesCostLTC = +(pnl.wagesCostLTC + abs).toFixed(4);
+    if (opts.category === 'bribe') pnl.bribesCostLTC = +(pnl.bribesCostLTC + abs).toFixed(4);
+    if (opts.category === 'civic') pnl.civicInvestedLTC = +((pnl.civicInvestedLTC ?? 0) + abs).toFixed(4);
+    pnl.networkFeesLTC = +(pnl.networkFeesLTC + fee).toFixed(5);
+  }
+
+  const economyUpdate = applyEconomyRipple(
+    state,
+    opts.amountLTC,
+    opts.sector,
+    opts.label,
+    isIncoming,
+    opts.category
+  );
+
+  const utxos = [...state.utxos];
+  if (isIncoming) {
+    utxos.unshift({
+      id: `utxo_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      address: tx.address,
+      amountLTC: +opts.amountLTC.toFixed(5),
+      confirmations: 1,
+      label: opts.label,
+    });
+  } else if (utxos.length > 0) {
+    utxos[0] = {
+      ...utxos[0],
+      amountLTC: Math.max(0, +newBalance.toFixed(5)),
+    };
+  }
+
+  return {
+    ...state,
+    balanceLTC: newBalance,
+    blockHeight: state.blockHeight + 1,
+    transactions: [tx, ...state.transactions].slice(0, 60),
+    utxos: utxos.filter((u) => u.amountLTC > 0.00001).slice(0, 12),
+    pnl,
+    ...economyUpdate,
+  };
+}
+
+export function generateOrderForState(state: GameState): ActiveOrder | null {
+  const tierIdx = getHighestUnlockedTierIndex(state);
+  const eligible = DISTRIBUTORS.filter(
+    (d) => FACILITY_ORDER.indexOf(d.tierRequired) <= tierIdx
+  );
+  if (eligible.length === 0) return null;
+
+  const dist = eligible[Math.floor(Math.random() * eligible.length)];
+  const productOptions: Array<'driedFlower' | 'curedFlower' | 'oil' | 'edibles'> = [
+    'driedFlower',
+  ];
+  if (
+    hasAnyUpgradeAcrossEmpire(state, (u) => u.curingJars) ||
+    state.inventory.curedFlowerGrams > 0
+  ) {
+    productOptions.push('curedFlower');
+  }
+  if (
+    hasAnyUpgradeAcrossEmpire(state, (u) => u.rosinPress) ||
+    state.inventory.oilGrams > 0
+  ) {
+    productOptions.push('oil');
+  }
+  if (
+    hasAnyUpgradeAcrossEmpire(state, (u) => u.infusionKitchen) ||
+    state.inventory.ediblesUnits > 0
+  ) {
+    productOptions.push('edibles');
+  }
+
+  const ownedProducts = productOptions.filter((p) => {
+    if (p === 'driedFlower') return state.inventory.driedFlowerGrams >= 5;
+    if (p === 'curedFlower') return state.inventory.curedFlowerGrams >= 5;
+    if (p === 'oil') return state.inventory.oilGrams >= 2;
+    return state.inventory.ediblesUnits >= 2;
+  });
+
+  let product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles';
+  if (
+    productOptions.includes(dist.preferredProduct) &&
+    (ownedProducts.includes(dist.preferredProduct) || Math.random() < 0.5)
+  ) {
+    product = dist.preferredProduct;
+  } else if (ownedProducts.length > 0) {
+    product = ownedProducts[Math.floor(Math.random() * ownedProducts.length)];
+  } else {
+    product = productOptions[Math.floor(Math.random() * productOptions.length)];
+  }
+
+  const qty = Math.floor(
+    dist.minOrderGrams + Math.random() * (dist.maxOrderGrams - dist.minOrderGrams)
+  );
+  const basePrice = BASE_PRICES_LTC[product];
+  const trustBonus = 1 + (state.distributorTrust[dist.id] || 0) * 0.002;
+  const payoutLTC = +(
+    qty *
+    basePrice *
+    dist.payoutMultiplier *
+    state.streetDemandMultiplier *
+    trustBonus
+  ).toFixed(3);
+
+  const productLabels = {
+    driedFlower: 'g Dried Flower',
+    curedFlower: 'g Cured Top-Shelf',
+    oil: 'g Rosin Oil',
+    edibles: ' Artisanal Edibles',
+  };
+
+  return {
+    id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    distributorId: dist.id,
+    product,
+    quantity: qty,
+    payoutLTC,
+    expiresDay: state.day + 4,
+    heatGain: dist.heatImpact,
+    message: `Need ${qty}${productLabels[product]} ready for pickup. Sending ${payoutLTC.toFixed(3)} LTC upon hand-off.`,
+  };
+}
+
+export function triggerRaidIfNeeded(state: GameState, reason: string): GameState {
+  if (state.raid.active || state.isArrested) return state;
+  const tierIdx = getHighestUnlockedTierIndex(state);
+  const baseBribe = [0.24, 0.75, 1.65, 3.4][tierIdx] ?? 0.25;
+  const precinctDiscount = state.cityUpgrades?.policeStation ? 0.7 : 1.0;
+  const rawCost = +(baseBribe * (0.85 + state.heat / 150) * precinctDiscount).toFixed(3);
+  const walletCap = Math.max(0.06, +(state.balanceLTC * 0.72).toFixed(3));
+  const bribeCostLTC = state.balanceLTC >= 0.08 ? Math.min(rawCost, walletCap) : rawCost;
+  return {
+    ...state,
+    paused: true,
+    raid: {
+      active: true,
+      reason,
+      bribeCostLTC,
+      heatAtRaid: Math.round(state.heat),
+    },
+  };
+}
+
+export function getStreetCopBribeCost(state: GameState): number {
+  const tierIdx = getHighestUnlockedTierIndex(state);
+  const base = [0.12, 0.22, 0.38, 0.58][tierIdx] ?? 0.12;
+  const discount = state.cityUpgrades?.policeStation ? 0.72 : 1.0;
+  return +(base * discount).toFixed(3);
+}
+
+export function payRaidBribe(
+  state: GameState
+): { state: GameState; ok: boolean; message: string } {
+  if (!state.raid.active) {
+    return { state, ok: false, message: 'No active raid to settle.' };
+  }
+  const cost = state.raid.bribeCostLTC;
+  const fee = 0.0002;
+  if (state.balanceLTC < cost + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${(cost + fee).toFixed(4)} LTC to settle precinct bribe.`,
+    };
+  }
+
+  const curDayFloat = state.day + state.dayProgress / 100;
+  const graceUntil = +(curDayFloat + 0.65).toFixed(3);
+  const nextBribes: Record<string, number> = { ...(state.copBribes || {}) };
+  for (const cop of POLICE_PATROLS) {
+    nextBribes[cop.id] = Math.max(nextBribes[cop.id] ?? 0, graceUntil);
+  }
+
+  let next = recordTransaction(state, {
+    amountLTC: -cost,
+    feeLTC: fee,
+    label: 'Off-Ledger Enforcement Bribe',
+    category: 'bribe',
+    sector: 'enforcement',
+  });
+  next = {
+    ...next,
+    paused: false,
+    heat: Math.max(4, next.heat - 55),
+    copBribes: nextBribes,
+    raid: { active: false, reason: '', bribeCostLTC: 0, heatAtRaid: 0 },
+  };
+  return {
+    state: next,
+    ok: true,
+    message: `Paid ${cost.toFixed(3)} LTC bribe. Heat cleared & patrols backed off.`,
+  };
+}
+
+export function bribeStreetCop(
+  state: GameState,
+  copId: string
+): { state: GameState; ok: boolean; message: string } {
+  const curDayFloat = state.day + state.dayProgress / 100;
+  const existingUntil = state.copBribes?.[copId] ?? 0;
+  if (existingUntil > curDayFloat + 0.05) {
+    return {
+      state,
+      ok: false,
+      message: 'This officer is already paid off and looking the other way.',
+    };
+  }
+
+  const cost = getStreetCopBribeCost(state);
+  const fee = 0.0002;
+  if (state.balanceLTC < cost + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${(cost + fee).toFixed(4)} LTC to slip this officer a hush payment.`,
+    };
+  }
+
+  let next = recordTransaction(state, {
+    amountLTC: -cost,
+    feeLTC: fee,
+    label: `Street Patrol Hush Payment (${copId})`,
+    category: 'bribe',
+    sector: 'enforcement',
+  });
+  next = {
+    ...next,
+    heat: Math.max(4, next.heat - 18),
+    copBribes: {
+      ...(next.copBribes || {}),
+      [copId]: +(curDayFloat + 2.0).toFixed(3),
+    },
+  };
+  return {
+    state: next,
+    ok: true,
+    message: `Slipped patrol officer ${cost.toFixed(3)} LTC — looking the other way for 2 days (-18% Heat).`,
+  };
+}
+
+export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
+  if (state.paused || state.raid.active || state.isArrested) return state;
+
+  const dt = Math.min(rawDeltaSeconds, 0.25) * state.simSpeed;
+
+  // 1. Day clock (1 in-game day = ~45 real seconds at 1x)
+  let day = state.day;
+  let dayProgress = state.dayProgress + dt * (100 / 45);
+  let newDayTriggered = false;
+  if (dayProgress >= 100) {
+    dayProgress -= 100;
+    day += 1;
+    newDayTriggered = true;
+  }
+
+  let sharedInv = { ...state.inventory, seeds: { ...state.inventory.seeds } };
+  const activePrefs =
+    state.supplyPreferences || createDefaultSupplyPreferences(state.selectedSeed);
+
+  const pickAvailableSeed = (): StrainId | null => {
+    const pref = activePrefs.lastSeedStrainId;
+    if (pref && STRAINS[pref] && (sharedInv.seeds[pref] || 0) > 0) return pref;
+    if ((sharedInv.seeds[state.selectedSeed] || 0) > 0) return state.selectedSeed;
+    const anyId = (Object.keys(sharedInv.seeds) as StrainId[]).find(
+      (id) => STRAINS[id] && (sharedInv.seeds[id] || 0) > 0
+    );
+    return anyId ?? null;
+  };
+
+  let totalActivePlants = 0;
+  let totalScentHeat = 0;
+  let totalEmpHeat = 0;
+  let totalHardwareDelta = 0;
+  let totalFacilityMitigation = 0;
+  let totalEmployeesCount = 0;
+  let totalDailyRent = 0;
+  let totalDailyWages = 0;
+  let totalEmptyBaysAcrossEmpire = 0;
+
+  const nextSites = { ...state.sites };
+
+  // 2-4. Tick ALL unlocked grow sites concurrently!
+  for (const siteId of FACILITY_ORDER) {
+    const site = nextSites[siteId];
+    if (!site || !site.unlocked) continue;
+
+    const mods = getGrowthModifiers(state, site.upgrades);
+    const tier = FACILITY_TIERS[site.siteId];
+    totalHardwareDelta += mods.heatDelta;
+    totalFacilityMitigation += tier.baseStealth * 0.38;
+    totalDailyRent += tier.rentPerDayLTC;
+
+    const autoWater =
+      site.upgrades.irrigation === 'drip' || site.upgrades.irrigation === 'hydro';
+
+    let workSlots = site.growSlots.map((slot) => {
+      if (slot.stage === 'empty') {
+        totalEmptyBaysAcrossEmpire += 1;
+        return slot;
+      }
+      if (slot.stage === 'pot' || slot.stage === 'soil' || slot.stage === 'ready' || !slot.strainId) {
+        return slot;
+      }
+
+      totalActivePlants += 1;
+      const strain = STRAINS[slot.strainId];
+      totalScentHeat += strain.scentHeat;
+
+      const water = autoWater ? Math.max(85, slot.water) : Math.max(0, slot.water - dt * 0.42);
+      const waterFactor = water > 15 ? 1.0 : 0.25;
+      const growthRate = (100 / strain.growSeconds) * mods.speedMult * waterFactor;
+      const growth = Math.min(100, slot.growth + dt * growthRate);
+
+      let stage: PlantStage = slot.stage;
+      if (growth >= 100) stage = 'ready';
+      else if (growth >= 62) stage = 'flowering';
+      else if (growth >= 25) stage = 'veg';
+      else stage = 'seedling';
+
+      const qualityBoost = site.upgrades.nutrientInjector ? dt * 0.008 : 0;
+      const qualityPenalty = water < 10 ? dt * 0.01 : 0;
+      const qualityScore = Math.max(
+        0.7,
+        Math.min(1.85, slot.qualityScore + qualityBoost - qualityPenalty)
+      );
+
+      return { ...slot, water, growth, stage, qualityScore };
+    });
+
+    const drySpeedMult = site.upgrades.dryingRackLevel >= 2 ? 1.9 : 1.0;
+    let workBatches = site.processingBatches.map((batch) => {
+      if (batch.stage === 'drying') {
+        const next = Math.min(100, batch.progress + dt * 8.5 * drySpeedMult);
+        return {
+          ...batch,
+          progress: next,
+          stage: next >= 100 ? ('ready_to_trim' as const) : ('drying' as const),
+        };
+      }
+      if (batch.stage === 'curing') {
+        return { ...batch, progress: Math.min(100, batch.progress + dt * 10) };
+      }
+      return batch;
+    });
+
+    // Crew actively tend bays, hang, and trim within THIS grow site
+    const nextEmployees = site.employees.map((emp) => {
+      const def = EMPLOYEES.find((e) => e.id === emp.defId);
+      if (!def) return emp;
+      totalEmployeesCount += 1;
+      totalDailyWages += def.wagePerDayLTC;
+      totalEmpHeat += def.plantCap * 0.65 * def.stealthFactor;
+
+      const taskIntervalSec = Math.max(1.8, def.cycleSeconds / 11);
+      let progress = emp.cycleProgress + dt * (100 / taskIntervalSec);
+      let delivered = emp.totalDeliveredGrams;
+      let lastTaskLabel = emp.lastTaskLabel || 'Scanning grow bays';
+      let assignedBayIndex: number | null = emp.assignedBayIndex ?? null;
+
+      if (progress >= 100) {
+        progress -= 100;
+        const tempState: GameState = {
+          ...state,
+          activeSiteId: siteId,
+          facilityTier: siteId,
+          growSlots: workSlots,
+          upgrades: site.upgrades,
+          inventory: sharedInv,
+          processingBatches: workBatches,
+        };
+
+        const readyBay = workSlots.find((s) => s.stage === 'ready' && s.strainId);
+        const readyTrimBatchIdx = workBatches.findIndex((b) => b.stage === 'ready_to_trim');
+        const thirstyBay = workSlots.find(
+          (s) =>
+            (s.stage === 'seedling' || s.stage === 'veg' || s.stage === 'flowering') &&
+            s.water < 40
+        );
+        const soilBay = workSlots.find((s) => s.stage === 'soil');
+        const potBay = workSlots.find((s) => s.stage === 'pot');
+        const emptyBay = workSlots.find((s) => s.stage === 'empty');
+        const seedToPlant = soilBay ? pickAvailableSeed() : null;
+
+        if (readyBay) {
+          const res = performPotInteraction(tempState, readyBay.index, 'harvest');
+          workSlots = res.state.growSlots;
+          sharedInv = res.state.inventory;
+          assignedBayIndex = readyBay.index;
+          lastTaskLabel = `Harvested Bay #${readyBay.index + 1}`;
+        } else if (sharedInv.wetBudGrams >= 1) {
+          const hangGrams = sharedInv.wetBudGrams;
+          const hangStrain = sharedInv.wetBudStrainId || state.selectedSeed;
+          const hangQuality = sharedInv.wetBudQuality ?? 1.0;
+          sharedInv = { ...sharedInv, wetBudGrams: 0 };
+          workBatches = [
+            ...workBatches,
+            {
+              id: `batch_crew_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              strainId: hangStrain,
+              stage: 'drying',
+              grams: hangGrams,
+              progress: 0,
+              quality: hangQuality,
+            },
+          ];
+          assignedBayIndex = -1;
+          lastTaskLabel = `Hung ${hangGrams.toFixed(1)}g on Dry Rack`;
+        } else if (readyTrimBatchIdx >= 0) {
+          const batch = workBatches[readyTrimBatchIdx];
+          const flowerOut = +(batch.grams * 0.62).toFixed(1);
+          const trimOut = +(batch.grams * 0.34).toFixed(1);
+          workBatches = workBatches.filter((_, idx) => idx !== readyTrimBatchIdx);
+          sharedInv = {
+            ...sharedInv,
+            driedFlowerGrams: +(sharedInv.driedFlowerGrams + flowerOut).toFixed(1),
+            trimGrams: +(sharedInv.trimGrams + trimOut).toFixed(1),
+          };
+          delivered = +(delivered + flowerOut + trimOut).toFixed(1);
+          assignedBayIndex = -1;
+          lastTaskLabel = `Trimmed ${flowerOut.toFixed(1)}g bud + ${trimOut.toFixed(1)}g trim`;
+        } else if (thirstyBay) {
+          const res = performPotInteraction(tempState, thirstyBay.index, 'water');
+          workSlots = res.state.growSlots;
+          assignedBayIndex = thirstyBay.index;
+          lastTaskLabel = `Watered Bay #${thirstyBay.index + 1}`;
+        } else if (soilBay && seedToPlant) {
+          const res = performPotInteraction(tempState, soilBay.index, 'seed', seedToPlant);
+          workSlots = res.state.growSlots;
+          sharedInv = res.state.inventory;
+          assignedBayIndex = soilBay.index;
+          lastTaskLabel = `Planted ${STRAINS[seedToPlant].name} · Bay #${soilBay.index + 1}`;
+        } else if (potBay && sharedInv.soilBags > 0) {
+          const res = performPotInteraction(tempState, potBay.index, 'soil');
+          workSlots = res.state.growSlots;
+          sharedInv = res.state.inventory;
+          assignedBayIndex = potBay.index;
+          lastTaskLabel = `Added Soil · Bay #${potBay.index + 1}`;
+        } else if (emptyBay && sharedInv.emptyPots > 0) {
+          const res = performPotInteraction(tempState, emptyBay.index, 'pot');
+          workSlots = res.state.growSlots;
+          sharedInv = res.state.inventory;
+          assignedBayIndex = emptyBay.index;
+          lastTaskLabel = `Placed Pot · Bay #${emptyBay.index + 1}`;
+        } else if (
+          def.id === 'emp_tomas' &&
+          site.upgrades.curingJars &&
+          sharedInv.driedFlowerGrams >= 10
+        ) {
+          sharedInv = {
+            ...sharedInv,
+            driedFlowerGrams: +(sharedInv.driedFlowerGrams - 10).toFixed(1),
+            curedFlowerGrams: +(sharedInv.curedFlowerGrams + 10).toFixed(1),
+          };
+          delivered = +(delivered + 10).toFixed(1);
+          assignedBayIndex = -1;
+          lastTaskLabel = 'Cured 10g Top-Shelf Jars';
+        } else if (
+          def.id === 'emp_naya' &&
+          site.upgrades.rosinPress &&
+          sharedInv.trimGrams >= 10
+        ) {
+          sharedInv = {
+            ...sharedInv,
+            trimGrams: +(sharedInv.trimGrams - 10).toFixed(1),
+            oilGrams: +(sharedInv.oilGrams + 4.5).toFixed(1),
+          };
+          delivered = +(delivered + 4.5).toFixed(1);
+          assignedBayIndex = -1;
+          lastTaskLabel = 'Pressed 10g Trim → 4.5g Oil';
+        } else {
+          const growingIdx = workSlots.findIndex(
+            (s) => s.stage === 'seedling' || s.stage === 'veg' || s.stage === 'flowering'
+          );
+          if (growingIdx >= 0) {
+            const gSlot = workSlots[growingIdx];
+            workSlots[growingIdx] = {
+              ...gSlot,
+              qualityScore: Math.min(1.85, +(gSlot.qualityScore + 0.015).toFixed(3)),
+              growth: Math.min(100, gSlot.growth + 0.8),
+            };
+            assignedBayIndex = growingIdx;
+            const strainName = gSlot.strainId ? STRAINS[gSlot.strainId].name : 'Canopy';
+            lastTaskLabel = `Tending ${strainName} · Bay #${growingIdx + 1}`;
+          } else if (emptyBay || potBay || soilBay) {
+            assignedBayIndex = (emptyBay || potBay || soilBay)!.index;
+            lastTaskLabel = 'Waiting for pots, soil, or seeds';
+          } else {
+            assignedBayIndex = -1;
+            lastTaskLabel = 'Monitoring drying rack';
+          }
+        }
+      }
+
+      return {
+        ...emp,
+        cycleProgress: progress,
+        totalDeliveredGrams: delivered,
+        lastTaskLabel,
+        assignedBayIndex,
+      };
+    });
+
+    nextSites[siteId] = {
+      ...site,
+      growSlots: workSlots,
+      processingBatches: workBatches,
+      employees: nextEmployees,
+    };
+  }
+
+  // 5. Heat calculation across entire multi-site empire
+  const civic = getCityCivicModifiers(state);
+  const rawHeatTarget = Math.max(
+    4,
+    totalScentHeat +
+      totalEmpHeat +
+      totalActivePlants * 1.1 +
+      totalHardwareDelta -
+      totalFacilityMitigation -
+      civic.civicMitigation
+  );
+  const heatDrift = (rawHeatTarget - state.heat) * dt * 0.08;
+  let heat = Math.max(2, Math.min(100, state.heat + heatDrift));
+
+  let blockHeight = state.blockHeight;
+  let transactions = state.transactions;
+  if (Math.random() < dt * 0.25) {
+    blockHeight += 1;
+    transactions = state.transactions.map((t) => ({
+      ...t,
+      confirmations: Math.min(99, t.confirmations + 1),
+    }));
+  }
+
+  let nextState: GameState = syncActiveSiteToRoot({
+    ...state,
+    day,
+    dayProgress,
+    sites: nextSites,
+    inventory: sharedInv,
+    heat,
+    blockHeight,
+    transactions,
+  });
+
+  // 6. Daily rent, wages, and storefront settlements
+  if (newDayTriggered) {
+    const keptOrders = nextState.activeOrders.filter((o) => o.expiresDay >= day);
+    if (keptOrders.length < 3) {
+      const fresh = generateOrderForState(nextState);
+      if (fresh) {
+        keptOrders.push(fresh);
+        const dist = DISTRIBUTORS.find((d) => d.id === fresh.distributorId);
+        if (dist) {
+          const prevThread = nextState.messages[dist.id] || [];
+          nextState.messages = {
+            ...nextState.messages,
+            [dist.id]: [
+              ...prevThread,
+              {
+                id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                sender: dist.name,
+                body: fresh.message,
+                day,
+                isPlayer: false,
+              },
+            ].slice(-20),
+          };
+        }
+      }
+    }
+    nextState.activeOrders = keptOrders;
+
+    const unlockedCount = getUnlockedSites(nextState).length;
+    if (totalDailyRent > 0) {
+      if (nextState.balanceLTC >= totalDailyRent) {
+        nextState = recordTransaction(nextState, {
+          amountLTC: -totalDailyRent,
+          feeLTC: 0.0001,
+          label:
+            unlockedCount > 1
+              ? `Daily Rent (${unlockedCount} Grow Sites)`
+              : `Daily Facility Rent — ${FACILITY_TIERS[nextState.activeSiteId].name}`,
+          category: 'rent',
+          sector: 'neighborhood',
+        });
+        nextState.lastRentPaidDay = day;
+      } else {
+        nextState.heat = Math.min(100, nextState.heat + 12);
+      }
+    }
+
+    if (totalDailyWages > 0) {
+      if (nextState.balanceLTC >= totalDailyWages) {
+        nextState = recordTransaction(nextState, {
+          amountLTC: -totalDailyWages,
+          feeLTC: 0.0001,
+          label: `Crew Daily Payroll (${totalEmployeesCount} staff)`,
+          category: 'wages',
+          sector: 'neighborhood',
+        });
+      } else {
+        nextState.heat = Math.min(100, nextState.heat + 10);
+      }
+    }
+
+    const dailyCivic = getCityCivicModifiers(nextState);
+    if (dailyCivic.dailyProfitLTC > 0) {
+      const updatedBiz = { ...nextState.ownedBusinesses };
+      for (const def of CITY_BUSINESSES) {
+        const st = updatedBiz[def.id];
+        if (st && st.level > 0) {
+          const idx = Math.min(2, Math.max(0, st.level - 1));
+          updatedBiz[def.id] = {
+            ...st,
+            totalProfitLTC: +(st.totalProfitLTC + def.dailyNetProfitLTC[idx]).toFixed(4),
+            totalSpilloverLTC: +(st.totalSpilloverLTC + def.dailyLocalSpilloverLTC[idx]).toFixed(4),
+          };
+        }
+      }
+      nextState.ownedBusinesses = updatedBiz;
+
+      nextState = recordTransaction(nextState, {
+        amountLTC: dailyCivic.dailyProfitLTC,
+        label:
+          dailyCivic.ownedCount > 0
+            ? `City Storefronts & Properties Net (${dailyCivic.ownedCount} shops)`
+            : 'Renovated Properties Daily Rent Net',
+        category: 'business',
+        sector: 'neighborhood',
+      });
+
+      const nb = { ...nextState.economySectors.neighborhood };
+      const stSec = { ...nextState.economySectors.street_demand };
+      const toNb = +(dailyCivic.dailySpilloverLTC * 0.6).toFixed(4);
+      const toSt = +(dailyCivic.dailySpilloverLTC * 0.4).toFixed(4);
+      nb.inflowLTC = +(nb.inflowLTC + toNb).toFixed(4);
+      nb.vitalityIndex = Math.min(100, +(nb.vitalityIndex + toNb * 2.5).toFixed(1));
+      stSec.inflowLTC = +(stSec.inflowLTC + toSt).toFixed(4);
+      stSec.vitalityIndex = Math.min(100, +(stSec.vitalityIndex + toSt * 3.0).toFixed(1));
+      nextState = {
+        ...nextState,
+        economySectors: {
+          ...nextState.economySectors,
+          neighborhood: nb,
+          street_demand: stSec,
+        },
+      };
+    }
+  }
+
+  // 6b. Crew auto-purchasing across empire
+  const prefs =
+    nextState.supplyPreferences || createDefaultSupplyPreferences(nextState.selectedSeed);
+  let nextCooldown = Math.max(0, (prefs.autoRestockCooldown ?? 0) - dt);
+  if (totalEmployeesCount > 0 && prefs.autoRestockEnabled && nextCooldown <= 0) {
+    nextCooldown = 8;
+    const reserveLTC = Math.max(0.15, +(totalDailyRent * 0.5).toFixed(2));
+    const potTarget = Math.max(1, Math.min(4, totalEmptyBaysAcrossEmpire));
+    const needPots = totalEmptyBaysAcrossEmpire > 0 && nextState.inventory.emptyPots < potTarget;
+    const needSoil = nextState.inventory.soilBags < 2;
+    const prefStrain = STRAINS[prefs.lastSeedStrainId]
+      ? prefs.lastSeedStrainId
+      : nextState.selectedSeed;
+    const needSeeds = (nextState.inventory.seeds[prefStrain] || 0) < 2;
+
+    const autoBoughtNotes: string[] = [];
+    let autoSpentDelta = 0;
+
+    const tryAutoBuy = (
+      itemType: 'pot' | 'soil' | 'seed',
+      desiredQty: number,
+      strainId?: StrainId
+    ) => {
+      const unitCost =
+        itemType === 'pot'
+          ? SUPPLY_ITEMS.pot.costLTC
+          : itemType === 'soil'
+          ? SUPPLY_ITEMS.soil.costLTC
+          : strainId
+          ? STRAINS[strainId].seedCostLTC
+          : 0;
+      if (unitCost <= 0) return;
+      const fee = 0.0002;
+      const spendable = nextState.balanceLTC - reserveLTC - fee;
+      if (spendable < unitCost) return;
+      const maxAffordable = Math.floor(spendable / unitCost);
+      const qty = Math.min(Math.max(1, desiredQty), maxAffordable);
+      if (qty < 1) return;
+      const res = buySupplyOrder(nextState, itemType, strainId, qty, true);
+      if (res.ok) {
+        nextState = res.state;
+        autoSpentDelta += +(unitCost * qty).toFixed(4);
+        if (itemType === 'pot') autoBoughtNotes.push(`${qty}x pots`);
+        else if (itemType === 'soil') autoBoughtNotes.push(`${qty}x soil`);
+        else if (strainId) autoBoughtNotes.push(`${qty}x ${STRAINS[strainId].name}`);
+      }
+    };
+
+    if (needPots) tryAutoBuy('pot', prefs.lastPotBatchQty);
+    if (needSoil) tryAutoBuy('soil', prefs.lastSoilBatchQty);
+    if (needSeeds) tryAutoBuy('seed', prefs.lastSeedBatchQty, prefStrain);
+
+    if (autoBoughtNotes.length > 0) {
+      const latestPrefs = nextState.supplyPreferences || prefs;
+      nextState = {
+        ...nextState,
+        supplyPreferences: {
+          ...latestPrefs,
+          totalAutoSpentLTC: +((latestPrefs.totalAutoSpentLTC ?? 0) + autoSpentDelta).toFixed(4),
+          lastAutoRestockLabel: `Day ${nextState.day}: ${autoBoughtNotes.join(', ')}`,
+          autoRestockCooldown: nextCooldown,
+        },
+      };
+    } else {
+      nextState = {
+        ...nextState,
+        supplyPreferences: {
+          ...(nextState.supplyPreferences || prefs),
+          autoRestockCooldown: nextCooldown,
+        },
+      };
+    }
+  } else if (nextCooldown !== prefs.autoRestockCooldown) {
+    nextState = {
+      ...nextState,
+      supplyPreferences: {
+        ...prefs,
+        autoRestockCooldown: nextCooldown,
+      },
+    };
+  }
+
+  // 7. Raid check if heat spikes critical (>= 88, raised to 92 with Precinct Cover)
+  const raidThreshold = nextState.cityUpgrades?.policeStation ? 92 : 88;
+  if (nextState.heat >= raidThreshold) {
+    nextState = triggerRaidIfNeeded(
+      nextState,
+      'Thermal and odor spikes triggered a municipal inspection warrant across your grow sites!'
+    );
+  }
+
+  return nextState;
+}
+
+export function enterFacilitySite(state: GameState, siteId: FacilityTierId): GameState {
+  const tier = FACILITY_TIERS[siteId];
+  const spawnZ = (tier.roomDepth + 2) / 2 - 1.25;
+  const site = state.sites[siteId] || createSiteState(siteId, true, false);
+  const nextSites = {
+    ...state.sites,
+    [siteId]: {
+      ...site,
+      unlocked: true,
+      interiorPos: { x: 0, z: spawnZ },
+    },
+  };
+  return syncActiveSiteToRoot({
+    ...state,
+    activeZone: 'interior',
+    activeSiteId: siteId,
+    facilityTier: siteId,
+    sites: nextSites,
+  });
+}
+
+export function switchActiveSite(state: GameState, siteId: FacilityTierId): GameState {
+  if (!state.sites[siteId]?.unlocked) return state;
+  return syncActiveSiteToRoot({
+    ...state,
+    activeSiteId: siteId,
+    facilityTier: siteId,
+  });
+}
+
+export function performPotInteraction(
+  state: GameState,
+  slotIndex: number,
+  forcedTool?: GrowTool,
+  seedOverride?: StrainId
+): { state: GameState; feedback: string; sfx: 'soil' | 'seed' | 'water' | 'harvest' | 'click' | 'error' } {
+  const slot = state.growSlots[slotIndex];
+  if (!slot) return { state, feedback: 'Invalid bay.', sfx: 'error' };
+
+  const tool = forcedTool ?? state.selectedTool;
+  const resolvedTool: Exclude<GrowTool, 'auto'> =
+    tool !== 'auto'
+      ? tool
+      : slot.stage === 'empty'
+      ? 'pot'
+      : slot.stage === 'pot'
+      ? 'soil'
+      : slot.stage === 'soil'
+      ? 'seed'
+      : slot.stage === 'ready'
+      ? 'harvest'
+      : 'water';
+
+  const slots = [...state.growSlots];
+  const inv = { ...state.inventory, seeds: { ...state.inventory.seeds } };
+
+  const wrap = (
+    nextSlots: GrowSlot[],
+    nextInv = inv
+  ): GameState => {
+    if (!state.sites) {
+      return { ...state, growSlots: nextSlots, inventory: nextInv };
+    }
+    return updateSiteAndSync(
+      { ...state, inventory: nextInv },
+      state.activeSiteId,
+      (site) => ({ ...site, growSlots: nextSlots })
+    );
+  };
+
+  if (resolvedTool === 'pot') {
+    if (slot.stage !== 'empty') {
+      return { state, feedback: 'Bay already holds a pot.', sfx: 'error' };
+    }
+    if (inv.emptyPots <= 0) {
+      return { state, feedback: 'No empty pots left — order more from Phone or PC.', sfx: 'error' };
+    }
+    inv.emptyPots -= 1;
+    slots[slotIndex] = { ...slot, stage: 'pot' };
+    return {
+      state: wrap(slots),
+      feedback: `Placed grow pot in Bay #${slotIndex + 1}.`,
+      sfx: 'click',
+    };
+  }
+
+  if (resolvedTool === 'soil') {
+    if (slot.stage !== 'pot') {
+      return { state, feedback: 'Place an empty pot here first.', sfx: 'error' };
+    }
+    if (inv.soilBags <= 0) {
+      return { state, feedback: 'Out of soil bags — order Living Coco-Loam.', sfx: 'error' };
+    }
+    inv.soilBags -= 1;
+    slots[slotIndex] = { ...slot, stage: 'soil' };
+    return {
+      state: wrap(slots),
+      feedback: `Filled Bay #${slotIndex + 1} with organic soil.`,
+      sfx: 'soil',
+    };
+  }
+
+  if (resolvedTool === 'seed') {
+    if (slot.stage !== 'soil') {
+      return { state, feedback: 'Fill the pot with soil before planting a seed.', sfx: 'error' };
+    }
+    const seedId = seedOverride ?? state.selectedSeed;
+    if ((inv.seeds[seedId] || 0) <= 0) {
+      return {
+        state,
+        feedback: `Out of ${STRAINS[seedId].name} seeds — order seeds on your Phone.`,
+        sfx: 'error',
+      };
+    }
+    inv.seeds[seedId] -= 1;
+    const autoWater =
+      state.upgrades.irrigation === 'drip' || state.upgrades.irrigation === 'hydro';
+    slots[slotIndex] = {
+      ...slot,
+      stage: 'seedling',
+      strainId: seedId,
+      growth: 1,
+      water: autoWater ? 95 : 15,
+      qualityScore: STRAINS[seedId].qualityBase,
+    };
+    return {
+      state: wrap(slots),
+      feedback: autoWater
+        ? `Planted ${STRAINS[seedId].name} in Bay #${slotIndex + 1} (Auto-irrigated).`
+        : `Planted ${STRAINS[seedId].name} in Bay #${slotIndex + 1}. Water once to finish grow.`,
+      sfx: 'seed',
+    };
+  }
+
+  if (resolvedTool === 'water') {
+    if (
+      slot.stage !== 'seedling' &&
+      slot.stage !== 'veg' &&
+      slot.stage !== 'flowering'
+    ) {
+      return { state, feedback: 'Nothing growing here needs water.', sfx: 'error' };
+    }
+    slots[slotIndex] = { ...slot, water: 100 };
+    return {
+      state: wrap(slots),
+      feedback: `Watered Bay #${slotIndex + 1} to 100%.`,
+      sfx: 'water',
+    };
+  }
+
+  if (resolvedTool === 'harvest') {
+    if (slot.stage !== 'ready' || !slot.strainId) {
+      return { state, feedback: 'Plant is not ready for harvest yet.', sfx: 'error' };
+    }
+    const strain = STRAINS[slot.strainId];
+    const mods = getGrowthModifiers(state);
+    const grams = +(
+      strain.baseYieldGrams *
+      mods.yieldMult *
+      (0.8 + slot.qualityScore * 0.25)
+    ).toFixed(1);
+
+    const prevWet = inv.wetBudGrams;
+    const prevQ = inv.wetBudQuality ?? 1.0;
+    const newTotal = +(prevWet + grams).toFixed(1);
+    inv.wetBudGrams = newTotal;
+    inv.wetBudStrainId = slot.strainId;
+    inv.wetBudQuality =
+      newTotal > 0
+        ? +(((prevWet * prevQ + grams * slot.qualityScore) / newTotal).toFixed(2))
+        : slot.qualityScore;
+    slots[slotIndex] = {
+      index: slotIndex,
+      stage: 'pot',
+      strainId: null,
+      water: 0,
+      growth: 0,
+      qualityScore: 1.0,
+    };
+
+    return {
+      state: wrap(slots),
+      feedback: `Harvested ${grams}g wet ${strain.name}! Send it to the Dry Rack.`,
+      sfx: 'harvest',
+    };
+  }
+
+  return { state, feedback: 'Action complete.', sfx: 'click' };
+}
+
+export function hangWetBudInActiveSite(state: GameState): GameState {
+  if (state.inventory.wetBudGrams < 1) return state;
+  const grams = state.inventory.wetBudGrams;
+  const strainId = state.inventory.wetBudStrainId || state.selectedSeed;
+  const quality = state.inventory.wetBudQuality ?? 1.0;
+  return updateSiteAndSync(
+    {
+      ...state,
+      inventory: { ...state.inventory, wetBudGrams: 0 },
+    },
+    state.activeSiteId,
+    (site) => ({
+      ...site,
+      processingBatches: [
+        ...site.processingBatches,
+        {
+          id: `batch_${Date.now()}`,
+          strainId,
+          stage: 'drying',
+          grams,
+          progress: 0,
+          quality,
+        },
+      ],
+    })
+  );
+}
+
+export function trimBatchInActiveSite(state: GameState, batchId: string): GameState {
+  const site = state.sites[state.activeSiteId];
+  const batch = site?.processingBatches.find((b) => b.id === batchId);
+  if (!batch || batch.stage !== 'ready_to_trim') return state;
+  const flowerOut = +(batch.grams * 0.62).toFixed(1);
+  const trimOut = +(batch.grams * 0.34).toFixed(1);
+  return updateSiteAndSync(
+    {
+      ...state,
+      inventory: {
+        ...state.inventory,
+        driedFlowerGrams: +(state.inventory.driedFlowerGrams + flowerOut).toFixed(1),
+        trimGrams: +(state.inventory.trimGrams + trimOut).toFixed(1),
+      },
+    },
+    state.activeSiteId,
+    (s) => ({
+      ...s,
+      processingBatches: s.processingBatches.filter((b) => b.id !== batchId),
+    })
+  );
+}
+
+export function trimAllBatchesInActiveSite(state: GameState): GameState {
+  const site = state.sites[state.activeSiteId];
+  const readyList = site?.processingBatches.filter((b) => b.stage === 'ready_to_trim') || [];
+  if (readyList.length === 0) return state;
+  let totalFlower = 0;
+  let totalTrim = 0;
+  for (const b of readyList) {
+    totalFlower += b.grams * 0.62;
+    totalTrim += b.grams * 0.34;
+  }
+  return updateSiteAndSync(
+    {
+      ...state,
+      inventory: {
+        ...state.inventory,
+        driedFlowerGrams: +(state.inventory.driedFlowerGrams + totalFlower).toFixed(1),
+        trimGrams: +(state.inventory.trimGrams + totalTrim).toFixed(1),
+      },
+    },
+    state.activeSiteId,
+    (s) => ({
+      ...s,
+      processingBatches: s.processingBatches.filter((b) => b.stage !== 'ready_to_trim'),
+    })
+  );
+}
+
+export function toggleCrewAutoRestock(state: GameState): GameState {
+  const prefs = state.supplyPreferences || createDefaultSupplyPreferences(state.selectedSeed);
+  return {
+    ...state,
+    supplyPreferences: {
+      ...prefs,
+      autoRestockEnabled: !prefs.autoRestockEnabled,
+      autoRestockCooldown: 0,
+    },
+  };
+}
+
+export function buySupplyOrder(
+  state: GameState,
+  itemType: 'pot' | 'soil' | 'seed',
+  strainId?: StrainId,
+  quantity = 1,
+  isAutoRestock = false
+): { state: GameState; ok: boolean; message: string } {
+  let unitCost = 0;
+  let label = '';
+  const sector: EconomySectorId = 'hydro_supply';
+  const txPrefix = isAutoRestock ? 'Crew Auto-Restock' : 'Supply Delivery';
+
+  if (itemType === 'pot') {
+    unitCost = SUPPLY_ITEMS.pot.costLTC;
+    label = `${txPrefix}: ${quantity}x Grow Pot`;
+  } else if (itemType === 'soil') {
+    unitCost = SUPPLY_ITEMS.soil.costLTC;
+    label = `${txPrefix}: ${quantity}x Soil Bag`;
+  } else if (itemType === 'seed' && strainId) {
+    unitCost = STRAINS[strainId].seedCostLTC;
+    label = `${isAutoRestock ? 'Crew Auto-Restock' : 'Seed Delivery'}: ${quantity}x ${STRAINS[strainId].name}`;
+  }
+
+  const totalCost = +(unitCost * quantity).toFixed(4);
+  const fee = 0.0002;
+  if (state.balanceLTC < totalCost + fee) {
+    return { state, ok: false, message: 'Insufficient LTC in Electrum wallet.' };
+  }
+
+  const inv = { ...state.inventory, seeds: { ...state.inventory.seeds } };
+  if (itemType === 'pot') inv.emptyPots += quantity;
+  if (itemType === 'soil') inv.soilBags += quantity;
+  if (itemType === 'seed' && strainId) {
+    inv.seeds[strainId] = (inv.seeds[strainId] || 0) + quantity;
+  }
+
+  const prevPrefs = state.supplyPreferences || createDefaultSupplyPreferences(state.selectedSeed);
+  const supplyPreferences: SupplyPreferences = isAutoRestock
+    ? prevPrefs
+    : {
+        ...prevPrefs,
+        lastPotBatchQty: itemType === 'pot' ? Math.max(1, quantity) : prevPrefs.lastPotBatchQty,
+        lastSoilBatchQty: itemType === 'soil' ? Math.max(1, quantity) : prevPrefs.lastSoilBatchQty,
+        lastSeedStrainId:
+          itemType === 'seed' && strainId ? strainId : prevPrefs.lastSeedStrainId,
+        lastSeedBatchQty:
+          itemType === 'seed' ? Math.max(1, quantity) : prevPrefs.lastSeedBatchQty,
+      };
+
+  const next = recordTransaction(
+    { ...state, inventory: inv, supplyPreferences },
+    {
+      amountLTC: -totalCost,
+      feeLTC: fee,
+      label,
+      category: 'supplies',
+      sector,
+    }
+  );
+
+  return {
+    state: next,
+    ok: true,
+    message: `Delivered ${label} to shared empire stash.`,
+  };
+}
+
+export function buyFacilityUpgrade(
+  state: GameState,
+  upgradeKey: string,
+  targetSiteId?: FacilityTierId
+): { state: GameState; ok: boolean; message: string } {
+  const item = UPGRADE_CATALOG.find((u) => u.key === upgradeKey);
+  if (!item) return { state, ok: false, message: 'Upgrade not found.' };
+
+  const siteId = targetSiteId || state.activeSiteId || state.facilityTier;
+  const site = state.sites?.[siteId];
+  const curUpgrades = site ? site.upgrades : state.upgrades;
+
+  const currentVal = (curUpgrades as unknown as Record<string, unknown>)[item.upgradeField];
+  if (currentVal === item.tierValue) {
+    return {
+      state,
+      ok: false,
+      message: `Already installed in ${FACILITY_TIERS[siteId].name}.`,
+    };
+  }
+
+  const fee = 0.0003;
+  if (state.balanceLTC < item.costLTC + fee) {
+    return { state, ok: false, message: 'Insufficient LTC balance.' };
+  }
+
+  const upgrades = {
+    ...curUpgrades,
+    [item.upgradeField]: item.tierValue,
+  };
+
+  let next = state.sites
+    ? updateSiteAndSync(state, siteId, (s) => ({ ...s, upgrades }))
+    : { ...state, upgrades };
+
+  next = recordTransaction(next, {
+    amountLTC: -item.costLTC,
+    feeLTC: fee,
+    label: `Hardware Install (${FACILITY_TIERS[siteId].name}): ${item.name}`,
+    category: 'upgrade',
+    sector: item.sector,
+  });
+
+  return {
+    state: next,
+    ok: true,
+    message: `Installed ${item.name} in ${FACILITY_TIERS[siteId].name}.`,
+  };
+}
+
+export function rentFacilityTier(
+  state: GameState,
+  tierId: FacilityTierId
+): { state: GameState; ok: boolean; message: string } {
+  const target = FACILITY_TIERS[tierId];
+  const existingSite = state.sites?.[tierId];
+
+  if (existingSite?.unlocked) {
+    return {
+      state: switchActiveSite(state, tierId),
+      ok: true,
+      message: `Switched management focus to ${target.name} (already leased).`,
+    };
+  }
+
+  const fee = 0.0005;
+  if (state.balanceLTC < target.depositLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${target.depositLTC.toFixed(2)} LTC lease deposit.`,
+    };
+  }
+
+  const newSite = createSiteState(tierId, true, false);
+  const nextSites = {
+    ...state.sites,
+    [tierId]: newSite,
+  };
+
+  let next = syncActiveSiteToRoot({
+    ...state,
+    activeSiteId: tierId,
+    facilityTier: tierId,
+    sites: nextSites,
+    heat: Math.max(5, state.heat - 8),
+  });
+
+  next = recordTransaction(next, {
+    amountLTC: -target.depositLTC,
+    feeLTC: fee,
+    label: `New Grow Site Lease: ${target.name}`,
+    category: 'rent',
+    sector: 'neighborhood',
+  });
+
+  const unlockedCount = getUnlockedSites(next).length;
+  return {
+    state: next,
+    ok: true,
+    message: `Leased ${target.name} (+${target.maxGrowSlots} bays)! Operating ${unlockedCount} grow sites simultaneously.`,
+  };
+}
+
+export function hireEmployee(
+  state: GameState,
+  empId: string,
+  targetSiteId?: FacilityTierId
+): { state: GameState; ok: boolean; message: string } {
+  const siteId = targetSiteId || state.activeSiteId || state.facilityTier;
+  const tier = FACILITY_TIERS[siteId];
+  const site = state.sites?.[siteId];
+  const siteEmployees = site ? site.employees : state.employees;
+
+  if (siteEmployees.length >= tier.maxEmployees) {
+    return {
+      state,
+      ok: false,
+      message: `${tier.name} supports max ${tier.maxEmployees} crew. Lease or pick a larger site.`,
+    };
+  }
+  if (siteEmployees.some((e) => e.defId === empId)) {
+    return { state, ok: false, message: `Already assigned to ${tier.name}.` };
+  }
+  const def = EMPLOYEES.find((e) => e.id === empId);
+  if (!def) return { state, ok: false, message: 'Unknown candidate.' };
+
+  const fee = 0.0002;
+  if (state.balanceLTC < def.hireCostLTC + fee) {
+    return { state, ok: false, message: 'Insufficient LTC for signing bonus.' };
+  }
+
+  const nextEmp = {
+    defId: def.id,
+    hiredDay: state.day,
+    cycleProgress: 70,
+    totalDeliveredGrams: 0,
+    lastTaskLabel: 'Starting shift — scanning bays',
+    assignedBayIndex: null,
+  };
+
+  let next = state.sites
+    ? updateSiteAndSync(state, siteId, (s) => ({
+        ...s,
+        employees: [...s.employees, nextEmp],
+      }))
+    : { ...state, employees: [...state.employees, nextEmp] };
+
+  next = recordTransaction(next, {
+    amountLTC: -def.hireCostLTC,
+    feeLTC: fee,
+    label: `Crew Onboarding (${tier.name}): ${def.name}`,
+    category: 'wages',
+    sector: 'neighborhood',
+  });
+
+  return {
+    state: next,
+    ok: true,
+    message: `Hired ${def.name} for ${tier.name} (actively plants, harvests & trims!).`,
+  };
+}
+
+export function fulfillDistributorOrder(
+  state: GameState,
+  orderId: string
+): { state: GameState; ok: boolean; message: string } {
+  const order = state.activeOrders.find((o) => o.id === orderId);
+  if (!order) return { state, ok: false, message: 'Order expired or missing.' };
+
+  const inv = { ...state.inventory };
+  const avail =
+    order.product === 'driedFlower'
+      ? inv.driedFlowerGrams + inv.curedFlowerGrams
+      : order.product === 'curedFlower'
+      ? inv.curedFlowerGrams
+      : order.product === 'oil'
+      ? inv.oilGrams
+      : inv.ediblesUnits;
+
+  if (avail < order.quantity) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${order.quantity} units in stash (currently have ${avail.toFixed(1)}).`,
+    };
+  }
+
+  if (order.product === 'driedFlower') {
+    const fromDried = Math.min(inv.driedFlowerGrams, order.quantity);
+    const rem = +(order.quantity - fromDried).toFixed(1);
+    inv.driedFlowerGrams = +(inv.driedFlowerGrams - fromDried).toFixed(1);
+    if (rem > 0) {
+      inv.curedFlowerGrams = Math.max(0, +(inv.curedFlowerGrams - rem).toFixed(1));
+    }
+  }
+  if (order.product === 'curedFlower') inv.curedFlowerGrams = +(inv.curedFlowerGrams - order.quantity).toFixed(1);
+  if (order.product === 'oil') inv.oilGrams = +(inv.oilGrams - order.quantity).toFixed(1);
+  if (order.product === 'edibles') inv.ediblesUnits = +(inv.ediblesUnits - order.quantity).toFixed(1);
+
+  const dist = DISTRIBUTORS.find((d) => d.id === order.distributorId);
+  const nextOrders = state.activeOrders.filter((o) => o.id !== orderId);
+  const trust = {
+    ...state.distributorTrust,
+    [order.distributorId]: Math.min(100, (state.distributorTrust[order.distributorId] || 0) + 12),
+  };
+
+  let next = recordTransaction(
+    {
+      ...state,
+      inventory: inv,
+      activeOrders: nextOrders,
+      distributorTrust: trust,
+      heat: Math.min(100, state.heat + order.heatGain),
+    },
+    {
+      amountLTC: order.payoutLTC,
+      label: `Distributor Drop: ${dist?.name || 'Buyer'} (${order.quantity}u)`,
+      category: 'sale',
+      sector: 'street_demand',
+    }
+  );
+
+  const replacement = generateOrderForState(next);
+  if (replacement) {
+    next.activeOrders = [...next.activeOrders, replacement];
+  }
+
+  if (dist) {
+    const prevMsgs = next.messages[dist.id] || [];
+    next.messages = {
+      ...next.messages,
+      [dist.id]: [
+        ...prevMsgs,
+        {
+          id: `msg_${Date.now()}`,
+          sender: 'You',
+          body: `Dropped ${order.quantity} units. Confirmed ${order.payoutLTC.toFixed(3)} LTC on Electrum.`,
+          day: next.day,
+          isPlayer: true,
+        },
+        ...(replacement && replacement.distributorId === dist.id
+          ? [
+              {
+                id: `msg_${Date.now() + 1}`,
+                sender: dist.name,
+                body: replacement.message,
+                day: next.day,
+                isPlayer: false,
+              },
+            ]
+          : []),
+      ].slice(-20),
+    };
+  }
+
+  if (next.heat >= 88) {
+    next = triggerRaidIfNeeded(
+      next,
+      'Undercover surveillance flagged your high-volume distributor drop!'
+    );
+  }
+
+  return {
+    state: next,
+    ok: true,
+    message: `Completed drop for +${order.payoutLTC.toFixed(3)} LTC!`,
+  };
+}
+
+export function sellProductDirect(
+  state: GameState,
+  distributorId: string,
+  product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
+  requestedQty?: number
+): { state: GameState; ok: boolean; message: string } {
+  const dist = DISTRIBUTORS.find((d) => d.id === distributorId);
+  if (!dist) return { state, ok: false, message: 'Buyer not found.' };
+
+  const tierIdx = getHighestUnlockedTierIndex(state);
+  const reqIdx = FACILITY_ORDER.indexOf(dist.tierRequired);
+  if (reqIdx > tierIdx) {
+    return {
+      state,
+      ok: false,
+      message: `Lease ${FACILITY_TIERS[dist.tierRequired].name} in Phone -> Leases to unlock ${dist.name}, or sell to Dante right now.`,
+    };
+  }
+
+  const inv = { ...state.inventory };
+  const avail =
+    product === 'driedFlower'
+      ? inv.driedFlowerGrams
+      : product === 'curedFlower'
+      ? inv.curedFlowerGrams
+      : product === 'oil'
+      ? inv.oilGrams
+      : inv.ediblesUnits;
+
+  const minUnit = product === 'edibles' ? 1 : 0.5;
+  if (avail < minUnit) {
+    return { state, ok: false, message: 'No finished stock of this item in your stash.' };
+  }
+
+  const sellQty =
+    requestedQty !== undefined
+      ? Math.min(avail, product === 'edibles' ? Math.floor(requestedQty) : +requestedQty.toFixed(1))
+      : product === 'edibles'
+      ? Math.floor(avail)
+      : +avail.toFixed(1);
+
+  if (sellQty < minUnit) {
+    return { state, ok: false, message: 'Select a valid quantity to sell.' };
+  }
+
+  if (product === 'driedFlower') inv.driedFlowerGrams = Math.max(0, +(inv.driedFlowerGrams - sellQty).toFixed(1));
+  if (product === 'curedFlower') inv.curedFlowerGrams = Math.max(0, +(inv.curedFlowerGrams - sellQty).toFixed(1));
+  if (product === 'oil') inv.oilGrams = Math.max(0, +(inv.oilGrams - sellQty).toFixed(1));
+  if (product === 'edibles') inv.ediblesUnits = Math.max(0, Math.floor(inv.ediblesUnits - sellQty));
+
+  const specialtyMult = product === dist.preferredProduct ? dist.payoutMultiplier : 1.0;
+  const trustBonus = 1 + (state.distributorTrust[dist.id] || 0) * 0.0015;
+  const payoutLTC = Math.max(
+    0.001,
+    +(sellQty * BASE_PRICES_LTC[product] * specialtyMult * state.streetDemandMultiplier * trustBonus).toFixed(4)
+  );
+
+  const productNames = {
+    driedFlower: 'g Dried Flower',
+    curedFlower: 'g Cured Top-Shelf',
+    oil: 'g Rosin Oil',
+    edibles: ' Edibles',
+  };
+
+  const heatGain = Math.max(1, Math.round(dist.heatImpact * 0.5));
+  const trust = {
+    ...state.distributorTrust,
+    [dist.id]: Math.min(100, (state.distributorTrust[dist.id] || 0) + 3),
+  };
+
+  let next = recordTransaction(
+    {
+      ...state,
+      inventory: inv,
+      distributorTrust: trust,
+      heat: Math.min(100, state.heat + heatGain),
+    },
+    {
+      amountLTC: payoutLTC,
+      label: `Direct Sale to ${dist.name} (${sellQty}${productNames[product]})`,
+      category: 'sale',
+      sector: 'street_demand',
+    }
+  );
+
+  const prevMsgs = next.messages[dist.id] || [];
+  next.messages = {
+    ...next.messages,
+    [dist.id]: [
+      ...prevMsgs,
+      {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        sender: 'You',
+        body: `Sold ${sellQty}${productNames[product]} directly for ${payoutLTC.toFixed(4)} LTC.`,
+        day: next.day,
+        isPlayer: true,
+      },
+    ].slice(-20),
+  };
+
+  if (next.heat >= 88) {
+    next = triggerRaidIfNeeded(
+      next,
+      'Frequent direct street drops flagged a municipal inspection warrant!'
+    );
+  }
+
+  return {
+    state: next,
+    ok: true,
+    message: `Sold ${sellQty}${productNames[product]} to ${dist.name} for +${payoutLTC.toFixed(4)} LTC!`,
+  };
+}
+
+export function buyCityBusiness(
+  state: GameState,
+  businessId: CityBusinessId
+): { state: GameState; ok: boolean; message: string } {
+  const def = CITY_BUSINESSES.find((b) => b.id === businessId);
+  if (!def) return { state, ok: false, message: 'Business property not found.' };
+
+  const owned = state.ownedBusinesses || createDefaultOwnedBusinesses();
+  const cur = owned[businessId];
+  if (cur && cur.level > 0) {
+    return { state, ok: false, message: `${def.name} is already owned (Level ${cur.level}).` };
+  }
+
+  const fee = 0.0004;
+  if (state.balanceLTC < def.buyCostLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${def.buyCostLTC.toFixed(2)} LTC to acquire ${def.name}.`,
+    };
+  }
+
+  const nextOwned: Record<CityBusinessId, OwnedBusinessState> = {
+    ...owned,
+    [businessId]: {
+      level: 1,
+      boughtDay: state.day,
+      totalProfitLTC: 0,
+      totalSpilloverLTC: 0,
+    },
+  };
+
+  const next = recordTransaction(
+    {
+      ...state,
+      ownedBusinesses: nextOwned,
+      streetDemandMultiplier: +(state.streetDemandMultiplier + def.demandBonus[0]).toFixed(3),
+    },
+    {
+      amountLTC: -def.buyCostLTC,
+      feeLTC: fee,
+      label: `Acquired Storefront Deed: ${def.name}`,
+      category: 'civic',
+      sector: def.sector,
+    }
+  );
+
+  return {
+    state: next,
+    ok: true,
+    message: `Acquired ${def.name}! Generates +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day and funds ${def.jobsSupported[0]} local jobs.`,
+  };
+}
+
+export function upgradeCityBusiness(
+  state: GameState,
+  businessId: CityBusinessId
+): { state: GameState; ok: boolean; message: string } {
+  const def = CITY_BUSINESSES.find((b) => b.id === businessId);
+  if (!def) return { state, ok: false, message: 'Business property not found.' };
+
+  const owned = state.ownedBusinesses || createDefaultOwnedBusinesses();
+  const cur = owned[businessId];
+  if (!cur || cur.level === 0) {
+    return { state, ok: false, message: `Acquire ${def.name} first before upgrading.` };
+  }
+  if (cur.level >= 3) {
+    return { state, ok: false, message: `${def.name} is already at max Level 3.` };
+  }
+
+  const nextLevel = (cur.level + 1) as 2 | 3;
+  const costLTC = def.upgradeCosts[cur.level - 1];
+  const fee = 0.0004;
+  if (state.balanceLTC < costLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${costLTC.toFixed(2)} LTC to upgrade ${def.name} to Lv ${nextLevel}.`,
+    };
+  }
+
+  const demandDelta = def.demandBonus[nextLevel - 1] - def.demandBonus[cur.level - 1];
+  const nextOwned: Record<CityBusinessId, OwnedBusinessState> = {
+    ...owned,
+    [businessId]: {
+      ...cur,
+      level: nextLevel,
+    },
+  };
+
+  const next = recordTransaction(
+    {
+      ...state,
+      ownedBusinesses: nextOwned,
+      streetDemandMultiplier: +(state.streetDemandMultiplier + demandDelta).toFixed(3),
+    },
+    {
+      amountLTC: -costLTC,
+      feeLTC: fee,
+      label: `Storefront Expansion Lv.${nextLevel}: ${def.name}`,
+      category: 'civic',
+      sector: def.sector,
+    }
+  );
+
+  return {
+    state: next,
+    ok: true,
+    message: `Upgraded ${def.name} to Level ${nextLevel} (+${def.dailyNetProfitLTC[nextLevel - 1].toFixed(2)} LTC/day).`,
+  };
+}
+
+export function buyCityDistrictUpgrade(
+  state: GameState,
+  upgradeId: CityUpgradeId
+): { state: GameState; ok: boolean; message: string } {
+  const def = CITY_UPGRADES.find((u) => u.id === upgradeId);
+  if (!def) return { state, ok: false, message: 'Civic build not found.' };
+
+  const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
+  if (upgrades[upgradeId]) {
+    return { state, ok: false, message: `${def.name} is already built.` };
+  }
+
+  const fee = 0.0004;
+  if (state.balanceLTC < def.costLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${def.costLTC.toFixed(2)} LTC to fund ${def.name}.`,
+    };
+  }
+
+  const nextUpgrades: Record<CityUpgradeId, boolean> = {
+    ...upgrades,
+    [upgradeId]: true,
+  };
+
+  const next = recordTransaction(
+    {
+      ...state,
+      cityUpgrades: nextUpgrades,
+      streetDemandMultiplier: +(state.streetDemandMultiplier + def.demandBonus).toFixed(3),
+    },
+    {
+      amountLTC: -def.costLTC,
+      feeLTC: fee,
+      label: `Civic Reconstruction: ${def.name}`,
+      category: 'civic',
+      sector: def.sector,
+    }
+  );
+
+  return {
+    state: next,
+    ok: true,
+    message: `Built ${def.name}! Slum lot replaced in 3D & street demand boosted +${Math.round(def.demandBonus * 100)}%.`,
+  };
+}
+
+export function upgradeBuildingExterior(
+  state: GameState,
+  buildingId: string
+): { state: GameState; ok: boolean; message: string } {
+  const def = BUILDING_RENOVATIONS.find((b) => b.buildingId === buildingId);
+  if (!def) {
+    return { state, ok: false, message: 'Building exterior plan not found.' };
+  }
+  const curMap = state.buildingUpgrades || createDefaultBuildingUpgrades();
+  const curLevel = curMap[buildingId] ?? 0;
+  if (curLevel >= 3) {
+    return { state, ok: false, message: `${def.name} is already fully renovated (Lv 3).` };
+  }
+  const nextLevel = (curLevel + 1) as 1 | 2 | 3;
+  const costLTC = def.upgradeCosts[curLevel];
+  const fee = 0.0004;
+  if (state.balanceLTC < costLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${costLTC.toFixed(2)} LTC to renovate ${def.name} to Lv ${nextLevel}.`,
+    };
+  }
+
+  const nextMap = {
+    ...curMap,
+    [buildingId]: nextLevel,
+  };
+
+  const next = recordTransaction(
+    {
+      ...state,
+      buildingUpgrades: nextMap,
+      streetDemandMultiplier: +(state.streetDemandMultiplier + 0.02).toFixed(3),
+    },
+    {
+      amountLTC: -costLTC,
+      feeLTC: fee,
+      label: `Exterior Renovation Lv.${nextLevel}: ${def.name}`,
+      category: 'civic',
+      sector: 'neighborhood',
+    }
+  );
+
+  return {
+    state: next,
+    ok: true,
+    message: `Renovated ${def.name} to Lv.${nextLevel} (+${def.dailyRentLTC[nextLevel - 1].toFixed(2)} LTC/day rent & +${def.stealthBonus[nextLevel - 1]} cover)!`,
+  };
+}
+

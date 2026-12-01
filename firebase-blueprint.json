@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player identity record used to remember returning players.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Persisted audio, camera, lofi radio, and HUD preferences for returning players.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "sfxVolume": {
+          "type": "number"
+        },
+        "musicVolume": {
+          "type": "number"
+        },
+        "lofiEnabled": {
+          "type": "boolean"
+        },
+        "lofiTrackIndex": {
+          "type": "number"
+        },
+        "cameraDistance": {
+          "type": "number"
+        },
+        "lookSensitivity": {
+          "type": "number"
+        },
+        "buildingCutaway": {
+          "type": "boolean"
+        },
+        "showObjectives": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "muted",
+        "sfxVolume",
+        "musicVolume",
+        "lofiEnabled",
+        "lofiTrackIndex",
+        "cameraDistance",
+        "lookSensitivity",
+        "buildingCutaway",
+        "showObjectives",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSaveSlot": {
+      "title": "CloudSaveSlot",
+      "description": "Manual save checkpoint stored natively in Firestore for a specific player.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "day": {
+          "type": "number"
+        },
+        "facilityTier": {
+          "type": "string",
+          "enum": ["basement", "studio", "warehouse", "bunker"]
+        },
+        "balanceLTC": {
+          "type": "number"
+        },
+        "heat": {
+          "type": "number"
+        },
+        "gameState": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "savedAt",
+        "day",
+        "facilityTier",
+        "balanceLTC",
+        "heat",
+        "gameState",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user identity profile document."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner-only synced gameplay, camera, audio, and lofi settings."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/CloudSaveSlot" },
+      "description": "Owner-only manual checkpoint saves synced across sessions."
+    }
+  }
+}

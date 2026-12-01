@@ -1,0 +1,179 @@
+class PS1AudioEngine {
+  private ctx: AudioContext | null = null;
+  private lastHoverAt = 0;
+  public muted = false;
+  public volume = 0.75;
+
+  private ensureContext(): AudioContext | null {
+    if (this.muted || this.volume <= 0.01) return null;
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private playTone(
+    freq: number,
+    endFreq: number,
+    duration: number,
+    type: OscillatorType = 'triangle',
+    gainVal = 0.08,
+    delay = 0
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const scaledGain = Math.max(0.0002, gainVal * this.volume);
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(
+        Math.max(20, endFreq),
+        now + duration
+      );
+    }
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(scaledGain, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  private playNoise(
+    duration: number,
+    filterFreq: number,
+    gainVal = 0.06,
+    delay = 0,
+    filterType: BiquadFilterType = 'bandpass'
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const scaledGain = Math.max(0.0002, gainVal * this.volume);
+    const bufferSize = Math.max(128, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = filterFreq;
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    const now = ctx.currentTime + delay;
+    gain.gain.setValueAtTime(scaledGain, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + duration + 0.02);
+  }
+
+  playClick() {
+    this.playTone(540, 340, 0.045, 'triangle', 0.045);
+    this.playTone(1080, 720, 0.03, 'sine', 0.025, 0.01);
+  }
+
+  playHover() {
+    const now = performance.now();
+    if (now - this.lastHoverAt < 90) return;
+    this.lastHoverAt = now;
+    this.playTone(460, 560, 0.03, 'sine', 0.018);
+  }
+
+  playDoor() {
+    this.playTone(180, 90, 0.11, 'triangle', 0.07, 0);
+    this.playNoise(0.08, 600, 0.045, 0.02, 'lowpass');
+    this.playTone(320, 440, 0.07, 'sine', 0.035, 0.06);
+  }
+
+  playSoil() {
+    this.playNoise(0.18, 360, 0.1, 0, 'bandpass');
+    this.playNoise(0.12, 520, 0.05, 0.05, 'lowpass');
+    this.playTone(135, 72, 0.14, 'triangle', 0.08);
+  }
+
+  playSeed() {
+    this.playTone(620, 930, 0.06, 'sine', 0.06, 0);
+    this.playTone(930, 1240, 0.07, 'triangle', 0.055, 0.045);
+    this.playTone(1240, 1560, 0.08, 'sine', 0.045, 0.09);
+  }
+
+  playWater() {
+    this.playNoise(0.24, 1450, 0.07, 0, 'bandpass');
+    this.playTone(420, 620, 0.09, 'sine', 0.045, 0.02);
+    this.playTone(560, 840, 0.09, 'sine', 0.045, 0.07);
+    this.playTone(740, 1080, 0.1, 'sine', 0.04, 0.12);
+  }
+
+  playHarvest() {
+    this.playNoise(0.05, 2800, 0.06, 0, 'highpass');
+    this.playNoise(0.05, 2400, 0.05, 0.055, 'highpass');
+    this.playTone(523.25, 523.25, 0.1, 'triangle', 0.06, 0.02);
+    this.playTone(659.25, 659.25, 0.1, 'triangle', 0.06, 0.09);
+    this.playTone(783.99, 1046.5, 0.18, 'sine', 0.07, 0.16);
+  }
+
+  playProcess() {
+    this.playTone(190, 290, 0.12, 'sawtooth', 0.045, 0);
+    this.playNoise(0.16, 1200, 0.05, 0.04, 'bandpass');
+    this.playTone(440, 660, 0.15, 'triangle', 0.06, 0.09);
+  }
+
+  playLtcConfirm() {
+    this.playTone(140, 110, 0.1, 'sine', 0.07, 0);
+    this.playTone(587.33, 587.33, 0.09, 'sine', 0.07, 0);
+    this.playTone(880, 880, 0.09, 'sine', 0.07, 0.07);
+    this.playTone(1174.66, 1174.66, 0.11, 'triangle', 0.07, 0.14);
+    this.playTone(1760, 1760, 0.2, 'sine', 0.06, 0.21);
+  }
+
+  playMessage() {
+    this.playTone(740, 920, 0.07, 'sine', 0.05, 0);
+    this.playTone(987.77, 1174.66, 0.09, 'sine', 0.05, 0.07);
+  }
+
+  playSave() {
+    this.playTone(392, 392, 0.07, 'triangle', 0.05, 0);
+    this.playTone(493.88, 493.88, 0.07, 'triangle', 0.05, 0.06);
+    this.playTone(587.33, 587.33, 0.08, 'triangle', 0.055, 0.12);
+    this.playTone(783.99, 783.99, 0.16, 'sine', 0.065, 0.18);
+  }
+
+  playSiren() {
+    this.playTone(580, 860, 0.22, 'sawtooth', 0.075, 0);
+    this.playTone(860, 580, 0.22, 'sawtooth', 0.075, 0.22);
+    this.playTone(580, 860, 0.22, 'sawtooth', 0.075, 0.44);
+  }
+
+  playError() {
+    this.playTone(230, 150, 0.11, 'sawtooth', 0.055, 0);
+    this.playTone(170, 110, 0.14, 'sawtooth', 0.055, 0.09);
+  }
+}
+
+export const ps1Audio = new PS1AudioEngine();

@@ -1,0 +1,6 @@
+{
+  "name": "VerdeChain",
+  "description": "A PS1-tier 3D underground cannabis empire and decentralized Litecoin economy simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
