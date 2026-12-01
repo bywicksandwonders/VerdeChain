@@ -34,30 +34,30 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'basics',
     shortTitle: '01 · Controls',
-    title: 'First-Person Controls, Look & Street Radar',
+    title: '1st / 3rd Person View, Look & 6-Block District',
     icon: Navigation,
     summary:
-      'Explore the PS2-style 3D city in first-person, step into multiple grow sites, and dodge patrolling police cones.',
+      'Explore the expanded 6-block low-poly 3D neighborhood in first-person or third-person, read building signage, and dodge patrolling police cones.',
     steps: [
       {
-        heading: 'Walk & Sprint (First-Person)',
-        body: 'Use WASD, Arrow keys, or the bottom-right D-Pad to move relative to your view direction. Hold Shift to sprint across alleys.',
+        heading: 'Walk, Sprint & Toggle 1P / 3P Camera [V]',
+        body: 'Use WASD, Arrow keys, or the bottom-right D-Pad to move relative to your view direction. Press V (or the top-right 1P/3P button) anytime to toggle between First-Person and Third-Person over-the-shoulder view. Hold Shift to sprint.',
       },
       {
         heading: 'FPS Mouse Look (Pointer Lock + Drag Fallback)',
-        body: 'Click the 3D viewport to lock your cursor for smooth first-person mouse look (press Esc to release), or hold and drag anytime without locking.',
+        body: 'Click the 3D viewport to lock your cursor for smooth mouse look (press Esc to release), or hold and drag anytime without locking.',
       },
       {
         heading: 'Aim Crosshair & Act (Click / E)',
-        body: 'Point your center reticle (or cursor when unlocked) at any grow bay, bench, PC, doorway, buyer, or storefront and press E or Click within reach.',
+        body: 'Point your center reticle (or cursor when unlocked) at any grow bay, bench, PC, doorway, buyer, civic lot, or signed storefront and press E or Click within reach.',
       },
       {
         heading: 'Bribe Patrolling Officers Directly (E / Click)',
         body: 'Walk up to any patrolling police officer on the street and press E or Click to slip them LTC hush money. Paid-off officers turn sky-blue on your map, lower city heat by 18%, and ignore you for 2 days.',
       },
       {
-        heading: 'Tactical Map [M], GPS Pins & Street Radar',
-        body: 'Press M (or click the bottom-left radar) to open the full-screen Tactical District Map with sector names, filters, and clickable GPS waypoints. Press P for Phone, H for controls, and Esc for Pause/Saves.',
+        heading: 'Tactical Map [M], District Tasks & Street Radar',
+        body: 'Press M (or click the bottom-left radar) to open the 6-block Tactical District Map with sectors and GPS waypoints. After your first sale, your HUD swaps to collapsible District Tasks with bonus LTC & Heat perks. Press P for Phone, H for controls, and Esc for Pause.',
       },
     ],
   },
@@ -111,23 +111,23 @@ const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'selling',
-    shortTitle: '04 · Selling',
-    title: 'Selling Anytime & Buyer Contracts',
+    shortTitle: '04 · Direct Sales',
+    title: 'Instant Direct Sales to Buyers',
     icon: Coins,
     summary:
-      'Move anything you produce immediately via direct sales or fulfill scheduled street contracts.',
+      'Skip waiting on contracts—sell any flower, cured jar, rosin oil, or edible directly whenever you want.',
     steps: [
       {
-        heading: 'Sell Anything Anytime',
-        body: 'You never have to wait on a contract! Open Phone -> Encrypted -> select an unlocked buyer (Dante is unlocked from Day 1) -> use "Sell Stash Now" to sell Dried Flower, Cured Flower, Rosin Oil, or Edibles immediately for LTC.',
+        heading: 'Sell Anything Anytime (Direct Route)',
+        body: 'Open Phone [P] -> Encrypted -> select an unlocked buyer (Dante is unlocked from Day 1) -> use "Direct Drop · Sell Any Stash Now" to sell Dried Flower, Cured Flower, Rosin Oil, or Edibles immediately for peer-to-peer LTC.',
       },
       {
-        heading: 'Distributor Contracts',
-        body: 'Buyers also message you with multi-unit Drop Contracts that pay an extra trust bonus. Walk up to their street spot (Gold dot on radar) and Click / E to complete the hand-off.',
+        heading: 'Walk Up to Street Distributors',
+        body: 'Each buyer also hangs out at a marked alley spot across the 6-block neighborhood—walk up and press E or Click to open their direct counter right away.',
       },
       {
         heading: 'Watch Police Sightlines While Carrying',
-        body: 'Carrying packaged stash outside makes patrolling police cones turn amber/red. Stick to side alleys when transporting goods or keep heat low with carbon scrubbers and city cover.',
+        body: 'Carrying packaged stash outside makes patrolling police cones turn amber/red. Keep Heat down with carbon scrubbers, storefronts, and Metro Precinct payroll upgrades.',
       },
     ],
   },
@@ -156,18 +156,18 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'civic',
     shortTitle: '06 · City & LTC',
-    title: 'Rebuilding the Slums, 9 Storefronts & Local Economy',
+    title: 'Upgrading 7 Civic Landmarks, 9 Shops & Precinct Cover',
     icon: Landmark,
     summary:
-      'Buy 9 local businesses, build Schools, Hospitals, Police, Fire, Parks & Apartments out of slum lots, and inspect the 3-tab Civic Hub.',
+      'Buy 9 signed storefronts, build and expand Parks, Libraries, Schools, Fire Halls, Hospitals, Apartments & Precincts from Lv.1 to Lv.3, and cut police Heat.',
     steps: [
       {
-        heading: 'Walk Up & Upgrade Every Building & Slum Lot',
-        body: 'Walk right up to any of the 20 district properties—all 9 storefronts, 6 civic slum lots (Park, School, Fire, Police, Hospital, Apartments), and 5 residential/warehouse exteriors—and press E or Click to buy or renovate on the spot.',
+        heading: 'Walk Up & Upgrade Every Signed Building & Civic Lot',
+        body: 'Walk up to any of the 25 interactive properties—all 9 storefronts, 7 civic landmarks (Park, Public Library, School, Fire Station, Police Precinct, Hospital, Apartments), and 9 building exteriors—and press E or Click to buy or upgrade from Lv.1 to Lv.3.',
       },
       {
-        heading: 'Economic Breakdown & District Perks',
-        body: 'Open Phone/PC -> Civic & City -> Impact Overview to compare your daily LTC injection against baseline city output. Civic builds cut police heat (Fire Station -12 thermal heat, Precinct cover), raise buyer demand, and transform slum blocks in 3D.',
+        heading: 'Metro Precinct & District Tasks Lower Heat',
+        body: 'Funding Metro Community Precinct puts enforcement on your civic payroll—dropping Heat by -16 / -28 / -42, cutting patrol suspicion and bribe costs, and raising the Raid Threshold. Completing District Tasks unlocks extra LTC and permanent Heat perks.',
       },
       {
         heading: 'Trace Every LTC in ChainFlow & Electrum',

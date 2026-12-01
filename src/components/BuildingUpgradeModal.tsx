@@ -4,6 +4,7 @@ import {
   Building2,
   Check,
   Coins,
+  DoorOpen,
   Hammer,
   Landmark,
   MapPin,
@@ -19,6 +20,7 @@ import {
   CITY_UPGRADES,
   FACILITY_TIERS,
 } from '../data/catalog';
+import { getVenueById } from '../data/venues';
 import {
   BUILDING_RENOVATION_SPOTS,
   CITY_BUILDINGS,
@@ -50,6 +52,7 @@ interface BuildingUpgradeModalProps {
   onUpgradeBuilding: (buildingId: string) => void;
   onSetWaypoint: (wp: MapWaypoint) => void;
   onOpenCivicHub: (tabBusinessId?: CityBusinessId) => void;
+  onEnterVenue?: (venueId: string) => void;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -64,6 +67,7 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
   onUpgradeBuilding,
   onSetWaypoint,
   onOpenCivicHub,
+  onEnterVenue,
 }) => {
   const renderBusinessContent = (businessId: CityBusinessId) => {
     const def = CITY_BUSINESSES.find((b) => b.id === businessId);
@@ -174,6 +178,21 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
               </button>
             )}
 
+            {(() => {
+              const venue = getVenueById(businessId);
+              if (!isOwned || !venue || venue.openAirOnly || !onEnterVenue) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => onEnterVenue(venue.id)}
+                  className="w-full py-2.5 px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <DoorOpen className="w-4 h-4 shrink-0" />
+                  <span>Enter Building ({venue.name})</span>
+                </button>
+              );
+            })()}
+
             <div className="grid grid-cols-2 gap-2">
               {spot && (
                 <button
@@ -217,8 +236,14 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     const spot = CIVIC_LOT_SPOTS.find((s) => s.upgradeId === upgradeId);
     if (!def) return null;
 
-    const built = Boolean(state.cityUpgrades?.[upgradeId]);
-    const canAfford = state.balanceLTC >= def.costLTC + 0.0004;
+    const level = state.civicLevels?.[upgradeId] ?? (state.cityUpgrades?.[upgradeId] ? 1 : 0);
+    const built = level > 0;
+    const isMax = level >= 3;
+    const curIdx = built ? Math.min(2, level - 1) : 0;
+    const nextIdx = built ? Math.min(2, level) : 0;
+    const nextCost = level === 0 ? def.costLTC : isMax ? 0 : def.upgradeCosts[level - 1];
+    const canAfford = state.balanceLTC >= nextCost + 0.0004;
+    const raidThresholds = [92, 94, 96];
 
     return (
       <>
@@ -227,6 +252,10 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
               <Landmark className="w-3.5 h-3.5 shrink-0" />
               <span>{slum ? `Site: ${slum.slumName}` : def.lotLabel}</span>
+              <span className="text-slate-600">·</span>
+              <span className={built ? 'text-emerald-300' : 'text-amber-300'}>
+                {built ? `Lv.${level}/3 · ${def.levelNames[curIdx]}` : 'Unbuilt Lot'}
+              </span>
             </div>
             <h2 className="text-base font-display font-bold text-slate-100 truncate mt-0.5">
               {def.name}
@@ -249,30 +278,52 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
               <div className="text-[10px] text-slate-500">Buyer Demand</div>
               <div className="text-amber-300 font-semibold mt-0.5">
-                +{Math.round(def.demandBonus * 100)}%
+                {built ? `+${Math.round(def.demandBonusLevels[curIdx] * 100)}%` : '0%'}
+                {!isMax ? ` → +${Math.round(def.demandBonusLevels[nextIdx] * 100)}%` : ''}
               </div>
             </div>
             <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
-              <div className="text-[10px] text-slate-500">Civic Cover</div>
+              <div className="text-[10px] text-slate-500">
+                {def.heatReliefLevels[nextIdx] > 0 ? 'Heat Relief' : 'Civic Cover'}
+              </div>
               <div className="text-emerald-400 font-semibold mt-0.5">
-                +{def.stealthBonus} Stealth
+                {def.heatReliefLevels[nextIdx] > 0
+                  ? `${built ? `-${def.heatReliefLevels[curIdx]}` : '0'}${!isMax ? ` → -${def.heatReliefLevels[nextIdx]}` : ''}`
+                  : `${built ? `+${def.stealthBonusLevels[curIdx]}` : '0'}${!isMax ? ` → +${def.stealthBonusLevels[nextIdx]}` : ''}`}
               </div>
             </div>
             <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
               <div className="text-[10px] text-slate-500">Jobs Created</div>
-              <div className="text-sky-300 font-semibold mt-0.5">+{def.jobsSupported} Jobs</div>
+              <div className="text-sky-300 font-semibold mt-0.5">
+                {built ? `+${def.jobsLevels[curIdx]}` : '0'}
+                {!isMax ? ` → +${def.jobsLevels[nextIdx]}` : ''}
+              </div>
             </div>
           </div>
 
+          {upgradeId === 'policeStation' && (
+            <div className="px-3 py-2 rounded border border-sky-800/60 bg-sky-950/30 text-[11px] text-sky-200 flex items-center gap-2">
+              <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span>
+                Police Payroll Shield:{' '}
+                {built
+                  ? `Active Lv.${level} (-${def.heatReliefLevels[curIdx]} Heat, Raid Threshold ${raidThresholds[curIdx]}%, lower cop suspicion & bribes)`
+                  : 'Cops rarely target the benefactor funding their precinct—cuts Heat by -16/-28/-42 and raises Raid Threshold.'}
+              </span>
+            </div>
+          )}
+
           <div className="px-3 py-2 rounded border border-slate-800 bg-[#171c26] text-[11px] text-emerald-300 font-mono">
-            District Perk: {def.perkLabel}
+            {isMax
+              ? `Active Lv.3 Perk: ${def.levelPerks[2]}`
+              : `${built ? `Next Lv.${level + 1}` : 'Lv.1'} (${def.levelNames[nextIdx]}): ${def.levelPerks[nextIdx]}`}
           </div>
 
           <div className="flex flex-col gap-2">
-            {built ? (
+            {isMax ? (
               <div className="w-full py-2.5 px-4 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                 <Check className="w-4 h-4 shrink-0" />
-                <span>Built & Reclaimed in 3D City</span>
+                <span>Flagship Level 3 Active ({def.levelNames[2]})</span>
               </div>
             ) : (
               <button
@@ -282,9 +333,28 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
                 className="w-full py-2.5 px-4 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-2 transition-colors"
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
-                <span>Rebuild Slum Lot ({def.costLTC.toFixed(2)} LTC)</span>
+                <span>
+                  {built
+                    ? `Expand to Lv.${level + 1}: ${def.levelNames[nextIdx]} (${nextCost.toFixed(2)} LTC)`
+                    : `Rebuild Slum Lot → Lv.1 (${nextCost.toFixed(2)} LTC)`}
+                </span>
               </button>
             )}
+
+            {(() => {
+              const venue = getVenueById(upgradeId);
+              if (!built || !venue || venue.openAirOnly || !onEnterVenue) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => onEnterVenue(venue.id)}
+                  className="w-full py-2.5 px-4 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <DoorOpen className="w-4 h-4 shrink-0" />
+                  <span>Enter Building ({venue.name})</span>
+                </button>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-2">
               {spot && (
@@ -429,6 +499,21 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
                 </span>
               </button>
             )}
+
+            {(() => {
+              const venue = getVenueById(buildingId);
+              if (lvl < 1 || !venue || venue.openAirOnly || !onEnterVenue) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => onEnterVenue(venue.id)}
+                  className="w-full py-2.5 px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <DoorOpen className="w-4 h-4 shrink-0" />
+                  <span>Enter Building ({venue.name})</span>
+                </button>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-2">
               {spot && (

@@ -43,7 +43,6 @@ interface ComputerOSProps {
   onGenerateAddress: () => void;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
-  onFulfillOrder: (orderId: string) => void;
   onSellDirect: (
     distributorId: string,
     product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
@@ -89,7 +88,6 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onGenerateAddress,
   onBuySupply,
   onBuyUpgrade,
-  onFulfillOrder,
   onSellDirect,
   onHireEmployee,
   onSwitchSite,
@@ -202,7 +200,6 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                 {app === 'comms' && (
                   <CommsApp
                     state={state}
-                    onFulfillOrder={onFulfillOrder}
                     onSellDirect={onSellDirect}
                     onHireEmployee={onHireEmployee}
                     onSwitchSite={onSwitchSite}

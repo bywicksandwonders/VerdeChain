@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pause, Play, Radio, SkipBack, SkipForward, VolumeX } from 'lucide-react';
+import { Pause, Play, Radio, Shuffle, SkipBack, SkipForward, VolumeX } from 'lucide-react';
 import { LOFI_TRACKS } from '../audio/lofiRadio';
 
 interface LofiRadioWidgetProps {
@@ -7,6 +7,8 @@ interface LofiRadioWidgetProps {
   playing: boolean;
   muted: boolean;
   trackIndex: number;
+  autoMix?: boolean;
+  onToggleAutoMix?: () => void;
   onTogglePlay: () => void;
   onPrevTrack: () => void;
   onNextTrack: () => void;
@@ -17,6 +19,8 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
   playing,
   muted,
   trackIndex,
+  autoMix = true,
+  onToggleAutoMix,
   onTogglePlay,
   onPrevTrack,
   onNextTrack,
@@ -25,13 +29,13 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
   const isActive = enabled && !muted;
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg text-xs max-w-full">
+    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg text-xs max-w-full">
       <Radio
         className={`w-3.5 h-3.5 shrink-0 ${
           isActive && playing ? 'text-emerald-400' : 'text-slate-500'
         }`}
       />
-      <div className="min-w-0 w-[124px]">
+      <div className="min-w-0 w-[132px]">
         <div className="text-[11px] font-medium text-slate-100 truncate leading-tight">
           {track.title}
         </div>
@@ -43,13 +47,31 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
             </>
           ) : (
             <span className="truncate">
-              Lofi · {track.bpm} BPM {!enabled ? '(Paused)' : playing ? '' : '· Tap'}
+              {track.genreLabel} · {track.bpm} BPM {!enabled ? '(Off)' : playing ? '' : '· Tap'}
             </span>
           )}
         </div>
       </div>
 
       <div className="flex items-center gap-0.5 pl-1 border-l border-slate-800">
+        {onToggleAutoMix && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleAutoMix();
+            }}
+            className={`p-1 rounded transition-colors ${
+              autoMix
+                ? 'text-amber-300 bg-amber-950/50 hover:bg-amber-900/60'
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800'
+            }`}
+            title={autoMix ? 'Auto-Mix Genre Rotation: ON' : 'Auto-Mix Genre Rotation: OFF'}
+            aria-label="Toggle Auto-Mix"
+          >
+            <Shuffle className="w-3 h-3" />
+          </button>
+        )}
         <button
           type="button"
           onClick={(e) => {
@@ -57,7 +79,7 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
             onPrevTrack();
           }}
           className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
-          title="Previous Lofi Track"
+          title="Previous Track"
           aria-label="Previous Track"
         >
           <SkipBack className="w-3.5 h-3.5" />
@@ -73,8 +95,8 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
               ? 'text-emerald-400 hover:text-emerald-300 hover:bg-slate-800'
               : 'text-slate-400 hover:text-white hover:bg-slate-800'
           }`}
-          title={enabled ? 'Pause Lofi Radio' : 'Play Lofi Radio'}
-          aria-label={enabled ? 'Pause Lofi Radio' : 'Play Lofi Radio'}
+          title={enabled ? 'Pause VerdeFM Radio' : 'Play VerdeFM Radio'}
+          aria-label={enabled ? 'Pause Radio' : 'Play Radio'}
         >
           {enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
         </button>
@@ -85,7 +107,7 @@ export const LofiRadioWidget: React.FC<LofiRadioWidgetProps> = ({
             onNextTrack();
           }}
           className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
-          title="Next Lofi Track"
+          title="Next Track"
           aria-label="Next Track"
         >
           <SkipForward className="w-3.5 h-3.5" />

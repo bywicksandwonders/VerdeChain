@@ -1,6 +1,6 @@
 export type FacilityTierId = 'basement' | 'studio' | 'warehouse' | 'bunker';
 
-export type WorldZone = 'city' | 'interior';
+export type WorldZone = 'city' | 'interior' | 'venue';
 
 export type StrainId =
   | 'northern_brick'
@@ -216,6 +216,7 @@ export type CityUpgradeId =
   | 'repavedRoads'
   | 'greenwayPark'
   | 'transitShelters'
+  | 'publicLibrary'
   | 'publicSchool'
   | 'fireStation'
   | 'policeStation'
@@ -254,12 +255,37 @@ export interface CityUpgradeDef {
   lotLabel: string;
   perkLabel: string;
   costLTC: number;
+  upgradeCosts: [number, number];
+  levelNames: [string, string, string];
+  levelPerks: [string, string, string];
   vitalityBoost: number;
+  vitalityLevels: [number, number, number];
   demandBonus: number;
+  demandBonusLevels: [number, number, number];
   stealthBonus: number;
+  stealthBonusLevels: [number, number, number];
   jobsSupported: number;
+  jobsLevels: [number, number, number];
+  heatReliefLevels: [number, number, number];
   sector: EconomySectorId;
   description: string;
+}
+
+export interface DistrictTaskDef {
+  id: string;
+  title: string;
+  description: string;
+  rewardLTC: number;
+  perkLabel: string;
+  heatReduction: number;
+  demandBonus: number;
+  waypoint?: { x: number; z: number; label: string };
+}
+
+export interface DistrictTasksState {
+  startupCompleted: boolean;
+  completedTaskIds: string[];
+  panelCollapsed: boolean;
 }
 
 export interface BuildingRenovationDef {
@@ -383,6 +409,9 @@ export interface GameState {
   activeZone: WorldZone;
   cityPos: { x: number; z: number };
   interiorPos: { x: number; z: number };
+  activeVenueId: string | null;
+  venuePos: { x: number; z: number };
+  venuePerkUsedDay: Record<string, number>;
   facilityTier: FacilityTierId;
   activeSiteId: FacilityTierId;
   sites: Record<FacilityTierId, FacilitySiteState>;
@@ -411,7 +440,9 @@ export interface GameState {
   pnl: PnLSummary;
   ownedBusinesses: Record<CityBusinessId, OwnedBusinessState>;
   cityUpgrades: Record<CityUpgradeId, boolean>;
+  civicLevels: Record<CityUpgradeId, number>;
   buildingUpgrades: Record<string, number>;
+  districtTasks: DistrictTasksState;
   copBribes: Record<string, number>;
   supplyPreferences: SupplyPreferences;
   raid: RaidState;
@@ -436,6 +467,10 @@ export interface NearbyPrompt {
   type:
     | 'enter_facility'
     | 'exit_facility'
+    | 'enter_venue'
+    | 'exit_venue'
+    | 'venue_perk'
+    | 'venue_upgrade'
     | 'grow_slot'
     | 'processing'
     | 'office_pc'

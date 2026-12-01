@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
+  BookOpen,
   Briefcase,
   Building,
   Building2,
@@ -38,6 +39,7 @@ const UPGRADE_ICONS: Record<CityUpgradeId, React.ComponentType<{ className?: str
   repavedRoads: Route,
   greenwayPark: Trees,
   transitShelters: Building,
+  publicLibrary: BookOpen,
   publicSchool: GraduationCap,
   fireStation: Flame,
   policeStation: Shield,
@@ -64,6 +66,8 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   const civic = getCityCivicModifiers(state);
   const owned = state.ownedBusinesses || ({} as GameState['ownedBusinesses']);
   const upgrades = state.cityUpgrades || ({} as GameState['cityUpgrades']);
+  const civicLevels = state.civicLevels || ({} as GameState['civicLevels']);
+  const getCivicLevel = (id: CityUpgradeId) => civicLevels[id] ?? (upgrades[id] ? 1 : 0);
   const buildingUpgrades = state.buildingUpgrades || {};
   const renovatedExteriorsCount = BUILDING_RENOVATIONS.filter(
     (b) => (buildingUpgrades[b.buildingId] ?? 0) > 0
@@ -71,6 +75,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
 
   const landmarkChecklist: Array<{ id: CityUpgradeId; label: string }> = [
     { id: 'greenwayPark', label: 'Park' },
+    { id: 'publicLibrary', label: 'Library' },
     { id: 'publicSchool', label: 'School' },
     { id: 'fireStation', label: 'Fire Dept' },
     { id: 'policeStation', label: 'Precinct' },
@@ -94,7 +99,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
             <span className="truncate">Civic & City Hub</span>
           </div>
           <div className="text-[11px] text-slate-400 truncate">
-            Slum Reconstruction · 9 Businesses · Economic Footprint
+            7 Landmarks (Lv.1–3) · 9 Businesses · Economic Footprint
           </div>
         </div>
         <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0">
@@ -178,9 +183,10 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[10px] font-mono">
                 {landmarkChecklist.map((item) => {
-                  const built = Boolean(upgrades[item.id]);
+                  const lvl = getCivicLevel(item.id);
+                  const built = lvl > 0;
                   return (
                     <div
                       key={item.id}
@@ -191,7 +197,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                       }`}
                     >
                       <span className="truncate">{item.label}</span>
-                      <span className="shrink-0">{built ? 'OK' : '--'}</span>
+                      <span className="shrink-0">{built ? `Lv.${lvl}` : '--'}</span>
                     </div>
                   );
                 })}
@@ -269,8 +275,8 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                     `${(state.streetDemandMultiplier * 100).toFixed(0)}% buyer prices (+${Math.round(civic.demandBonus * 100)}% permanent)`,
                   ],
                   [
-                    '4. Civic Stealth & Heat Relief',
-                    `-${civic.civicMitigation} total heat cover${civic.fireHeatRelief > 0 ? ' (incl. Fire Station -12)' : ''}`,
+                    '4. Civic Stealth & Precinct Shield',
+                    `-${civic.civicMitigation} heat cover${civic.precinctCover > 0 ? ` (Precinct -${civic.precinctCover}, Raid ${civic.raidThreshold}%)` : civic.fireHeatRelief > 0 ? ` (Fire -${civic.fireHeatRelief})` : ''}`,
                   ],
                   [
                     '5. Cumulative Civic + Supply Spend',
@@ -337,31 +343,40 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
           <div className="space-y-3">
             <div className="p-2.5 rounded border border-slate-800 bg-[#151a24] text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
               <span>
-                Completed Projects:{' '}
+                Civic Builds:{' '}
                 <strong className="font-mono text-emerald-400">
                   {civic.districtUpgradesCount}/{CITY_UPGRADES.length}
                 </strong>
+                {' · '}Total Tiers:{' '}
+                <strong className="font-mono text-sky-400">
+                  {civic.districtCivicLevelsTotal}/{CITY_UPGRADES.length * 3}
+                </strong>
               </span>
-              <span className="text-slate-400">Replaces slum lots in 3D immediately</span>
+              <span className="text-slate-400">Upgrades Lv.1 → Lv.3 transform 3D city</span>
             </div>
 
             {[
-              { heading: 'Civic Landmarks (Replace Slum Lots)', items: civicLandmarks },
-              { heading: 'District Street Infrastructure', items: infraWorks },
+              { heading: 'Civic Landmarks (Lv.1–Lv.3 Reconstruction)', items: civicLandmarks },
+              { heading: 'District Street Infrastructure (Lv.1–Lv.3)', items: infraWorks },
             ].map((section) => (
               <div key={section.heading} className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
                   {section.heading}
                 </div>
                 {section.items.map((u) => {
-                  const installed = Boolean(upgrades[u.id]);
-                  const canAfford = state.balanceLTC >= u.costLTC + 0.0004;
+                  const lvl = getCivicLevel(u.id);
+                  const built = lvl > 0;
+                  const isMax = lvl >= 3;
+                  const curIdx = built ? Math.min(2, lvl - 1) : 0;
+                  const nextIdx = built ? Math.min(2, lvl) : 0;
+                  const nextCost = lvl === 0 ? u.costLTC : isMax ? 0 : u.upgradeCosts[lvl - 1];
+                  const canAfford = state.balanceLTC >= nextCost + 0.0004;
                   const Icon = UPGRADE_ICONS[u.id] || Building;
                   return (
                     <div
                       key={u.id}
                       className={`p-3 rounded-lg border space-y-2 ${
-                        installed
+                        built
                           ? 'border-emerald-700/60 bg-[#121e1b]'
                           : 'border-slate-800 bg-[#171c26]'
                       }`}
@@ -371,33 +386,41 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                           <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5 truncate">
                             <Icon
                               className={`w-3.5 h-3.5 shrink-0 ${
-                                installed ? 'text-emerald-400' : 'text-amber-400'
+                                built ? 'text-emerald-400' : 'text-amber-400'
                               }`}
                             />
                             <span className="truncate">{u.name}</span>
                           </div>
-                          <div className="text-[11px] text-sky-300/90 truncate">{u.lotLabel}</div>
+                          <div className="text-[11px] text-sky-300/90 truncate">
+                            {built ? `Lv.${lvl}/3 · ${u.levelNames[curIdx]}` : u.lotLabel}
+                          </div>
                         </div>
                         <span
                           className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${
-                            installed ? 'text-emerald-400' : 'text-blue-400'
+                            isMax
+                              ? 'text-emerald-400'
+                              : built
+                              ? 'text-sky-300'
+                              : 'text-blue-400'
                           }`}
                         >
-                          {installed ? 'Built' : `${u.costLTC.toFixed(2)} LTC`}
+                          {isMax ? 'Max Lv.3' : `${nextCost.toFixed(2)} LTC`}
                         </span>
                       </div>
 
                       <p className="text-[11px] text-slate-300 leading-snug">{u.description}</p>
 
                       <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] font-mono tabular-nums text-emerald-300/90">
-                        <span>{u.perkLabel}</span>
-                        <span className="text-slate-400">+{u.jobsSupported} jobs</span>
+                        <span>{built ? u.levelPerks[curIdx] : u.levelPerks[0]}</span>
+                        <span className="text-slate-400">
+                          +{u.jobsLevels[built ? curIdx : 0]} jobs
+                        </span>
                       </div>
 
-                      {installed ? (
+                      {isMax ? (
                         <div className="py-1.5 px-3 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                           <Check className="w-3.5 h-3.5 shrink-0" />
-                          <span>Built & Active in City</span>
+                          <span>Flagship Level 3 Active</span>
                         </div>
                       ) : (
                         <button
@@ -407,7 +430,11 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                           className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                         >
                           <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>Fund Construction ({u.costLTC.toFixed(2)} LTC)</span>
+                          <span>
+                            {built
+                              ? `Upgrade Lv.${lvl + 1}: ${u.levelNames[nextIdx]} (${nextCost.toFixed(2)} LTC)`
+                              : `Fund Construction → Lv.1 (${nextCost.toFixed(2)} LTC)`}
+                          </span>
                         </button>
                       )}
                     </div>

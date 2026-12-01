@@ -1,22 +1,22 @@
 import * as THREE from 'three';
 
-function createSmoothCanvas(
+function createPs2Canvas(
   size: number,
   draw: (ctx: CanvasRenderingContext2D, s: number) => void,
-  options?: { clamp?: boolean; dataMap?: boolean }
+  options?: { smooth?: boolean; clamp?: boolean; dataMap?: boolean }
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  const smooth = options?.smooth ?? true;
+  ctx.imageSmoothingEnabled = smooth;
   draw(ctx, size);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = options?.dataMap ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+  tex.minFilter = smooth ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter;
   tex.wrapS = options?.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = options?.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.needsUpdate = true;
@@ -24,78 +24,8 @@ function createSmoothCanvas(
 }
 
 /**
- * Generates smooth tileable multi-octave value noise into an ImageData buffer
- * (no blocky 4x4 pixel grid artifacts).
- */
-function paintSmoothNoise(
-  ctx: CanvasRenderingContext2D,
-  size: number,
-  baseR: number,
-  baseG: number,
-  baseB: number,
-  ampR: number,
-  ampG: number,
-  ampB: number,
-  freq: number,
-  seed: number
-) {
-  const img = ctx.createImageData(size, size);
-  const d = img.data;
-
-  const hash = (ix: number, iy: number, s: number) => {
-    const wx = ((ix % freq) + freq) % freq;
-    const wy = ((iy % freq) + freq) % freq;
-    const n = Math.sin(wx * 127.1 + wy * 311.7 + s * 74.7) * 43758.5453;
-    return n - Math.floor(n);
-  };
-
-  const smoothVal = (u: number, v: number, f: number, s: number) => {
-    const gx = u * f;
-    const gy = v * f;
-    const x0 = Math.floor(gx);
-    const y0 = Math.floor(gy);
-    const fx = gx - x0;
-    const fy = gy - y0;
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-
-    const h = (ix: number, iy: number) => {
-      const wx = ((ix % f) + f) % f;
-      const wy = ((iy % f) + f) % f;
-      const n = Math.sin(wx * 127.1 + wy * 311.7 + s * 74.7) * 43758.5453;
-      return n - Math.floor(n);
-    };
-
-    const a = h(x0, y0);
-    const b = h(x0 + 1, y0);
-    const c = h(x0, y0 + 1);
-    const e = h(x0 + 1, y0 + 1);
-    return a + (b - a) * sx + (c - a) * sy + (a - b - c + e) * sx * sy;
-  };
-
-  void hash;
-
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const n1 = smoothVal(u, v, freq, seed);
-      const n2 = smoothVal(u, v, freq * 2, seed + 13) * 0.5;
-      const n3 = smoothVal(u, v, freq * 4, seed + 31) * 0.25;
-      const val = (n1 + n2 + n3) / 1.75 - 0.5;
-
-      const idx = (y * size + x) * 4;
-      d[idx] = Math.max(0, Math.min(255, Math.round(baseR + val * ampR)));
-      d[idx + 1] = Math.max(0, Math.min(255, Math.round(baseG + val * ampG)));
-      d[idx + 2] = Math.max(0, Math.min(255, Math.round(baseB + val * ampB)));
-      d[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-/**
- * Converts a grayscale heightfield canvas into a smooth tangent-space RGB normal map.
+ * Converts a grayscale heightfield canvas into a tangent-space RGB normal map.
+ * Essential for crisp PS2/early-PS3 relief lighting under angled GTA dusk sunlight.
  */
 function heightToNormalTexture(
   size: number,
@@ -108,7 +38,6 @@ function heightToNormalTexture(
   hCanvas.width = size;
   hCanvas.height = size;
   const hCtx = hCanvas.getContext('2d')!;
-  hCtx.imageSmoothingEnabled = true;
   drawHeight(hCtx, size);
   const src = hCtx.getImageData(0, 0, size, size).data;
 
@@ -183,46 +112,50 @@ export interface PS1TexturePack {
   civicLimestone: THREE.CanvasTexture;
   courtSurface: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
-  // GTA San Andreas high-detail textures
-  stuccoWall: THREE.CanvasTexture;
-  roofTile: THREE.CanvasTexture;
-  roofNormal: THREE.CanvasTexture;
-  palmBark: THREE.CanvasTexture;
-  palmBarkNormal: THREE.CanvasTexture;
-  palmFrond: THREE.CanvasTexture;
-  chainLinkAlpha: THREE.CanvasTexture;
+  chainLinkFence: THREE.CanvasTexture;
+  venueWoodFloor: THREE.CanvasTexture;
+  venueTileFloor: THREE.CanvasTexture;
+  createSignBoardTexture: (
+    title: string,
+    subtext?: string,
+    bgHex?: string,
+    fgHex?: string,
+    accentHex?: string
+  ) => THREE.CanvasTexture;
   applyMaxAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
 }
 
 export function createPS1TexturePack(): PS1TexturePack {
-  // Smooth stained basement/garage concrete slab
-  const concreteFloor = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 54, 58, 65, 22, 22, 24, 12, 1.7);
-
-    // Subtle oil & water stains
-    const stain = ctx.createRadialGradient(180, 310, 12, 180, 310, 96);
-    stain.addColorStop(0, 'rgba(18, 22, 28, 0.42)');
-    stain.addColorStop(1, 'rgba(18, 22, 28, 0)');
-    ctx.fillStyle = stain;
-    ctx.fillRect(70, 200, 220, 220);
-
-    // Expansion seams
-    ctx.strokeStyle = 'rgba(20, 24, 30, 0.65)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
+  const concreteFloor = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#252b34';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      for (let x = 0; x < s; x += 4) {
+        const n = ((x * 19 + y * 37 + ((x ^ y) * 7)) % 23) - 11;
+        const v = 39 + n;
+        ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v + 9})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    ctx.fillStyle = 'rgba(12, 15, 20, 0.45)';
     ctx.beginPath();
-    ctx.moveTo(s / 2, 0);
-    ctx.lineTo(s / 2, s);
-    ctx.moveTo(0, s / 2);
-    ctx.lineTo(s, s / 2);
-    ctx.stroke();
+    ctx.arc(92, 150, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#171b22';
+    ctx.fillRect(0, 0, s, 4);
+    ctx.fillRect(0, 0, 4, s);
+    ctx.fillRect(s / 2, 0, 2, s);
+    ctx.fillRect(0, s / 2, s, 2);
+    ctx.fillStyle = '#363d49';
+    ctx.fillRect(4, 4, s - 4, 2);
+    ctx.fillRect(4, 4, 2, s - 4);
   });
   concreteFloor.repeat.set(6, 6);
 
-  // Smooth Cinder Block Interior & Concrete Commercial Wall
-  const cinderWall = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 74, 80, 88, 18, 18, 20, 16, 4.2);
+  const cinderWall = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#313742';
+    ctx.fillRect(0, 0, s, s);
     const rows = 8;
     const cols = 4;
     const h = s / rows;
@@ -232,129 +165,104 @@ export function createPS1TexturePack(): PS1TexturePack {
       for (let c = -1; c <= cols; c++) {
         const bx = c * w + offset;
         const by = r * h;
-        const delta = (((r * 17 + c * 31) % 15) - 7) * 1.4;
-        ctx.fillStyle = `rgba(${88 + delta}, ${94 + delta}, ${104 + delta}, 0.55)`;
-        ctx.fillRect(bx + 3, by + 3, w - 6, h - 6);
-        // Subtle bevel highlight
-        ctx.fillStyle = 'rgba(220, 226, 235, 0.12)';
-        ctx.fillRect(bx + 4, by + 4, w - 8, 4);
-        // Mortar joint
-        ctx.fillStyle = 'rgba(30, 35, 42, 0.72)';
-        ctx.fillRect(bx, by, w, 3);
-        ctx.fillRect(bx, by, 3, h);
+        const shade = 48 + ((r * 11 + c * 17) % 16);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 9})`;
+        ctx.fillRect(bx + 2, by + 2, w - 4, h - 4);
+        ctx.fillStyle = `rgb(${shade + 10}, ${shade + 14}, ${shade + 18})`;
+        ctx.fillRect(bx + 3, by + 3, w - 6, 3);
+        ctx.fillStyle = '#1b1f26';
+        ctx.fillRect(bx, by, w, 2);
+        ctx.fillRect(bx, by, 2, h);
       }
     }
   });
   cinderWall.repeat.set(4, 2);
 
-  // Reflective Mylar Foil Sheet
-  const mylarWall = createSmoothCanvas(256, (ctx, s) => {
-    const base = ctx.createLinearGradient(0, 0, s, s);
-    base.addColorStop(0, '#cbd5e1');
-    base.addColorStop(0.5, '#94a3b8');
-    base.addColorStop(1, '#e2e8f0');
-    ctx.fillStyle = base;
+  const mylarWall = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#94a3b8';
     ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = 2;
-    for (let i = -s; i < s * 2; i += 24) {
-      ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i + s, s);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(i + s, 0);
-      ctx.lineTo(i, s);
-      ctx.stroke();
+    for (let y = 0; y < s; y += 16) {
+      for (let x = 0; x < s; x += 16) {
+        const diag = ((x + y) / 16) % 2 === 0;
+        ctx.fillStyle = diag ? '#cbd5e1' : '#718096';
+        ctx.fillRect(x, y, 16, 16);
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(x + 2, y + 2, 5, 5);
+        ctx.fillStyle = 'rgba(30,41,59,0.28)';
+        ctx.fillRect(x + 11, y + 11, 5, 5);
+      }
     }
   });
   mylarWall.repeat.set(5, 2);
 
-  // Smooth Lathe Terracotta Pot
-  const terracottaPot = createSmoothCanvas(256, (ctx, s) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, '#7c381c');
-    grad.addColorStop(0.14, '#c26541');
-    grad.addColorStop(0.55, '#a85130');
-    grad.addColorStop(1, '#7d391e');
-    ctx.fillStyle = grad;
+  const terracottaPot = createPs2Canvas(128, (ctx, s) => {
+    ctx.fillStyle = '#9a4a2b';
     ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = 'rgba(255, 220, 190, 0.12)';
-    ctx.fillRect(0, 26, s, 8);
+    for (let y = 0; y < s; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? '#853d21' : '#b25937';
+      ctx.fillRect(0, y, s, 2);
+    }
+    ctx.fillStyle = '#6e3018';
+    ctx.fillRect(0, 0, s, 10);
+    ctx.fillStyle = '#c96f49';
+    ctx.fillRect(0, 10, s, 4);
   });
 
-  // Smooth Organic Soil (Dry & Wet)
-  const soilDry = createSmoothCanvas(256, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 86, 62, 43, 38, 28, 22, 18, 9.1);
-    for (let i = 0; i < 180; i++) {
-      const x = (i * 53 + 17) % s;
-      const y = (i * 97 + 29) % s;
-      const r = 1.5 + (i % 3);
-      ctx.fillStyle = i % 5 === 0 ? 'rgba(176, 150, 120, 0.55)' : 'rgba(42, 28, 18, 0.45)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+  const soilDry = createPs2Canvas(128, (ctx, s) => {
+    ctx.fillStyle = '#4a3525';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 480; i++) {
+      const x = (i * 29) % s;
+      const y = (i * 47) % s;
+      ctx.fillStyle = i % 5 === 0 ? '#8b7355' : i % 3 === 0 ? '#5c4330' : '#322216';
+      ctx.fillRect(x, y, 3, 3);
     }
   });
 
-  const soilWet = createSmoothCanvas(256, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 40, 26, 17, 22, 15, 10, 18, 9.1);
-    for (let i = 0; i < 160; i++) {
-      const x = (i * 53 + 17) % s;
-      const y = (i * 97 + 29) % s;
-      const r = 1.5 + (i % 3);
-      ctx.fillStyle = i % 6 === 0 ? 'rgba(92, 68, 48, 0.45)' : 'rgba(16, 10, 6, 0.55)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
+  const soilWet = createPs2Canvas(128, (ctx, s) => {
+    ctx.fillStyle = '#22150d';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 480; i++) {
+      const x = (i * 29) % s;
+      const y = (i * 47) % s;
+      ctx.fillStyle = i % 6 === 0 ? '#443222' : i % 3 === 0 ? '#301e13' : '#140c06';
+      ctx.fillRect(x, y, 3, 3);
     }
   });
 
-  // Rich Cedar & Oak Plank Grain
-  const woodBench = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 118, 78, 48, 26, 18, 12, 10, 14.3);
-    const planks = 8;
-    const ph = s / planks;
-    for (let p = 0; p < planks; p++) {
-      const py = p * ph;
-      const g = ctx.createLinearGradient(0, py, 0, py + ph);
-      g.addColorStop(0, 'rgba(255, 220, 185, 0.14)');
-      g.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
-      g.addColorStop(1, 'rgba(35, 18, 8, 0.35)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, py, s, ph - 2);
+  const woodBench = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#6b472b';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 16) {
+      ctx.fillStyle = y % 32 === 0 ? '#5c3c24' : '#785132';
+      ctx.fillRect(0, y, s, 14);
+      ctx.fillStyle = '#8b6140';
+      ctx.fillRect(0, y + 3, s, 3);
       ctx.fillStyle = '#3b2414';
-      ctx.fillRect(0, py + ph - 3, s, 3);
+      ctx.fillRect(0, y + 14, s, 2);
     }
+    ctx.fillStyle = '#3b2414';
+    ctx.fillRect(48, 24, 12, 6);
+    ctx.fillRect(160, 88, 14, 6);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(10, 6, 3, 3);
+    ctx.fillRect(10, 22, 3, 3);
   });
 
-  // Smooth Botanical Leaf Vein Texture
-  const leafPixel = createSmoothCanvas(256, (ctx, s) => {
-    const g = ctx.createLinearGradient(0, 0, s, s);
-    g.addColorStop(0, '#15803d');
-    g.addColorStop(0.5, '#22c55e');
-    g.addColorStop(1, '#166534');
-    ctx.fillStyle = g;
+  const leafPixel = createPs2Canvas(128, (ctx, s) => {
+    ctx.fillStyle = '#166534';
     ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = 'rgba(134, 239, 172, 0.48)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(s / 2, s);
-    ctx.lineTo(s / 2, 0);
-    ctx.stroke();
-    ctx.lineWidth = 2;
-    for (let y = 32; y < s; y += 36) {
-      ctx.beginPath();
-      ctx.moveTo(s / 2, y);
-      ctx.lineTo(s * 0.15, y - 28);
-      ctx.moveTo(s / 2, y);
-      ctx.lineTo(s * 0.85, y - 28);
-      ctx.stroke();
+    for (let i = 0; i < 360; i++) {
+      const x = (i * 19) % s;
+      const y = (i * 37) % s;
+      ctx.fillStyle = i % 2 === 0 ? '#22c55e' : '#15803d';
+      ctx.fillRect(x, y, 4, 4);
     }
+    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(s / 2 - 2, 0, 4, s);
   });
 
-  // Crisp Workstation Terminal Monitor
-  const crtScreen = createSmoothCanvas(256, (ctx, s) => {
+  const crtScreen = createPs2Canvas(256, (ctx, s) => {
     ctx.fillStyle = '#09101d';
     ctx.fillRect(0, 0, s, s);
     ctx.fillStyle = '#1d4ed8';
@@ -369,482 +277,463 @@ export function createPS1TexturePack(): PS1TexturePack {
     for (let y = 98; y < 220; y += 22) {
       ctx.fillRect(20, y, 120 + ((y * 13) % 86), 9);
     }
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    for (let y = 0; y < s; y += 6) {
+      ctx.fillRect(0, y, s, 2);
+    }
   });
 
-  // 512px Smooth GTA San Andreas Cracked Asphalt + Tire Tracks + Dusk Sheen
-  const asphaltRoad = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 44, 46, 52, 22, 22, 24, 20, 3.1);
+  // GTA SA Dusk Cracked Asphalt + Damp Tire Tracks & Puddles
+  const asphaltRoad = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#181b22';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      for (let x = 0; x < s; x += 4) {
+        const n = ((x * 23 + y * 41 + ((x * y) % 19)) % 21) - 10;
+        const v = 28 + n;
+        ctx.fillStyle = `rgb(${v}, ${v + 2}, ${v + 5})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    // Worn tire-track darkening
+    ctx.fillStyle = 'rgba(8, 10, 14, 0.35)';
+    ctx.fillRect(48, 0, 36, s);
+    ctx.fillRect(164, 0, 36, s);
 
-    // Subtle worn California tire paths
-    const trackL = ctx.createLinearGradient(88, 0, 184, 0);
-    trackL.addColorStop(0, 'rgba(14, 16, 20, 0)');
-    trackL.addColorStop(0.5, 'rgba(14, 16, 20, 0.34)');
-    trackL.addColorStop(1, 'rgba(14, 16, 20, 0)');
-    ctx.fillStyle = trackL;
-    ctx.fillRect(88, 0, 96, s);
-
-    const trackR = ctx.createLinearGradient(328, 0, 424, 0);
-    trackR.addColorStop(0, 'rgba(14, 16, 20, 0)');
-    trackR.addColorStop(0.5, 'rgba(14, 16, 20, 0.34)');
-    trackR.addColorStop(1, 'rgba(14, 16, 20, 0)');
-    ctx.fillStyle = trackR;
-    ctx.fillRect(328, 0, 96, s);
-
-    // Weathered tar seams
-    ctx.strokeStyle = 'rgba(12, 14, 18, 0.78)';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(22, 84);
-    ctx.quadraticCurveTo(160, 124, 270, 92);
-    ctx.quadraticCurveTo(370, 140, 460, 198);
-    ctx.moveTo(310, 248);
-    ctx.quadraticCurveTo(334, 345, 354, 430);
-    ctx.stroke();
-
-    // Soft dark damp patch
-    const p1 = ctx.createRadialGradient(170, 195, 8, 170, 195, 76);
-    p1.addColorStop(0, 'rgba(14, 18, 26, 0.56)');
-    p1.addColorStop(1, 'rgba(14, 18, 26, 0)');
+    // Damp evening rain puddles (darker specular patches)
+    const p1 = ctx.createRadialGradient(84, 96, 4, 84, 96, 42);
+    p1.addColorStop(0, 'rgba(10, 14, 24, 0.72)');
+    p1.addColorStop(1, 'rgba(10, 14, 24, 0)');
     ctx.fillStyle = p1;
-    ctx.fillRect(80, 105, 180, 180);
-  });
-  asphaltRoad.repeat.set(14, 14);
+    ctx.fillRect(36, 48, 96, 96);
 
-  const cleanAsphaltRoad = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 48, 52, 60, 14, 14, 16, 22, 7.4);
-    ctx.fillStyle = 'rgba(15, 19, 26, 0.22)';
-    ctx.fillRect(102, 0, 68, s);
-    ctx.fillRect(342, 0, 68, s);
+    const p2 = ctx.createRadialGradient(184, 194, 4, 184, 194, 34);
+    p2.addColorStop(0, 'rgba(12, 16, 26, 0.68)');
+    p2.addColorStop(1, 'rgba(12, 16, 26, 0)');
+    ctx.fillStyle = p2;
+    ctx.fillRect(140, 150, 90, 90);
+
+    // Tar crack seams
+    ctx.strokeStyle = '#090b0f';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(10, 40);
+    ctx.lineTo(85, 62);
+    ctx.lineTo(134, 48);
+    ctx.lineTo(220, 96);
+    ctx.moveTo(160, 120);
+    ctx.lineTo(175, 210);
+    ctx.stroke();
   });
-  cleanAsphaltRoad.repeat.set(14, 14);
+  asphaltRoad.repeat.set(16, 16);
+
+  const cleanAsphaltRoad = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#1b222e';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      for (let x = 0; x < s; x += 4) {
+        const n = ((x * 17 + y * 31) % 10) - 5;
+        const v = 30 + n;
+        ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v + 10})`;
+        ctx.fillRect(x, y, 4, 4);
+      }
+    }
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.25)';
+    ctx.fillRect(52, 0, 32, s);
+    ctx.fillRect(168, 0, 32, s);
+  });
+  cleanAsphaltRoad.repeat.set(16, 16);
 
   const asphaltNormal = heightToNormalTexture(
-    512,
-    1.85,
+    256,
+    2.2,
     (ctx, s) => {
-      paintSmoothNoise(ctx, s, 128, 128, 128, 36, 36, 36, 24, 3.1);
-      ctx.strokeStyle = '#383838';
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) {
+        for (let x = 0; x < s; x += 4) {
+          const n = ((x * 19 + y * 37) % 34) - 17;
+          const v = 128 + n;
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x, y, 4, 4);
+        }
+      }
+      ctx.strokeStyle = '#303030';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(22, 84);
-      ctx.quadraticCurveTo(160, 124, 270, 92);
-      ctx.quadraticCurveTo(370, 140, 460, 198);
+      ctx.moveTo(10, 40);
+      ctx.lineTo(85, 62);
+      ctx.lineTo(134, 48);
+      ctx.lineTo(220, 96);
       ctx.stroke();
     },
-    14,
-    14
+    16,
+    16
   );
 
-  const asphaltRoughness = createSmoothCanvas(
-    512,
+  // Roughness map: coarse dry asphalt ~232, glossy dusk puddles ~35!
+  const asphaltRoughness = createPs2Canvas(
+    256,
     (ctx, s) => {
-      paintSmoothNoise(ctx, s, 218, 218, 218, 34, 34, 34, 16, 5.2);
-      const p1 = ctx.createRadialGradient(170, 195, 8, 170, 195, 76);
-      p1.addColorStop(0, 'rgba(42, 42, 42, 1)');
-      p1.addColorStop(0.65, 'rgba(84, 84, 84, 0.85)');
-      p1.addColorStop(1, 'rgba(220, 220, 220, 0)');
+      ctx.fillStyle = 'rgb(230, 230, 230)';
+      ctx.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 8) {
+        for (let x = 0; x < s; x += 8) {
+          const v = 212 + ((x * 7 + y * 13) % 32);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x, y, 8, 8);
+        }
+      }
+      const p1 = ctx.createRadialGradient(84, 96, 6, 84, 96, 44);
+      p1.addColorStop(0, 'rgba(32, 32, 32, 1)');
+      p1.addColorStop(0.65, 'rgba(65, 65, 65, 0.9)');
+      p1.addColorStop(1, 'rgba(225, 225, 225, 0)');
       ctx.fillStyle = p1;
-      ctx.fillRect(80, 105, 180, 180);
+      ctx.fillRect(34, 46, 100, 100);
+
+      const p2 = ctx.createRadialGradient(184, 194, 5, 184, 194, 36);
+      p2.addColorStop(0, 'rgba(36, 36, 36, 1)');
+      p2.addColorStop(0.7, 'rgba(72, 72, 72, 0.85)');
+      p2.addColorStop(1, 'rgba(225, 225, 225, 0)');
+      ctx.fillStyle = p2;
+      ctx.fillRect(140, 150, 90, 90);
     },
     { dataMap: true }
   );
-  asphaltRoughness.repeat.set(14, 14);
+  asphaltRoughness.repeat.set(16, 16);
 
-  // 512px Warm Sun-Bleached Los Santos Concrete Sidewalk Slabs
-  const sidewalkTile = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 126, 122, 118, 20, 18, 16, 14, 6.2);
-    const slabs = 2;
-    const sw = s / slabs;
-    for (let ry = 0; ry < slabs; ry++) {
-      for (let rx = 0; rx < slabs; rx++) {
-        const sx = rx * sw;
-        const sy = ry * sw;
-        ctx.strokeStyle = 'rgba(42, 40, 38, 0.65)';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(sx + 2, sy + 2, sw - 4, sw - 4);
-        ctx.strokeStyle = 'rgba(235, 224, 206, 0.25)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(sx + 6, sy + 6, sw - 12, sw - 12);
+  const sidewalkTile = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#4a5261';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 4) {
+      for (let x = 0; x < s; x += 4) {
+        const n = ((x * 13 + y * 29) % 15) - 7;
+        ctx.fillStyle = `rgb(${74 + n}, ${80 + n}, ${92 + n})`;
+        ctx.fillRect(x, y, 4, 4);
       }
     }
+    ctx.fillStyle = 'rgba(20, 23, 29, 0.52)';
+    ctx.fillRect(0, 0, s, 4);
+    ctx.fillRect(0, 0, 4, s);
+    ctx.fillRect(0, s / 2, s, 3);
+    ctx.fillRect(s / 2, 0, 3, s);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.fillRect(4, 4, s / 2 - 4, 2);
   });
   sidewalkTile.repeat.set(14, 14);
 
   const sidewalkNormal = heightToNormalTexture(
-    512,
-    2.2,
+    256,
+    2.4,
     (ctx, s) => {
-      paintSmoothNoise(ctx, s, 148, 148, 148, 18, 18, 18, 14, 6.2);
-      ctx.strokeStyle = '#363636';
-      ctx.lineWidth = 6;
-      ctx.strokeRect(2, 2, s - 4, s - 4);
-      ctx.beginPath();
-      ctx.moveTo(s / 2, 0);
-      ctx.lineTo(s / 2, s);
-      ctx.moveTo(0, s / 2);
-      ctx.lineTo(s, s / 2);
-      ctx.stroke();
+      ctx.fillStyle = '#909090';
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = '#2a2a2a';
+      ctx.fillRect(0, 0, s, 5);
+      ctx.fillRect(0, 0, 5, s);
+      ctx.fillRect(0, s / 2, s, 4);
+      ctx.fillRect(s / 2, 0, 4, s);
     },
     14,
     14
   );
 
-  // Clean Renovated GTA SA Brick Masonry (real mortar lines + subtle warmth, NO flat painted stickers; 3D windows built on geometry!)
-  const buildingBrick = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 182, 174, 164, 18, 16, 14, 10, 11.4);
-    const rows = 16;
-    const cols = 8;
-    const bh = s / rows;
-    const bw = s / cols;
-    for (let r = 0; r < rows; r++) {
-      const off = (r % 2) * (bw / 2);
-      for (let c = -1; c <= cols; c++) {
-        const bx = c * bw + off;
-        const by = r * bh;
-        const v = (((r * 19 + c * 37) % 24) - 12);
-        ctx.fillStyle = `rgb(${194 + v}, ${186 + v}, ${178 + v})`;
-        ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
-        ctx.fillStyle = 'rgba(255, 248, 238, 0.22)';
-        ctx.fillRect(bx + 3, by + 3, bw - 6, 3);
+  const buildingBrick = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#d6dde6';
+    ctx.fillRect(0, 0, s, s);
+    for (let by = 0; by < s; by += 12) {
+      for (let bx = 0; bx < s; bx += 28) {
+        const off = ((by / 12) % 2) * 14;
+        const v = 202 + ((bx * 3 + by * 7) % 18) - 9;
+        ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v + 9})`;
+        ctx.fillRect((bx + off) % s, by, 26, 10);
       }
-      ctx.fillStyle = 'rgba(132, 126, 120, 0.85)';
-      ctx.fillRect(0, r * bh + bh - 3, s, 3);
+      ctx.fillStyle = '#a3aebc';
+      ctx.fillRect(0, by + 10, s, 2);
+    }
+    for (let y = 14; y < s; y += 64) {
+      for (let x = 14; x < s; x += 64) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(x, y, 34, 42);
+        const lit = ((x + y) / 64) % 2 === 0;
+        ctx.fillStyle = lit ? '#fbbf24' : '#0f172a';
+        ctx.fillRect(x + 4, y + 4, 26, 34);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x + 15, y + 4, 3, 34);
+        ctx.fillRect(x + 4, y + 19, 26, 3);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x - 2, y + 42, 38, 4);
+      }
     }
   });
   buildingBrick.repeat.set(2, 2);
 
-  // Subtle ambient glow map (kept clean so 3D recessed window meshes provide crisp window panes!)
-  const buildingWindowGlow = createSmoothCanvas(128, (ctx, s) => {
-    ctx.fillStyle = '#080808';
+  // Warm dusk emissive glow map matching buildingBrick window layout
+  const buildingWindowGlow = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, s, s);
-  });
-
-  // Weathered Slum Brick (soot staining, cracks, mossy mortar, chipped stucco patches)
-  const slumBrick = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 134, 114, 102, 32, 24, 22, 12, 21.8);
-    const rows = 16;
-    const cols = 8;
-    const bh = s / rows;
-    const bw = s / cols;
-    for (let r = 0; r < rows; r++) {
-      const off = (r % 2) * (bw / 2);
-      for (let c = -1; c <= cols; c++) {
-        const bx = c * bw + off;
-        const by = r * bh;
-        const v = (((r * 23 + c * 41) % 30) - 15);
-        ctx.fillStyle = `rgba(${146 + v}, ${124 + v}, ${112 + v}, 0.82)`;
-        ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+    for (let y = 14; y < s; y += 64) {
+      for (let x = 14; x < s; x += 64) {
+        const idx = Math.round((x - 14) / 64) + Math.round((y - 14) / 64) * 4;
+        if (idx % 3 === 1) continue;
+        ctx.fillStyle = idx % 5 === 0 ? '#7dd3fc' : '#f59e0b';
+        ctx.fillRect(x + 5, y + 5, 24, 32);
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(x + 15, y + 4, 3, 34);
+        ctx.fillRect(x + 4, y + 19, 26, 3);
       }
-      ctx.fillStyle = 'rgba(58, 49, 43, 0.88)';
-      ctx.fillRect(0, r * bh + bh - 3, s, 3);
     }
-    // Vertical weathering rain streaks
+  });
+  buildingWindowGlow.repeat.set(2, 2);
+
+  // Gritty Slum Brick: soot streaks, cracks, boarded-up windows & graffiti smears
+  const slumBrick = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#9e8e82';
+    ctx.fillRect(0, 0, s, s);
+    for (let by = 0; by < s; by += 12) {
+      for (let bx = 0; bx < s; bx += 28) {
+        const off = ((by / 12) % 2) * 14;
+        const v = 138 + ((bx * 3 + by * 7) % 24) - 12;
+        ctx.fillStyle = `rgb(${v}, ${v - 12}, ${v - 20})`;
+        ctx.fillRect((bx + off) % s, by, 26, 10);
+      }
+      ctx.fillStyle = '#574e47';
+      ctx.fillRect(0, by + 10, s, 2);
+    }
     const grime = ctx.createLinearGradient(0, 0, 0, s);
-    grime.addColorStop(0, 'rgba(28, 22, 18, 0.42)');
-    grime.addColorStop(0.55, 'rgba(30, 24, 20, 0.06)');
-    grime.addColorStop(1, 'rgba(24, 18, 14, 0.52)');
+    grime.addColorStop(0, 'rgba(20, 18, 16, 0.48)');
+    grime.addColorStop(0.55, 'rgba(30, 26, 22, 0.1)');
+    grime.addColorStop(1, 'rgba(18, 15, 13, 0.58)');
     ctx.fillStyle = grime;
     ctx.fillRect(0, 0, s, s);
+
+    for (let y = 18; y < s; y += 64) {
+      for (let x = 18; x < s; x += 64) {
+        ctx.fillStyle = '#1c1917';
+        ctx.fillRect(x, y, 32, 40);
+        if ((x + y) % 128 === 0) {
+          ctx.fillStyle = '#785533';
+          ctx.fillRect(x + 2, y + 6, 28, 8);
+          ctx.fillRect(x + 2, y + 20, 28, 8);
+          ctx.fillStyle = '#4a321c';
+          ctx.fillRect(x + 2, y + 14, 28, 2);
+        } else {
+          ctx.fillStyle = (x / 64 + y / 64) % 4 === 0 ? '#92400e' : '#0f172a';
+          ctx.fillRect(x + 3, y + 3, 26, 34);
+        }
+        ctx.fillStyle = '#44403c';
+        ctx.fillRect(x - 2, y + 40, 36, 4);
+      }
+    }
+    ctx.fillStyle = 'rgba(234, 88, 12, 0.38)';
+    ctx.fillRect(24, 212, 46, 12);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+    ctx.fillRect(142, 206, 52, 10);
   });
   slumBrick.repeat.set(2, 2);
 
-  const slumWindowGlow = createSmoothCanvas(128, (ctx, s) => {
+  // Sparse glowing slum windows at dusk (some boarded, a couple lit amber/TV-blue)
+  const slumWindowGlow = createPs2Canvas(256, (ctx, s) => {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, s, s);
+    for (let y = 18; y < s; y += 64) {
+      for (let x = 18; x < s; x += 64) {
+        if ((x + y) % 128 === 0) continue;
+        if ((Math.round(x / 64) + Math.round(y / 64)) % 3 === 0) {
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(x + 4, y + 4, 24, 32);
+        }
+      }
+    }
   });
+  slumWindowGlow.repeat.set(2, 2);
 
   const brickNormal = heightToNormalTexture(
-    512,
-    2.4,
+    256,
+    2.8,
     (ctx, s) => {
-      paintSmoothNoise(ctx, s, 152, 152, 152, 20, 20, 20, 14, 11.4);
-      const rows = 16;
-      const cols = 8;
-      const bh = s / rows;
-      const bw = s / cols;
-      for (let r = 0; r < rows; r++) {
-        const off = (r % 2) * (bw / 2);
-        for (let c = -1; c <= cols; c++) {
-          const bx = c * bw + off;
-          const by = r * bh;
-          ctx.fillStyle = '#c8c8c8';
-          ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+      ctx.fillStyle = '#9a9a9a';
+      ctx.fillRect(0, 0, s, s);
+      for (let by = 0; by < s; by += 12) {
+        for (let bx = 0; bx < s; bx += 28) {
+          const off = ((by / 12) % 2) * 14;
+          const v = 152 + ((bx * 5 + by * 9) % 22);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect((bx + off) % s, by, 26, 10);
         }
-        ctx.fillStyle = '#484848';
-        ctx.fillRect(0, r * bh + bh - 3, s, 3);
+        ctx.fillStyle = '#3c3c3c';
+        ctx.fillRect(0, by + 10, s, 2);
+      }
+      for (let y = 14; y < s; y += 64) {
+        for (let x = 14; x < s; x += 64) {
+          ctx.fillStyle = '#202020';
+          ctx.fillRect(x, y, 34, 42);
+          ctx.fillStyle = '#d4d4d4';
+          ctx.fillRect(x - 2, y + 42, 38, 4);
+        }
       }
     },
     2,
     2
   );
 
-  // Smooth Corrugated Industrial Metal & Rust Patina
-  const slumTin = createSmoothCanvas(512, (ctx, s) => {
-    ctx.fillStyle = '#646c78';
+  // Rusted corrugated slum tin + normal map
+  const slumTin = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#525861';
     ctx.fillRect(0, 0, s, s);
-    for (let x = 0; x < s; x += 24) {
-      const cg = ctx.createLinearGradient(x, 0, x + 24, 0);
-      cg.addColorStop(0, '#444b54');
-      cg.addColorStop(0.35, '#8c96a4');
-      cg.addColorStop(0.7, '#4d545e');
-      cg.addColorStop(1, '#32373e');
-      ctx.fillStyle = cg;
-      ctx.fillRect(x, 0, 24, s);
+    for (let x = 0; x < s; x += 12) {
+      ctx.fillStyle = '#68707c';
+      ctx.fillRect(x, 0, 5, s);
+      ctx.fillStyle = '#363b42';
+      ctx.fillRect(x + 5, 0, 5, s);
+      ctx.fillStyle = '#25292e';
+      ctx.fillRect(x + 10, 0, 2, s);
     }
-    // Soft oxidized rust stains
-    for (const [rx, ry, rr] of [
-      [110, 140, 88],
-      [340, 320, 110],
-      [220, 42, 68],
-    ]) {
-      const rg = ctx.createRadialGradient(rx, ry, 6, rx, ry, rr);
-      rg.addColorStop(0, 'rgba(138, 62, 22, 0.52)');
-      rg.addColorStop(1, 'rgba(138, 62, 22, 0)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(rx - rr, ry - rr, rr * 2, rr * 2);
-    }
+    ctx.fillStyle = 'rgba(146, 64, 14, 0.42)';
+    ctx.fillRect(20, 48, 66, 42);
+    ctx.fillRect(148, 160, 74, 52);
+    ctx.fillRect(88, 12, 44, 28);
   });
   slumTin.repeat.set(2, 2);
 
   const tinNormal = heightToNormalTexture(
-    512,
-    2.9,
+    256,
+    3.4,
     (ctx, s) => {
-      for (let x = 0; x < s; x += 24) {
-        const cg = ctx.createLinearGradient(x, 0, x + 24, 0);
-        cg.addColorStop(0, '#505050');
-        cg.addColorStop(0.4, '#e6e6e6');
-        cg.addColorStop(0.8, '#555555');
-        cg.addColorStop(1, '#2a2a2a');
-        ctx.fillStyle = cg;
-        ctx.fillRect(x, 0, 24, s);
+      for (let x = 0; x < s; x += 12) {
+        ctx.fillStyle = '#dcdcdc';
+        ctx.fillRect(x, 0, 5, s);
+        ctx.fillStyle = '#585858';
+        ctx.fillRect(x + 5, 0, 5, s);
+        ctx.fillStyle = '#222222';
+        ctx.fillRect(x + 10, 0, 2, s);
       }
     },
     2,
     2
   );
 
-  // Smooth Weathered Plywood Boarding
-  const slumPlywood = createSmoothCanvas(256, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 128, 92, 54, 24, 18, 12, 8, 25.1);
-    for (let y = 0; y < s; y += 42) {
-      ctx.fillStyle = 'rgba(48, 30, 16, 0.55)';
-      ctx.fillRect(0, y, s, 3);
+  const slumPlywood = createPs2Canvas(128, (ctx, s) => {
+    ctx.fillStyle = '#7c5832';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 22) {
+      ctx.fillStyle = y % 44 === 0 ? '#694927' : '#8a643c';
+      ctx.fillRect(0, y, s, 20);
+      ctx.fillStyle = '#3d2814';
+      ctx.fillRect(0, y + 20, s, 2);
     }
   });
 
-  // Smooth Sunlit Los Santos Civic Limestone
-  const civicLimestone = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 228, 222, 212, 14, 14, 14, 10, 31.2);
-    for (let y = 0; y < s; y += 64) {
-      ctx.fillStyle = 'rgba(148, 142, 134, 0.55)';
-      ctx.fillRect(0, y + 61, s, 3);
-      ctx.fillStyle = 'rgba(255, 252, 246, 0.32)';
-      ctx.fillRect(0, y + 2, s, 3);
+  // Clean modern PS2 Civic Limestone & Curtain Glass
+  const civicLimestone = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 32) {
+      ctx.fillStyle = y % 64 === 0 ? '#f1f5f9' : '#e2e8f0';
+      ctx.fillRect(0, y, s, 30);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, y + 30, s, 2);
     }
-    for (let x = 0; x < s; x += 128) {
-      ctx.fillStyle = 'rgba(155, 148, 140, 0.42)';
-      ctx.fillRect(x, 0, 2, s);
+    for (let y = 16; y < s; y += 64) {
+      for (let x = 16; x < s; x += 64) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(x, y, 36, 40);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.fillRect(x + 3, y + 3, 30, 34);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(x + 5, y + 5, 10, 30);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x - 2, y + 40, 40, 3);
+      }
     }
   });
   civicLimestone.repeat.set(2, 2);
 
-  // Smooth Asphalt Basketball Court
-  const courtSurface = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 32, 72, 148, 14, 18, 26, 12, 33.9);
+  const courtSurface = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#1e40af';
+    ctx.fillRect(0, 0, s, s);
     ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = 7;
-    ctx.strokeRect(20, 20, s - 40, s - 40);
-    ctx.strokeRect(s / 2 - 84, 20, 168, 184);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, s - 20, s - 20);
+    ctx.strokeRect(s / 2 - 42, 10, 84, 92);
     ctx.beginPath();
-    ctx.arc(s / 2, 204, 84, 0, Math.PI * 2);
+    ctx.arc(s / 2, 102, 42, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(s / 2, 48, 192, 0.15, Math.PI - 0.15);
+    ctx.arc(s / 2, 24, 96, 0.15, Math.PI - 0.15);
     ctx.stroke();
   });
 
-  // Soft Radial Contact Shadow
-  const contactShadow = createSmoothCanvas(
-    128,
+  const contactShadow = createPs2Canvas(
+    64,
     (ctx, s) => {
-      const g = ctx.createRadialGradient(s / 2, s / 2, 4, s / 2, s / 2, s / 2);
-      g.addColorStop(0, 'rgba(0,0,0,0.58)');
+      const g = ctx.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
+      g.addColorStop(0, 'rgba(0,0,0,0.55)');
       g.addColorStop(0.55, 'rgba(0,0,0,0.22)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, s, s);
     },
-    { clamp: true }
+    { smooth: true, clamp: true }
   );
 
-  // Warm California Sun-Baked Plaster Stucco (Grove Street / East Los Santos look)
-  const stuccoWall = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 212, 194, 168, 24, 20, 18, 14, 41.3);
-    const bottomWash = ctx.createLinearGradient(0, 0, 0, s);
-    bottomWash.addColorStop(0, 'rgba(45, 32, 22, 0.18)');
-    bottomWash.addColorStop(0.75, 'rgba(0,0,0,0)');
-    bottomWash.addColorStop(1, 'rgba(52, 36, 24, 0.28)');
-    ctx.fillStyle = bottomWash;
-    ctx.fillRect(0, 0, s, s);
-  });
-  stuccoWall.repeat.set(2, 2);
-
-  // Spanish Terracotta Barrel Roof Shingles + Normal Map
-  const roofTile = createSmoothCanvas(512, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 168, 86, 52, 24, 14, 12, 12, 45.7);
-    const rows = 8;
-    const cols = 12;
-    const rh = s / rows;
-    const cw = s / cols;
-    for (let r = 0; r < rows; r++) {
-      const y = r * rh;
-      for (let c = 0; c < cols; c++) {
-        const x = c * cw;
-        const tg = ctx.createLinearGradient(x, y, x + cw, y);
-        tg.addColorStop(0, 'rgba(72, 28, 14, 0.65)');
-        tg.addColorStop(0.45, 'rgba(218, 118, 72, 0.45)');
-        tg.addColorStop(1, 'rgba(58, 22, 10, 0.72)');
-        ctx.fillStyle = tg;
-        ctx.fillRect(x, y, cw, rh);
-      }
-      const rowShadow = ctx.createLinearGradient(0, y, 0, y + rh);
-      rowShadow.addColorStop(0, 'rgba(255, 195, 145, 0.16)');
-      rowShadow.addColorStop(0.8, 'rgba(0, 0, 0, 0)');
-      rowShadow.addColorStop(1, 'rgba(28, 10, 5, 0.68)');
-      ctx.fillStyle = rowShadow;
-      ctx.fillRect(0, y, s, rh);
-    }
-  });
-  roofTile.repeat.set(3, 2);
-
-  const roofNormal = heightToNormalTexture(
-    512,
-    2.6,
-    (ctx, s) => {
-      const rows = 8;
-      const cols = 12;
-      const rh = s / rows;
-      const cw = s / cols;
-      for (let r = 0; r < rows; r++) {
-        const y = r * rh;
-        for (let c = 0; c < cols; c++) {
-          const x = c * cw;
-          const tg = ctx.createLinearGradient(x, y, x + cw, y);
-          tg.addColorStop(0, '#505050');
-          tg.addColorStop(0.5, '#eaeaea');
-          tg.addColorStop(1, '#444444');
-          ctx.fillStyle = tg;
-          ctx.fillRect(x, y, cw, rh);
-        }
-        ctx.fillStyle = 'rgba(30, 30, 30, 0.55)';
-        ctx.fillRect(0, y + rh - 5, s, 5);
-      }
-    },
-    3,
-    2
-  );
-
-  // California Fan Palm Trunk Bark
-  const palmBark = createSmoothCanvas(256, (ctx, s) => {
-    paintSmoothNoise(ctx, s, 116, 86, 62, 24, 18, 14, 16, 51.4);
-    for (let y = 0; y < s; y += 22) {
-      ctx.fillStyle = 'rgba(54, 34, 22, 0.58)';
+  const chainLinkFence = createPs2Canvas(128, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.78)';
+    ctx.lineWidth = 3;
+    const step = 16;
+    for (let x = -s; x < s * 2; x += step) {
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(s * 0.5, y + 10);
-      ctx.lineTo(s, y);
-      ctx.lineTo(s, y + 6);
-      ctx.lineTo(s * 0.5, y + 16);
-      ctx.lineTo(0, y + 6);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + s, s);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x, s);
+      ctx.lineTo(x + s, 0);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1;
+    for (let x = -s; x < s * 2; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + 1, 0);
+      ctx.lineTo(x + s + 1, s);
+      ctx.stroke();
     }
   });
-  palmBark.repeat.set(2, 6);
+  chainLinkFence.repeat.set(8, 1);
 
-  const palmBarkNormal = heightToNormalTexture(
-    256,
-    2.4,
-    (ctx, s) => {
-      ctx.fillStyle = '#9a9a9a';
-      ctx.fillRect(0, 0, s, s);
-      for (let y = 0; y < s; y += 22) {
-        ctx.fillStyle = '#3c3c3c';
-        ctx.fillRect(0, y, s, 6);
+  const venueWoodFloor = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#5a3a22';
+    ctx.fillRect(0, 0, s, s);
+    const plankH = 24;
+    for (let y = 0; y < s; y += plankH) {
+      for (let x = 0; x < s; x += 64) {
+        const off = ((y / plankH) % 2) * 32;
+        const n = ((x * 7 + y * 13) % 18) - 9;
+        ctx.fillStyle = `rgb(${94 + n}, ${61 + Math.floor(n * 0.7)}, ${36 + Math.floor(n * 0.5)})`;
+        ctx.fillRect((x + off) % s, y + 1, 62, plankH - 2);
       }
-    },
-    2,
-    6
-  );
+      ctx.fillStyle = '#2d1c10';
+      ctx.fillRect(0, y, s, 2);
+    }
+  });
+  venueWoodFloor.repeat.set(4, 4);
 
-  // Palm Frond Blade (smooth ribbed frond with natural warm-green highlights)
-  const palmFrond = createSmoothCanvas(
-    256,
-    (ctx, s) => {
-      ctx.clearRect(0, 0, s, s);
-      // Central frond stem
-      ctx.fillStyle = '#4d7c0f';
-      ctx.fillRect(s / 2 - 4, 0, 8, s);
-
-      // Serrated radiating palm leaflets
-      for (let y = 14; y < s - 10; y += 10) {
-        const taper = Math.sin((y / s) * Math.PI);
-        const span = 20 + taper * 98;
-        const gL = ctx.createLinearGradient(s / 2, y, s / 2 - span, y - 16);
-        gL.addColorStop(0, '#365314');
-        gL.addColorStop(0.55, '#4d7c0f');
-        gL.addColorStop(1, '#65a30d');
-        ctx.fillStyle = gL;
-        ctx.beginPath();
-        ctx.moveTo(s / 2, y);
-        ctx.lineTo(s / 2 - span, y - 18);
-        ctx.lineTo(s / 2 - span * 0.88, y - 9);
-        ctx.lineTo(s / 2, y + 6);
-        ctx.closePath();
-        ctx.fill();
-
-        const gR = ctx.createLinearGradient(s / 2, y, s / 2 + span, y - 16);
-        gR.addColorStop(0, '#365314');
-        gR.addColorStop(0.55, '#4d7c0f');
-        gR.addColorStop(1, '#65a30d');
-        ctx.fillStyle = gR;
-        ctx.beginPath();
-        ctx.moveTo(s / 2, y);
-        ctx.lineTo(s / 2 + span, y - 18);
-        ctx.lineTo(s / 2 + span * 0.88, y - 9);
-        ctx.lineTo(s / 2, y + 6);
-        ctx.closePath();
-        ctx.fill();
+  const venueTileFloor = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 0, s, s);
+    const tile = 32;
+    for (let y = 0; y < s; y += tile) {
+      for (let x = 0; x < s; x += tile) {
+        const alt = ((x / tile + y / tile) % 2) === 0;
+        ctx.fillStyle = alt ? '#475569' : '#94a3b8';
+        ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
       }
-    },
-    { clamp: true }
-  );
-
-  // Crisp Diagonal Wire Chain-Link Fence Alpha Map
-  const chainLinkAlpha = createSmoothCanvas(
-    128,
-    (ctx, s) => {
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, s, s);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      const step = 24;
-      for (let i = -s; i < s * 2; i += step) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i + s, s);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(i + s, 0);
-        ctx.lineTo(i, s);
-        ctx.stroke();
-      }
-    },
-    { dataMap: true }
-  );
-  chainLinkAlpha.repeat.set(4, 1);
+    }
+  });
+  venueTileFloor.repeat.set(4, 4);
 
   const all = [
     concreteFloor,
@@ -873,14 +762,68 @@ export function createPS1TexturePack(): PS1TexturePack {
     civicLimestone,
     courtSurface,
     contactShadow,
-    stuccoWall,
-    roofTile,
-    roofNormal,
-    palmBark,
-    palmBarkNormal,
-    palmFrond,
-    chainLinkAlpha,
+    chainLinkFence,
+    venueWoodFloor,
+    venueTileFloor,
   ];
+
+  const signCache = new Map<string, THREE.CanvasTexture>();
+  const createSignBoardTexture = (
+    title: string,
+    subtext = '',
+    bgHex = '#0f172a',
+    fgHex = '#f8fafc',
+    accentHex = '#38bdf8'
+  ): THREE.CanvasTexture => {
+    const key = `${title}|${subtext}|${bgHex}|${fgHex}|${accentHex}`;
+    const cached = signCache.get(key);
+    if (cached) return cached;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 512, 160);
+
+    // Inner metallic border + top accent bar
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(14, 14, 484, 10);
+
+    // Subtle scanline texture for crisp OG feel
+    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    for (let y = 26; y < 150; y += 6) {
+      ctx.fillRect(12, y, 488, 2);
+    }
+
+    ctx.fillStyle = fgHex;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const cleanTitle = title.toUpperCase();
+    const fontSize = cleanTitle.length > 18 ? 34 : cleanTitle.length > 13 ? 40 : 46;
+    ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(cleanTitle, 256, subtext ? 68 : 84, 464);
+
+    if (subtext) {
+      ctx.fillStyle = accentHex;
+      ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(subtext.toUpperCase(), 256, 118, 460);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    signCache.set(key, tex);
+    return tex;
+  };
 
   return {
     concreteFloor,
@@ -909,22 +852,25 @@ export function createPS1TexturePack(): PS1TexturePack {
     civicLimestone,
     courtSurface,
     contactShadow,
-    stuccoWall,
-    roofTile,
-    roofNormal,
-    palmBark,
-    palmBarkNormal,
-    palmFrond,
-    chainLinkAlpha,
+    chainLinkFence,
+    venueWoodFloor,
+    venueTileFloor,
+    createSignBoardTexture,
     applyMaxAnisotropy: (maxAniso: number) => {
       const a = Math.max(1, Math.min(8, maxAniso));
       all.forEach((t) => {
         t.anisotropy = a;
         t.needsUpdate = true;
       });
+      signCache.forEach((t) => {
+        t.anisotropy = a;
+        t.needsUpdate = true;
+      });
     },
     dispose: () => {
       all.forEach((t) => t.dispose());
+      signCache.forEach((t) => t.dispose());
+      signCache.clear();
     },
   };
 }

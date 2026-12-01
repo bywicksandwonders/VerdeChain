@@ -1,9 +1,13 @@
+export type CameraViewMode = 'first' | 'third';
+
 export interface GameSettings {
   muted: boolean;
   sfxVolume: number; // 0 to 1
   musicVolume: number; // 0 to 1
   lofiEnabled: boolean;
   lofiTrackIndex: number;
+  radioAutoMix: boolean;
+  cameraMode: CameraViewMode;
   cameraDistance: number; // 0.75 to 1.45 multiplier
   lookSensitivity: number; // 0.5 to 2.0
   buildingCutaway: boolean;
@@ -18,6 +22,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   musicVolume: 0.45,
   lofiEnabled: true,
   lofiTrackIndex: 0,
+  radioAutoMix: true,
+  cameraMode: 'first',
   cameraDistance: 1.0,
   lookSensitivity: 1.0,
   buildingCutaway: true,

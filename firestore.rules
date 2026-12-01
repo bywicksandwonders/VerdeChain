@@ -50,7 +50,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'muted', 'sfxVolume', 'musicVolume', 'lofiEnabled',
-          'lofiTrackIndex', 'cameraDistance', 'lookSensitivity',
+          'lofiTrackIndex', 'cameraMode', 'cameraDistance', 'lookSensitivity',
           'buildingCutaway', 'showObjectives', 'createdAt', 'updatedAt'
         ])
         && data.userId is string && data.userId == userId && isValidId(data.userId)
@@ -59,6 +59,7 @@ service cloud.firestore {
         && data.musicVolume is number && data.musicVolume >= 0 && data.musicVolume <= 1
         && data.lofiEnabled is bool
         && data.lofiTrackIndex is number && data.lofiTrackIndex >= 0 && data.lofiTrackIndex <= 20
+        && (!('cameraMode' in data) || data.cameraMode in ['first', 'third'])
         && data.cameraDistance is number && data.cameraDistance >= 0.5 && data.cameraDistance <= 2.0
         && data.lookSensitivity is number && data.lookSensitivity >= 0.2 && data.lookSensitivity <= 3.0
         && data.buildingCutaway is bool
@@ -129,7 +130,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'muted', 'sfxVolume', 'musicVolume', 'lofiEnabled',
-            'lofiTrackIndex', 'cameraDistance', 'lookSensitivity',
+            'lofiTrackIndex', 'cameraMode', 'cameraDistance', 'lookSensitivity',
             'buildingCutaway', 'showObjectives', 'updatedAt'
           ]);
         allow delete: if false;

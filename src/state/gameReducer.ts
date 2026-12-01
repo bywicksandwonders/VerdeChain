@@ -5,6 +5,7 @@ import {
   CITY_BUSINESSES,
   CITY_UPGRADES,
   DISTRIBUTORS,
+  DISTRICT_TASKS,
   EMPLOYEES,
   FACILITY_ORDER,
   FACILITY_TIERS,
@@ -13,11 +14,12 @@ import {
   SUPPLY_ITEMS,
   UPGRADE_CATALOG,
 } from '../data/catalog';
-import { POLICE_PATROLS } from '../data/cityMap';
+import { CITY_BOUNDS, CITY_COLLIDERS, POLICE_PATROLS, resolveCircleCollisions } from '../data/cityMap';
+import { getVenueById, getVenueLevel } from '../data/venues';
 import {
-  ActiveOrder,
   CityBusinessId,
   CityUpgradeId,
+  DistrictTasksState,
   EconomySectorId,
   ElectrumTx,
   FacilitySiteState,
@@ -128,6 +130,7 @@ export function createDefaultCityUpgrades(): Record<CityUpgradeId, boolean> {
     repavedRoads: false,
     greenwayPark: false,
     transitShelters: false,
+    publicLibrary: false,
     publicSchool: false,
     fireStation: false,
     policeStation: false,
@@ -136,11 +139,38 @@ export function createDefaultCityUpgrades(): Record<CityUpgradeId, boolean> {
   };
 }
 
+export function createDefaultCivicLevels(): Record<CityUpgradeId, number> {
+  return {
+    streetlights: 0,
+    repavedRoads: 0,
+    greenwayPark: 0,
+    transitShelters: 0,
+    publicLibrary: 0,
+    publicSchool: 0,
+    fireStation: 0,
+    policeStation: 0,
+    communityHospital: 0,
+    newApartments: 0,
+  };
+}
+
+export function createDefaultDistrictTasksState(): DistrictTasksState {
+  return {
+    startupCompleted: false,
+    completedTaskIds: [],
+    panelCollapsed: false,
+  };
+}
+
 export function createDefaultBuildingUpgrades(): Record<string, number> {
   return {
     b_sw_1: 0,
     b_sw_4: 0,
     b_nw_4: 0,
+    b_nw_5: 0,
+    b_cs_2: 0,
+    b_cs_3: 0,
+    b_cn_2: 0,
     b_ne_1: 0,
     b_se_1: 0,
   };
@@ -256,14 +286,47 @@ export function hydrateGameState(raw: GameState): GameState {
     };
   }
 
+  const mergedUpgrades: Record<CityUpgradeId, boolean> = {
+    ...defaultUpgrades,
+    ...(raw.cityUpgrades || {}),
+  };
+  const baseCivicLevels = createDefaultCivicLevels();
+  const hydratedCivicLevels: Record<CityUpgradeId, number> = { ...baseCivicLevels };
+  for (const key of Object.keys(baseCivicLevels) as CityUpgradeId[]) {
+    const rawLevel = raw.civicLevels?.[key];
+    if (typeof rawLevel === 'number' && rawLevel >= 0) {
+      hydratedCivicLevels[key] = Math.min(3, Math.floor(rawLevel));
+    } else if (mergedUpgrades[key]) {
+      hydratedCivicLevels[key] = 1;
+    }
+    mergedUpgrades[key] = hydratedCivicLevels[key] > 0;
+  }
+
+  const safeCityPos = raw.cityPos
+    ? resolveCircleCollisions(raw.cityPos.x, raw.cityPos.z, 0.45, CITY_COLLIDERS, CITY_BOUNDS)
+    : { x: -24.5, z: 5.8 };
+
+  const startupDone =
+    raw.districtTasks?.startupCompleted ?? (raw.pnl?.revenueLTC ?? 0) > 0;
+
+  const rawVenue = raw.activeVenueId ? getVenueById(raw.activeVenueId) : null;
+  const resolvedZone =
+    raw.activeZone === 'venue' && (!rawVenue || rawVenue.openAirOnly)
+      ? 'city'
+      : raw.activeZone || 'city';
+
   const hydrated: GameState = {
     ...raw,
-    activeZone: raw.activeZone || 'city',
-    cityPos: raw.cityPos || { x: -14.2, z: 5.5 },
+    activeZone: resolvedZone,
+    cityPos: safeCityPos,
     interiorPos: hydratedSites[activeId].interiorPos,
+    activeVenueId: resolvedZone === 'venue' ? raw.activeVenueId || null : null,
+    venuePos: raw.venuePos || { x: 0, z: 2.8 },
+    venuePerkUsedDay: { ...(raw.venuePerkUsedDay || {}) },
     activeSiteId: activeId,
     facilityTier: activeId,
     sites: hydratedSites,
+    activeOrders: [],
     appearance: sanitizeAppearance(raw.appearance),
     pnl: {
       revenueLTC: raw.pnl?.revenueLTC ?? 0,
@@ -280,13 +343,18 @@ export function hydrateGameState(raw: GameState): GameState {
       ...defaultBiz,
       ...(raw.ownedBusinesses || {}),
     },
-    cityUpgrades: {
-      ...defaultUpgrades,
-      ...(raw.cityUpgrades || {}),
-    },
+    cityUpgrades: mergedUpgrades,
+    civicLevels: hydratedCivicLevels,
     buildingUpgrades: {
       ...createDefaultBuildingUpgrades(),
       ...(raw.buildingUpgrades || {}),
+    },
+    districtTasks: {
+      startupCompleted: startupDone,
+      completedTaskIds: Array.isArray(raw.districtTasks?.completedTaskIds)
+        ? raw.districtTasks.completedTaskIds
+        : [],
+      panelCollapsed: Boolean(raw.districtTasks?.panelCollapsed),
     },
     copBribes: {
       ...(raw.copBribes || {}),
@@ -310,34 +378,23 @@ export function createInitialGameState(): GameState {
   const starterAddr2 = 'ltc1qvault3m9n2v5c8x0z7l4k6j1h9g3f2d5s8a4q';
   const starterTxId = makeTxId();
 
-  const initialOrders: ActiveOrder[] = [
-    {
-      id: 'ord_starter_1',
-      distributorId: 'dist_dante',
-      product: 'driedFlower',
-      quantity: 16,
-      payoutLTC: 0.22,
-      expiresDay: 6,
-      heatGain: 4,
-      message:
-        'Yo, got local buyers asking for 16g cured or dried bud. Dropping 0.22 LTC straight to your Electrum address soon as you pack it.',
-    },
-  ];
-
   const sectors = JSON.parse(JSON.stringify(INITIAL_ECONOMY_SECTORS));
   sectors.operation.inflowLTC = 1.45;
 
   const sites = createDefaultSites('basement');
 
   return {
-    version: 2,
+    version: 3,
     day: 1,
     dayProgress: 0,
     simSpeed: 1,
     paused: false,
     activeZone: 'city',
-    cityPos: { x: -14.2, z: 5.5 },
+    cityPos: { x: -24.5, z: 5.8 },
     interiorPos: sites.basement.interiorPos,
+    activeVenueId: null,
+    venuePos: { x: 0, z: 2.8 },
+    venuePerkUsedDay: {},
     facilityTier: 'basement',
     activeSiteId: 'basement',
     sites,
@@ -369,7 +426,7 @@ export function createInitialGameState(): GameState {
     },
     processingBatches: sites.basement.processingBatches,
     employees: sites.basement.employees,
-    activeOrders: initialOrders,
+    activeOrders: [],
     distributorTrust: {
       dist_dante: 15,
       dist_vespera: 0,
@@ -468,7 +525,9 @@ export function createInitialGameState(): GameState {
     },
     ownedBusinesses: createDefaultOwnedBusinesses(),
     cityUpgrades: createDefaultCityUpgrades(),
+    civicLevels: createDefaultCivicLevels(),
     buildingUpgrades: createDefaultBuildingUpgrades(),
+    districtTasks: createDefaultDistrictTasksState(),
     copBribes: {},
     supplyPreferences: createDefaultSupplyPreferences('northern_brick'),
     raid: {
@@ -590,15 +649,22 @@ export function getCityCivicModifiers(state: GameState) {
   }
 
   let districtUpgradesCount = 0;
+  let districtCivicLevelsTotal = 0;
   let districtVitality = 0;
+  let civicHeatRelief = 0;
   const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
+  const civicLevels = state.civicLevels || createDefaultCivicLevels();
   for (const u of CITY_UPGRADES) {
-    if (upgrades[u.id]) {
+    const lvl = civicLevels[u.id] ?? (upgrades[u.id] ? 1 : 0);
+    if (lvl > 0) {
+      const idx = Math.min(2, Math.max(0, lvl - 1));
       districtUpgradesCount += 1;
-      districtVitality += u.vitalityBoost;
-      demandBonus += u.demandBonus;
-      stealthBonus += u.stealthBonus;
-      jobsFunded += u.jobsSupported;
+      districtCivicLevelsTotal += lvl;
+      districtVitality += u.vitalityLevels[idx];
+      demandBonus += u.demandBonusLevels[idx];
+      stealthBonus += u.stealthBonusLevels[idx];
+      jobsFunded += u.jobsLevels[idx];
+      civicHeatRelief += u.heatReliefLevels[idx];
     }
   }
 
@@ -619,9 +685,24 @@ export function getCityCivicModifiers(state: GameState) {
     }
   }
 
-  const fireHeatRelief = upgrades.fireStation ? 12 : 0;
-  const precinctCover = upgrades.policeStation ? 10 : 0;
-  const civicMitigation = +(stealthBonus * 0.5 + fireHeatRelief + precinctCover).toFixed(1);
+  let taskHeatReduction = 0;
+  const completedTaskSet = new Set(state.districtTasks?.completedTaskIds || []);
+  for (const t of DISTRICT_TASKS) {
+    if (completedTaskSet.has(t.id)) {
+      taskHeatReduction += t.heatReduction;
+      demandBonus += t.demandBonus;
+    }
+  }
+
+  const precinctLevel = civicLevels.policeStation ?? (upgrades.policeStation ? 1 : 0);
+  const fireStationLevel = civicLevels.fireStation ?? (upgrades.fireStation ? 1 : 0);
+  const raidThreshold =
+    precinctLevel >= 3 ? 96 : precinctLevel === 2 ? 94 : precinctLevel === 1 ? 92 : 88;
+  const civicMitigation = +(
+    stealthBonus * 0.5 +
+    civicHeatRelief +
+    taskHeatReduction
+  ).toFixed(1);
 
   const pnl = state.pnl;
   const directSpendStimulusLTC =
@@ -636,7 +717,8 @@ export function getCityCivicModifiers(state: GameState) {
   const maxLevels = CITY_BUSINESSES.length * 3 + BUILDING_RENOVATIONS.length * 3;
   const bizPct =
     maxLevels > 0 ? ((businessLevelsTotal + buildingLevelsTotal) / maxLevels) * 40 : 0;
-  const civicPct = CITY_UPGRADES.length > 0 ? (districtUpgradesCount / CITY_UPGRADES.length) * 60 : 0;
+  const maxCivicLevels = CITY_UPGRADES.length * 3;
+  const civicPct = maxCivicLevels > 0 ? (districtCivicLevelsTotal / maxCivicLevels) * 60 : 0;
   const slumTransformationPct = Math.min(100, Math.round(bizPct + civicPct));
 
   const vitalityScore = Math.min(
@@ -644,7 +726,7 @@ export function getCityCivicModifiers(state: GameState) {
     Math.round(
       24 +
         slumTransformationPct * 0.62 +
-        Math.min(14, districtVitality * 0.1 + totalStimulatedLTC * 0.4)
+        Math.min(14, districtVitality * 0.08 + totalStimulatedLTC * 0.4)
     )
   );
 
@@ -690,14 +772,32 @@ export function getCityCivicModifiers(state: GameState) {
   return {
     ownedCount,
     businessLevelsTotal,
+    buildingLevelsTotal,
+    buildingDailyRentLTC: +buildingDailyRentLTC.toFixed(3),
     districtUpgradesCount,
+    districtCivicLevelsTotal,
+    precinctLevel,
+    fireStationLevel,
+    raidThreshold,
+    civicHeatRelief,
+    taskHeatReduction,
     dailyProfitLTC: +dailyProfitLTC.toFixed(4),
     dailySpilloverLTC: +dailySpilloverLTC.toFixed(4),
     demandBonus: +demandBonus.toFixed(3),
     stealthBonus,
     civicMitigation,
-    fireHeatRelief,
-    precinctCover,
+    fireHeatRelief:
+      fireStationLevel > 0
+        ? CITY_UPGRADES.find((u) => u.id === 'fireStation')?.heatReliefLevels[
+            Math.min(2, fireStationLevel - 1)
+          ] ?? 12
+        : 0,
+    precinctCover:
+      precinctLevel > 0
+        ? CITY_UPGRADES.find((u) => u.id === 'policeStation')?.heatReliefLevels[
+            Math.min(2, precinctLevel - 1)
+          ] ?? 16
+        : 0,
     jobsFunded,
     totalBaselineJobs,
     totalBaselineLocalDailyLTC: +totalBaselineLocalDailyLTC.toFixed(2),
@@ -987,92 +1087,12 @@ export function recordTransaction(
   };
 }
 
-export function generateOrderForState(state: GameState): ActiveOrder | null {
-  const tierIdx = getHighestUnlockedTierIndex(state);
-  const eligible = DISTRIBUTORS.filter(
-    (d) => FACILITY_ORDER.indexOf(d.tierRequired) <= tierIdx
-  );
-  if (eligible.length === 0) return null;
-
-  const dist = eligible[Math.floor(Math.random() * eligible.length)];
-  const productOptions: Array<'driedFlower' | 'curedFlower' | 'oil' | 'edibles'> = [
-    'driedFlower',
-  ];
-  if (
-    hasAnyUpgradeAcrossEmpire(state, (u) => u.curingJars) ||
-    state.inventory.curedFlowerGrams > 0
-  ) {
-    productOptions.push('curedFlower');
-  }
-  if (
-    hasAnyUpgradeAcrossEmpire(state, (u) => u.rosinPress) ||
-    state.inventory.oilGrams > 0
-  ) {
-    productOptions.push('oil');
-  }
-  if (
-    hasAnyUpgradeAcrossEmpire(state, (u) => u.infusionKitchen) ||
-    state.inventory.ediblesUnits > 0
-  ) {
-    productOptions.push('edibles');
-  }
-
-  const ownedProducts = productOptions.filter((p) => {
-    if (p === 'driedFlower') return state.inventory.driedFlowerGrams >= 5;
-    if (p === 'curedFlower') return state.inventory.curedFlowerGrams >= 5;
-    if (p === 'oil') return state.inventory.oilGrams >= 2;
-    return state.inventory.ediblesUnits >= 2;
-  });
-
-  let product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles';
-  if (
-    productOptions.includes(dist.preferredProduct) &&
-    (ownedProducts.includes(dist.preferredProduct) || Math.random() < 0.5)
-  ) {
-    product = dist.preferredProduct;
-  } else if (ownedProducts.length > 0) {
-    product = ownedProducts[Math.floor(Math.random() * ownedProducts.length)];
-  } else {
-    product = productOptions[Math.floor(Math.random() * productOptions.length)];
-  }
-
-  const qty = Math.floor(
-    dist.minOrderGrams + Math.random() * (dist.maxOrderGrams - dist.minOrderGrams)
-  );
-  const basePrice = BASE_PRICES_LTC[product];
-  const trustBonus = 1 + (state.distributorTrust[dist.id] || 0) * 0.002;
-  const payoutLTC = +(
-    qty *
-    basePrice *
-    dist.payoutMultiplier *
-    state.streetDemandMultiplier *
-    trustBonus
-  ).toFixed(3);
-
-  const productLabels = {
-    driedFlower: 'g Dried Flower',
-    curedFlower: 'g Cured Top-Shelf',
-    oil: 'g Rosin Oil',
-    edibles: ' Artisanal Edibles',
-  };
-
-  return {
-    id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-    distributorId: dist.id,
-    product,
-    quantity: qty,
-    payoutLTC,
-    expiresDay: state.day + 4,
-    heatGain: dist.heatImpact,
-    message: `Need ${qty}${productLabels[product]} ready for pickup. Sending ${payoutLTC.toFixed(3)} LTC upon hand-off.`,
-  };
-}
-
 export function triggerRaidIfNeeded(state: GameState, reason: string): GameState {
   if (state.raid.active || state.isArrested) return state;
   const tierIdx = getHighestUnlockedTierIndex(state);
   const baseBribe = [0.24, 0.75, 1.65, 3.4][tierIdx] ?? 0.25;
-  const precinctDiscount = state.cityUpgrades?.policeStation ? 0.7 : 1.0;
+  const pLvl = state.civicLevels?.policeStation ?? (state.cityUpgrades?.policeStation ? 1 : 0);
+  const precinctDiscount = pLvl >= 3 ? 0.35 : pLvl === 2 ? 0.5 : pLvl === 1 ? 0.7 : 1.0;
   const rawCost = +(baseBribe * (0.85 + state.heat / 150) * precinctDiscount).toFixed(3);
   const walletCap = Math.max(0.06, +(state.balanceLTC * 0.72).toFixed(3));
   const bribeCostLTC = state.balanceLTC >= 0.08 ? Math.min(rawCost, walletCap) : rawCost;
@@ -1091,7 +1111,8 @@ export function triggerRaidIfNeeded(state: GameState, reason: string): GameState
 export function getStreetCopBribeCost(state: GameState): number {
   const tierIdx = getHighestUnlockedTierIndex(state);
   const base = [0.12, 0.22, 0.38, 0.58][tierIdx] ?? 0.12;
-  const discount = state.cityUpgrades?.policeStation ? 0.72 : 1.0;
+  const pLvl = state.civicLevels?.policeStation ?? (state.cityUpgrades?.policeStation ? 1 : 0);
+  const discount = pLvl >= 3 ? 0.35 : pLvl === 2 ? 0.52 : pLvl === 1 ? 0.72 : 1.0;
   return +(base * discount).toFixed(3);
 }
 
@@ -1492,31 +1513,7 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
 
   // 6. Daily rent, wages, and storefront settlements
   if (newDayTriggered) {
-    const keptOrders = nextState.activeOrders.filter((o) => o.expiresDay >= day);
-    if (keptOrders.length < 3) {
-      const fresh = generateOrderForState(nextState);
-      if (fresh) {
-        keptOrders.push(fresh);
-        const dist = DISTRIBUTORS.find((d) => d.id === fresh.distributorId);
-        if (dist) {
-          const prevThread = nextState.messages[dist.id] || [];
-          nextState.messages = {
-            ...nextState.messages,
-            [dist.id]: [
-              ...prevThread,
-              {
-                id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                sender: dist.name,
-                body: fresh.message,
-                day,
-                isPlayer: false,
-              },
-            ].slice(-20),
-          };
-        }
-      }
-    }
-    nextState.activeOrders = keptOrders;
+    nextState.activeOrders = [];
 
     const unlockedCount = getUnlockedSites(nextState).length;
     if (totalDailyRent > 0) {
@@ -1678,16 +1675,16 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     };
   }
 
-  // 7. Raid check if heat spikes critical (>= 88, raised to 92 with Precinct Cover)
-  const raidThreshold = nextState.cityUpgrades?.policeStation ? 92 : 88;
-  if (nextState.heat >= raidThreshold) {
+  // 7. Raid check if heat spikes critical (88% base, raised to 92/94/96% with Precinct Lv.1-3)
+  const latestCivic = getCityCivicModifiers(nextState);
+  if (nextState.heat >= latestCivic.raidThreshold) {
     nextState = triggerRaidIfNeeded(
       nextState,
       'Thermal and odor spikes triggered a municipal inspection warrant across your grow sites!'
     );
   }
 
-  return nextState;
+  return evaluateDistrictTasks(nextState).state;
 }
 
 export function enterFacilitySite(state: GameState, siteId: FacilityTierId): GameState {
@@ -2200,113 +2197,6 @@ export function hireEmployee(
   };
 }
 
-export function fulfillDistributorOrder(
-  state: GameState,
-  orderId: string
-): { state: GameState; ok: boolean; message: string } {
-  const order = state.activeOrders.find((o) => o.id === orderId);
-  if (!order) return { state, ok: false, message: 'Order expired or missing.' };
-
-  const inv = { ...state.inventory };
-  const avail =
-    order.product === 'driedFlower'
-      ? inv.driedFlowerGrams + inv.curedFlowerGrams
-      : order.product === 'curedFlower'
-      ? inv.curedFlowerGrams
-      : order.product === 'oil'
-      ? inv.oilGrams
-      : inv.ediblesUnits;
-
-  if (avail < order.quantity) {
-    return {
-      state,
-      ok: false,
-      message: `Need ${order.quantity} units in stash (currently have ${avail.toFixed(1)}).`,
-    };
-  }
-
-  if (order.product === 'driedFlower') {
-    const fromDried = Math.min(inv.driedFlowerGrams, order.quantity);
-    const rem = +(order.quantity - fromDried).toFixed(1);
-    inv.driedFlowerGrams = +(inv.driedFlowerGrams - fromDried).toFixed(1);
-    if (rem > 0) {
-      inv.curedFlowerGrams = Math.max(0, +(inv.curedFlowerGrams - rem).toFixed(1));
-    }
-  }
-  if (order.product === 'curedFlower') inv.curedFlowerGrams = +(inv.curedFlowerGrams - order.quantity).toFixed(1);
-  if (order.product === 'oil') inv.oilGrams = +(inv.oilGrams - order.quantity).toFixed(1);
-  if (order.product === 'edibles') inv.ediblesUnits = +(inv.ediblesUnits - order.quantity).toFixed(1);
-
-  const dist = DISTRIBUTORS.find((d) => d.id === order.distributorId);
-  const nextOrders = state.activeOrders.filter((o) => o.id !== orderId);
-  const trust = {
-    ...state.distributorTrust,
-    [order.distributorId]: Math.min(100, (state.distributorTrust[order.distributorId] || 0) + 12),
-  };
-
-  let next = recordTransaction(
-    {
-      ...state,
-      inventory: inv,
-      activeOrders: nextOrders,
-      distributorTrust: trust,
-      heat: Math.min(100, state.heat + order.heatGain),
-    },
-    {
-      amountLTC: order.payoutLTC,
-      label: `Distributor Drop: ${dist?.name || 'Buyer'} (${order.quantity}u)`,
-      category: 'sale',
-      sector: 'street_demand',
-    }
-  );
-
-  const replacement = generateOrderForState(next);
-  if (replacement) {
-    next.activeOrders = [...next.activeOrders, replacement];
-  }
-
-  if (dist) {
-    const prevMsgs = next.messages[dist.id] || [];
-    next.messages = {
-      ...next.messages,
-      [dist.id]: [
-        ...prevMsgs,
-        {
-          id: `msg_${Date.now()}`,
-          sender: 'You',
-          body: `Dropped ${order.quantity} units. Confirmed ${order.payoutLTC.toFixed(3)} LTC on Electrum.`,
-          day: next.day,
-          isPlayer: true,
-        },
-        ...(replacement && replacement.distributorId === dist.id
-          ? [
-              {
-                id: `msg_${Date.now() + 1}`,
-                sender: dist.name,
-                body: replacement.message,
-                day: next.day,
-                isPlayer: false,
-              },
-            ]
-          : []),
-      ].slice(-20),
-    };
-  }
-
-  if (next.heat >= 88) {
-    next = triggerRaidIfNeeded(
-      next,
-      'Undercover surveillance flagged your high-volume distributor drop!'
-    );
-  }
-
-  return {
-    state: next,
-    ok: true,
-    message: `Completed drop for +${order.payoutLTC.toFixed(3)} LTC!`,
-  };
-}
-
 export function sellProductDirect(
   state: GameState,
   distributorId: string,
@@ -2383,6 +2273,10 @@ export function sellProductDirect(
       inventory: inv,
       distributorTrust: trust,
       heat: Math.min(100, state.heat + heatGain),
+      districtTasks: {
+        ...(state.districtTasks || createDefaultDistrictTasksState()),
+        startupCompleted: true,
+      },
     },
     {
       amountLTC: payoutLTC,
@@ -2407,17 +2301,25 @@ export function sellProductDirect(
     ].slice(-20),
   };
 
-  if (next.heat >= 88) {
+  const civicAfterSale = getCityCivicModifiers(next);
+  if (next.heat >= civicAfterSale.raidThreshold) {
     next = triggerRaidIfNeeded(
       next,
       'Frequent direct street drops flagged a municipal inspection warrant!'
     );
   }
 
+  const evalRes = evaluateDistrictTasks(next);
+  next = evalRes.state;
+  const taskSuffix =
+    evalRes.completedNames.length > 0
+      ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
+      : '';
+
   return {
     state: next,
     ok: true,
-    message: `Sold ${sellQty}${productNames[product]} to ${dist.name} for +${payoutLTC.toFixed(4)} LTC!`,
+    message: `Sold ${sellQty}${productNames[product]} to ${dist.name} for +${payoutLTC.toFixed(4)} LTC!${taskSuffix}`,
   };
 }
 
@@ -2453,7 +2355,7 @@ export function buyCityBusiness(
     },
   };
 
-  const next = recordTransaction(
+  let next = recordTransaction(
     {
       ...state,
       ownedBusinesses: nextOwned,
@@ -2468,10 +2370,17 @@ export function buyCityBusiness(
     }
   );
 
+  const evalRes = evaluateDistrictTasks(next);
+  next = evalRes.state;
+  const taskSuffix =
+    evalRes.completedNames.length > 0
+      ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
+      : '';
+
   return {
     state: next,
     ok: true,
-    message: `Acquired ${def.name}! Generates +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day and funds ${def.jobsSupported[0]} local jobs.`,
+    message: `Acquired ${def.name}! Generates +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day and funds ${def.jobsSupported[0]} local jobs.${taskSuffix}`,
   };
 }
 
@@ -2511,7 +2420,7 @@ export function upgradeCityBusiness(
     },
   };
 
-  const next = recordTransaction(
+  let next = recordTransaction(
     {
       ...state,
       ownedBusinesses: nextOwned,
@@ -2525,6 +2434,8 @@ export function upgradeCityBusiness(
       sector: def.sector,
     }
   );
+
+  next = evaluateDistrictTasks(next).state;
 
   return {
     state: next,
@@ -2541,43 +2452,78 @@ export function buyCityDistrictUpgrade(
   if (!def) return { state, ok: false, message: 'Civic build not found.' };
 
   const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
-  if (upgrades[upgradeId]) {
-    return { state, ok: false, message: `${def.name} is already built.` };
+  const civicLevels = state.civicLevels || createDefaultCivicLevels();
+  const curLevel = civicLevels[upgradeId] ?? (upgrades[upgradeId] ? 1 : 0);
+
+  if (curLevel >= 3) {
+    return { state, ok: false, message: `${def.name} is already at max Level 3.` };
   }
 
+  const nextLevel = curLevel + 1;
+  const costLTC = curLevel === 0 ? def.costLTC : def.upgradeCosts[curLevel - 1];
   const fee = 0.0004;
-  if (state.balanceLTC < def.costLTC + fee) {
+  if (state.balanceLTC < costLTC + fee) {
     return {
       state,
       ok: false,
-      message: `Need ${def.costLTC.toFixed(2)} LTC to fund ${def.name}.`,
+      message: `Need ${costLTC.toFixed(2)} LTC to ${curLevel === 0 ? 'build' : `upgrade`} ${def.name}${curLevel > 0 ? ` to Lv.${nextLevel}` : ''}.`,
     };
   }
+
+  const prevDemand = curLevel > 0 ? def.demandBonusLevels[curLevel - 1] : 0;
+  const nextDemand = def.demandBonusLevels[nextLevel - 1];
+  const demandDelta = +(nextDemand - prevDemand).toFixed(3);
+
+  const prevHeatRelief = curLevel > 0 ? def.heatReliefLevels[curLevel - 1] : 0;
+  const nextHeatRelief = def.heatReliefLevels[nextLevel - 1];
+  const instantHeatDrop = Math.max(0, Math.round((nextHeatRelief - prevHeatRelief) * 0.65));
 
   const nextUpgrades: Record<CityUpgradeId, boolean> = {
     ...upgrades,
     [upgradeId]: true,
   };
+  const nextLevels: Record<CityUpgradeId, number> = {
+    ...civicLevels,
+    [upgradeId]: nextLevel,
+  };
 
-  const next = recordTransaction(
+  let next = recordTransaction(
     {
       ...state,
       cityUpgrades: nextUpgrades,
-      streetDemandMultiplier: +(state.streetDemandMultiplier + def.demandBonus).toFixed(3),
+      civicLevels: nextLevels,
+      heat: Math.max(2, state.heat - instantHeatDrop),
+      streetDemandMultiplier: +(state.streetDemandMultiplier + demandDelta).toFixed(3),
     },
     {
-      amountLTC: -def.costLTC,
+      amountLTC: -costLTC,
       feeLTC: fee,
-      label: `Civic Reconstruction: ${def.name}`,
+      label:
+        curLevel === 0
+          ? `Civic Build: ${def.name}`
+          : `Civic Expansion Lv.${nextLevel}: ${def.name}`,
       category: 'civic',
       sector: def.sector,
     }
   );
 
+  const evalRes = evaluateDistrictTasks(next);
+  next = evalRes.state;
+  const taskSuffix =
+    evalRes.completedNames.length > 0
+      ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
+      : '';
+
+  const tierTitle = def.levelNames[nextLevel - 1];
+  const heatMsg = instantHeatDrop > 0 ? ` · Heat -${instantHeatDrop}%` : '';
+
   return {
     state: next,
     ok: true,
-    message: `Built ${def.name}! Slum lot replaced in 3D & street demand boosted +${Math.round(def.demandBonus * 100)}%.`,
+    message:
+      curLevel === 0
+        ? `Built ${def.name} (${tierTitle})!${heatMsg}${taskSuffix}`
+        : `Upgraded ${def.name} to Lv.${nextLevel} (${tierTitle})!${heatMsg}${taskSuffix}`,
   };
 }
 
@@ -2610,7 +2556,7 @@ export function upgradeBuildingExterior(
     [buildingId]: nextLevel,
   };
 
-  const next = recordTransaction(
+  let next = recordTransaction(
     {
       ...state,
       buildingUpgrades: nextMap,
@@ -2625,10 +2571,258 @@ export function upgradeBuildingExterior(
     }
   );
 
+  const evalRes = evaluateDistrictTasks(next);
+  next = evalRes.state;
+  const taskSuffix =
+    evalRes.completedNames.length > 0
+      ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
+      : '';
+
   return {
     state: next,
     ok: true,
-    message: `Renovated ${def.name} to Lv.${nextLevel} (+${def.dailyRentLTC[nextLevel - 1].toFixed(2)} LTC/day rent & +${def.stealthBonus[nextLevel - 1]} cover)!`,
+    message: `Renovated ${def.name} to Lv.${nextLevel} (+${def.dailyRentLTC[nextLevel - 1].toFixed(2)} LTC/day rent & +${def.stealthBonus[nextLevel - 1]} cover)!${taskSuffix}`,
   };
 }
+
+function isDistrictTaskSatisfied(state: GameState, taskId: string): boolean {
+  const civicLevels = state.civicLevels || createDefaultCivicLevels();
+  const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
+  const getCivicLvl = (id: CityUpgradeId) => civicLevels[id] ?? (upgrades[id] ? 1 : 0);
+
+  switch (taskId) {
+    case 'task_renovate_duplex':
+      return (state.buildingUpgrades?.b_sw_1 ?? 0) >= 1;
+    case 'task_buy_bodega':
+      return (state.ownedBusinesses?.biz_bodega?.level ?? 0) >= 1;
+    case 'task_build_park':
+      return getCivicLvl('greenwayPark') >= 1;
+    case 'task_build_library':
+      return getCivicLvl('publicLibrary') >= 1;
+    case 'task_build_precinct':
+      return getCivicLvl('policeStation') >= 1;
+    case 'task_renovate_midtown':
+      return (state.buildingUpgrades?.b_cs_3 ?? 0) >= 1;
+    case 'task_upgrade_civic_lv2':
+      return (Object.keys(civicLevels) as CityUpgradeId[]).some((k) => getCivicLvl(k) >= 2);
+    case 'task_upgrade_precinct_lv2':
+      return getCivicLvl('policeStation') >= 2;
+    default:
+      return false;
+  }
+}
+
+export function evaluateDistrictTasks(state: GameState): {
+  state: GameState;
+  completedNames: string[];
+} {
+  const dt = state.districtTasks || createDefaultDistrictTasksState();
+  if (!dt.startupCompleted) {
+    return { state, completedNames: [] };
+  }
+
+  const completedSet = new Set(dt.completedTaskIds);
+  const completedNames: string[] = [];
+  let next = state;
+
+  for (const task of DISTRICT_TASKS) {
+    if (completedSet.has(task.id)) continue;
+    if (!isDistrictTaskSatisfied(next, task.id)) continue;
+
+    completedSet.add(task.id);
+    completedNames.push(task.title);
+
+    next = recordTransaction(
+      {
+        ...next,
+        heat: Math.max(2, next.heat - task.heatReduction),
+        streetDemandMultiplier: +(next.streetDemandMultiplier + task.demandBonus).toFixed(3),
+      },
+      {
+        amountLTC: task.rewardLTC,
+        label: `District Task Bonus: ${task.title}`,
+        category: 'business',
+        sector: 'neighborhood',
+      }
+    );
+  }
+
+  if (completedNames.length > 0) {
+    next = {
+      ...next,
+      districtTasks: {
+        ...(next.districtTasks || dt),
+        startupCompleted: true,
+        completedTaskIds: Array.from(completedSet),
+      },
+    };
+  }
+
+  return { state: next, completedNames };
+}
+
+export function toggleDistrictTasksCollapsed(state: GameState): GameState {
+  const dt = state.districtTasks || createDefaultDistrictTasksState();
+  return {
+    ...state,
+    districtTasks: {
+      ...dt,
+      panelCollapsed: !dt.panelCollapsed,
+    },
+  };
+}
+
+export function enterVenue(
+  state: GameState,
+  venueId: string
+): { state: GameState; ok: boolean; message: string } {
+  const venue = getVenueById(venueId);
+  if (!venue) {
+    return { state, ok: false, message: 'Venue not found.' };
+  }
+  if (venue.openAirOnly) {
+    return { state, ok: false, message: `${venue.name} is an open-air plaza.` };
+  }
+  const lvl = getVenueLevel(state, venue);
+  if (lvl < 1) {
+    return {
+      state,
+      ok: false,
+      message: `Renovate or acquire ${venue.name} first to unlock interior access.`,
+    };
+  }
+  const spawnZ = venue.roomDepth / 2 - 1.15;
+  return {
+    state: {
+      ...state,
+      activeZone: 'venue',
+      activeVenueId: venue.id,
+      venuePos: { x: 0, z: spawnZ },
+    },
+    ok: true,
+    message: `Entered ${venue.name} (Lv.${lvl})`,
+  };
+}
+
+export function exitVenue(state: GameState): GameState {
+  const venue = getVenueById(state.activeVenueId);
+  const outPos = venue
+    ? { x: venue.spawnOutX, z: venue.spawnOutZ }
+    : state.cityPos;
+  return {
+    ...state,
+    activeZone: 'city',
+    activeVenueId: null,
+    cityPos: outPos,
+  };
+}
+
+export function claimVenuePerk(
+  state: GameState,
+  venueId: string
+): { state: GameState; ok: boolean; message: string } {
+  const venue = getVenueById(venueId);
+  if (!venue) {
+    return { state, ok: false, message: 'Venue perk station not found.' };
+  }
+  const lvl = getVenueLevel(state, venue);
+  if (lvl < 1) {
+    return {
+      state,
+      ok: false,
+      message: `Build or renovate ${venue.name} to Lv.1 first.`,
+    };
+  }
+  const usedDay = state.venuePerkUsedDay?.[venue.id];
+  if (usedDay === state.day) {
+    return {
+      state,
+      ok: false,
+      message: `Daily perk for ${venue.name} already claimed today (Day ${state.day}). Check back tomorrow.`,
+    };
+  }
+
+  const nextUsed = {
+    ...(state.venuePerkUsedDay || {}),
+    [venue.id]: state.day,
+  };
+
+  if (venue.perkType === 'ltc_bonus') {
+    const bonusLTC = +(0.12 * lvl + (venue.sourceKind === 'civic' ? 0.1 : 0)).toFixed(2);
+    const next = recordTransaction(
+      {
+        ...state,
+        venuePerkUsedDay: nextUsed,
+      },
+      {
+        amountLTC: bonusLTC,
+        label: `Daily Venue Draw: ${venue.name} (Lv.${lvl})`,
+        category: 'business',
+        sector: 'neighborhood',
+      }
+    );
+    return {
+      state: next,
+      ok: true,
+      message: `${venue.npcName}: Collected +${bonusLTC.toFixed(2)} LTC from ${venue.name}!`,
+    };
+  }
+
+  if (venue.perkType === 'heat_drop') {
+    const heatDrop = 4 + lvl * 3 + (venue.id === 'policeStation' ? 4 : 0);
+    const demandUp = venue.id === 'greenwayPark' ? 0.02 * lvl : 0;
+    const next: GameState = {
+      ...state,
+      heat: Math.max(2, state.heat - heatDrop),
+      streetDemandMultiplier: +(state.streetDemandMultiplier + demandUp).toFixed(3),
+      venuePerkUsedDay: nextUsed,
+    };
+    return {
+      state: next,
+      ok: true,
+      message: `${venue.npcName}: ${venue.name} cleared -${heatDrop}% Heat${
+        demandUp > 0 ? ` and +${Math.round(demandUp * 100)}% Street Demand` : ''
+      }!`,
+    };
+  }
+
+  if (venue.perkType === 'demand_boost') {
+    const boost = +(0.03 * lvl).toFixed(3);
+    const next: GameState = {
+      ...state,
+      streetDemandMultiplier: +(state.streetDemandMultiplier + boost).toFixed(3),
+      venuePerkUsedDay: nextUsed,
+    };
+    return {
+      state: next,
+      ok: true,
+      message: `${venue.npcName}: Street buzz boosted buyer demand +${Math.round(boost * 100)}%!`,
+    };
+  }
+
+  // supply_pack
+  const pots = lvl;
+  const soil = lvl + 1;
+  const seeds = lvl;
+  const strain = state.selectedSeed || 'northern_brick';
+  const next: GameState = {
+    ...state,
+    inventory: {
+      ...state.inventory,
+      emptyPots: state.inventory.emptyPots + pots,
+      soilBags: state.inventory.soilBags + soil,
+      seeds: {
+        ...state.inventory.seeds,
+        [strain]: (state.inventory.seeds[strain] || 0) + seeds,
+      },
+    },
+    venuePerkUsedDay: nextUsed,
+  };
+  return {
+    state: next,
+    ok: true,
+    message: `${venue.npcName}: Stashed +${pots} pots, +${soil} soil & +${seeds} ${STRAINS[strain].name} seeds!`,
+  };
+}
+
 

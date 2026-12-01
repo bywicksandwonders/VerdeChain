@@ -16,6 +16,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import { FACILITY_PORTALS } from './data/cityMap';
 import { FACILITY_TIERS, STRAINS } from './data/catalog';
+import { getVenueById } from './data/venues';
 import {
   deleteCloudSlot,
   listCloudSaves,
@@ -32,9 +33,11 @@ import {
   buyCityDistrictUpgrade,
   buyFacilityUpgrade,
   buySupplyOrder,
+  claimVenuePerk,
   createInitialGameState,
   enterFacilitySite,
-  fulfillDistributorOrder,
+  enterVenue,
+  exitVenue,
   hangWetBudInActiveSite,
   hireEmployee,
   hydrateGameState,
@@ -46,6 +49,7 @@ import {
   switchActiveSite,
   tickGame,
   toggleCrewAutoRestock,
+  toggleDistrictTasksCollapsed,
   triggerRaidIfNeeded,
   trimAllBatchesInActiveSite,
   trimBatchInActiveSite,
@@ -108,8 +112,8 @@ export default function App() {
   const [lofiPlaying, setLofiPlaying] = useState(false);
   const [radar, setRadar] = useState<RadarSnapshot>({
     zone: 'city',
-    playerX: -13.5,
-    playerZ: 5.6,
+    playerX: -24.5,
+    playerZ: 5.8,
     playerYaw: 0,
     copSuspicion: 0,
     cops: [],
@@ -207,8 +211,12 @@ export default function App() {
     };
     window.addEventListener('pointerdown', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
+    lofiRadio.setAutoAdvanceCallback((nextIdx) => {
+      setSettings((prev) => ({ ...prev, lofiTrackIndex: nextIdx }));
+    });
     return () => {
       unsub();
+      lofiRadio.setAutoAdvanceCallback(null);
       window.removeEventListener('pointerdown', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
     };
@@ -223,19 +231,14 @@ export default function App() {
     prevRaidRef.current = gameState.raid.active;
   }, [gameState.raid.active]);
 
-  const handleFulfillOrder = useCallback(
-    (orderId: string) => {
-      const res = fulfillDistributorOrder(stateRef.current, orderId);
-      if (res.ok) {
-        setGameState(res.state);
-        ps1Audio.playLtcConfirm();
-      } else {
-        ps1Audio.playError();
-      }
-      showToast(res.message);
-    },
-    [showToast]
-  );
+  const handleToggleCameraMode = useCallback(() => {
+    ps1Audio.playClick();
+    setSettings((prev) => {
+      const nextMode = prev.cameraMode === 'third' ? 'first' : 'third';
+      showToast(nextMode === 'third' ? 'Camera: Third-Person View (3P)' : 'Camera: First-Person View (1P)');
+      return { ...prev, cameraMode: nextMode };
+    });
+  }, [showToast]);
 
   const handleSellDirect = useCallback(
     (
@@ -318,15 +321,12 @@ export default function App() {
           ps1Audio.playClick();
           setPcOpen(true);
         } else if (prompt.type === 'distributor') {
-          if (String(prompt.id).startsWith('talk_')) {
-            const distId = String(prompt.id).slice('talk_'.length);
-            ps1Audio.playMessage();
-            setCommsDistId(distId);
-            setPhoneApp('comms');
-            setPhoneOpen(true);
-          } else {
-            handleFulfillOrder(String(prompt.id));
-          }
+          const rawId = String(prompt.id);
+          const distId = rawId.startsWith('talk_') ? rawId.slice('talk_'.length) : rawId;
+          ps1Audio.playMessage();
+          setCommsDistId(distId);
+          setPhoneApp('comms');
+          setPhoneOpen(true);
         } else if (prompt.type === 'city_business') {
           ps1Audio.playClick();
           setBuildingModalTarget({
@@ -347,6 +347,49 @@ export default function App() {
           });
         } else if (prompt.type === 'police_cop') {
           handleBribeCop(String(prompt.id));
+        } else if (prompt.type === 'enter_venue') {
+          const res = enterVenue(cur, String(prompt.id));
+          if (res.ok) {
+            ps1Audio.playDoor();
+            setGameState(res.state);
+            engine.teleportPlayer('venue', res.state.venuePos.x, res.state.venuePos.z, 0);
+          } else {
+            ps1Audio.playError();
+          }
+          showToast(res.message);
+        } else if (prompt.type === 'exit_venue') {
+          const venue = getVenueById(cur.activeVenueId || String(prompt.id));
+          const next = exitVenue(cur);
+          ps1Audio.playDoor();
+          setGameState(next);
+          engine.teleportPlayer(
+            'city',
+            venue?.spawnOutX ?? next.cityPos.x,
+            venue?.spawnOutZ ?? next.cityPos.z,
+            venue?.doorFacing ?? 0
+          );
+          showToast(venue ? `Stepped out of ${venue.name}` : 'Stepped out onto city streets');
+        } else if (prompt.type === 'venue_perk') {
+          const res = claimVenuePerk(cur, String(prompt.id));
+          if (res.ok) {
+            setGameState(res.state);
+            ps1Audio.playLtcConfirm();
+          } else {
+            ps1Audio.playError();
+          }
+          showToast(res.message);
+        } else if (prompt.type === 'venue_upgrade') {
+          const venue = getVenueById(String(prompt.id));
+          if (venue) {
+            ps1Audio.playClick();
+            if (venue.sourceKind === 'business') {
+              setBuildingModalTarget({ kind: 'business', id: venue.sourceId as CityBusinessId });
+            } else if (venue.sourceKind === 'civic') {
+              setBuildingModalTarget({ kind: 'civic', id: venue.sourceId as CityUpgradeId });
+            } else {
+              setBuildingModalTarget({ kind: 'building', id: venue.sourceId });
+            }
+          }
         }
       },
       onNearbyPromptChange: (prompt) => {
@@ -368,6 +411,9 @@ export default function App() {
         setGameState((prev) => {
           if (zone === 'city') {
             return { ...prev, cityPos: { x, z } };
+          }
+          if (zone === 'venue') {
+            return { ...prev, venuePos: { x, z } };
           }
           const siteId = prev.activeSiteId || prev.facilityTier;
           const site = prev.sites?.[siteId];
@@ -406,7 +452,7 @@ export default function App() {
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handleBribeCop, handleFulfillOrder, showToast]);
+  }, [handleBribeCop, showToast]);
 
   // Keep 3D world synced with React state
   useEffect(() => {
@@ -437,6 +483,7 @@ export default function App() {
       muted: settings.muted,
       volume: settings.musicVolume,
       trackIndex: settings.lofiTrackIndex,
+      autoMix: settings.radioAutoMix,
     });
     setLofiPlaying(lofiRadio.isPlaying());
     saveSettings(settings);
@@ -534,6 +581,8 @@ export default function App() {
         setMapOpen((m) => !m);
       } else if (e.key === 'h' || e.key === 'H') {
         setHudCollapsed((c) => !c);
+      } else if (e.key === 'v' || e.key === 'V') {
+        handleToggleCameraMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -548,6 +597,7 @@ export default function App() {
     buildingModalTarget,
     gameState.raid.active,
     gameState.isArrested,
+    handleToggleCameraMode,
   ]);
 
   const handleSelectTool = (tool: GrowTool) => {
@@ -606,6 +656,15 @@ export default function App() {
       return { ...prev, lofiEnabled: true, lofiTrackIndex: idx };
     });
   };
+
+  const handleToggleRadioAutoMix = useCallback(() => {
+    ps1Audio.playClick();
+    setSettings((prev) => {
+      const nextAuto = !prev.radioAutoMix;
+      showToast(nextAuto ? 'VerdeFM Auto-Mix enabled (multi-genre rotation)' : 'VerdeFM Auto-Mix paused (looping current track)');
+      return { ...prev, radioAutoMix: nextAuto };
+    });
+  }, [showToast]);
 
   const handleUpdateSettings = (next: GameSettings) => {
     setSettings(next);
@@ -778,6 +837,24 @@ export default function App() {
     [showToast]
   );
 
+  const handleEnterVenueFromModal = useCallback(
+    (venueId: string) => {
+      const res = enterVenue(stateRef.current, venueId);
+      if (res.ok) {
+        setBuildingModalTarget(null);
+        setPhoneOpen(false);
+        setMapOpen(false);
+        ps1Audio.playDoor();
+        setGameState(res.state);
+        engineRef.current?.teleportPlayer('venue', res.state.venuePos.x, res.state.venuePos.z, 0);
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
   // Processing actions
   const handleHangWetBud = () => {
     const prev = stateRef.current;
@@ -937,7 +1014,12 @@ export default function App() {
     loaded.isArrested = false;
     loaded.arrestReason = '';
     setGameState(loaded);
-    const pos = loaded.activeZone === 'city' ? loaded.cityPos : loaded.interiorPos;
+    const pos =
+      loaded.activeZone === 'city'
+        ? loaded.cityPos
+        : loaded.activeZone === 'venue'
+        ? loaded.venuePos
+        : loaded.interiorPos;
     engineRef.current?.setTitleOrbit(false);
     engineRef.current?.updatePlayerAppearance(loaded.appearance);
     engineRef.current?.teleportPlayer(loaded.activeZone, pos.x, pos.z);
@@ -1088,6 +1170,16 @@ export default function App() {
               nearbyPrompt={nearbyPrompt}
               activeObjective={activeObjective}
               showObjectives={settings.showObjectives}
+              cameraMode={settings.cameraMode}
+              onToggleCameraMode={handleToggleCameraMode}
+              onToggleTasksCollapsed={() =>
+                setGameState((prev) => toggleDistrictTasksCollapsed(prev))
+              }
+              onPinTaskWaypoint={(wp) => {
+                setWaypoint(wp);
+                ps1Audio.playClick();
+                showToast(`GPS Pin set: ${wp.label}`);
+              }}
               onTriggerPrompt={() => engineRef.current?.triggerCurrentPrompt()}
               onSelectTool={handleSelectTool}
               onSelectSeed={handleSelectSeed}
@@ -1118,6 +1210,8 @@ export default function App() {
               lofiEnabled={settings.lofiEnabled}
               lofiPlaying={lofiPlaying}
               lofiTrackIndex={settings.lofiTrackIndex}
+              lofiAutoMix={settings.radioAutoMix}
+              onToggleLofiAutoMix={handleToggleRadioAutoMix}
               onToggleLofi={handleToggleLofi}
               onPrevLofi={handlePrevLofi}
               onNextLofi={handleNextLofi}
@@ -1149,7 +1243,6 @@ export default function App() {
         onGenerateAddress={handleGenerateAddress}
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
-        onFulfillOrder={handleFulfillOrder}
         onSellDirect={handleSellDirect}
         initialDistributorId={commsDistId}
         initialBusinessId={selectedBusinessId}
@@ -1182,7 +1275,6 @@ export default function App() {
         onGenerateAddress={handleGenerateAddress}
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
-        onFulfillOrder={handleFulfillOrder}
         onSellDirect={handleSellDirect}
         onHireEmployee={handleHireEmployee}
         onSwitchSite={handleSwitchSite}
@@ -1257,6 +1349,7 @@ export default function App() {
           setPhoneApp('civic');
           setPhoneOpen(true);
         }}
+        onEnterVenue={handleEnterVenueFromModal}
       />
 
         {/* Esc Pause Menu */}

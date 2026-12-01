@@ -46,7 +46,6 @@ interface PhoneOSProps {
   onGenerateAddress: () => void;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
-  onFulfillOrder: (orderId: string) => void;
   onSellDirect: (
     distributorId: string,
     product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
@@ -151,7 +150,6 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onGenerateAddress,
   onBuySupply,
   onBuyUpgrade,
-  onFulfillOrder,
   onSellDirect,
   initialDistributorId,
   initialBusinessId,
@@ -231,9 +229,9 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="text-[11px] text-slate-400">Open Orders</div>
+                          <div className="text-[11px] text-slate-400">Street Rate</div>
                           <div className="text-sm font-mono font-semibold tabular-nums text-emerald-400">
-                            {state.activeOrders.length} active
+                            {(state.streetDemandMultiplier * 100).toFixed(0)}% P2P
                           </div>
                         </div>
                       </div>
@@ -306,7 +304,6 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                   <CommsApp
                     state={state}
                     initialDistributorId={initialDistributorId}
-                    onFulfillOrder={onFulfillOrder}
                     onSellDirect={onSellDirect}
                     onHireEmployee={onHireEmployee}
                     onSwitchSite={onSwitchSite}

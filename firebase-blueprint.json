@@ -58,6 +58,10 @@
         "lofiTrackIndex": {
           "type": "number"
         },
+        "cameraMode": {
+          "type": "string",
+          "enum": ["first", "third"]
+        },
         "cameraDistance": {
           "type": "number"
         },

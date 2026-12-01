@@ -22,14 +22,17 @@ import {
 } from '../data/catalog';
 import {
   BUILDING_RENOVATION_SPOTS,
+  CITY_BOUNDS,
   CITY_BUILDINGS,
   CITY_BUSINESS_SPOTS,
   CITY_SECTORS,
+  CITY_STREETS,
   CIVIC_LOT_SPOTS,
   CIVIC_SLUM_LOTS,
   DISTRIBUTOR_SPOTS,
   FACILITY_PORTALS,
 } from '../data/cityMap';
+import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
 import { BuildingModalTarget } from './BuildingUpgradeModal';
 
@@ -71,12 +74,21 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const [filter, setFilter] = useState<MapFilter>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  const svgSize = 560;
-  const worldSpan = 72; // -36..36
-  const toPx = (v: number) => ((v + 36) / worldSpan) * svgSize;
-  const toWorld = (px: number) => (px / svgSize) * worldSpan - 36;
+  const svgW = 650;
+  const svgH = 520; // Matches 100 x 80 world span (-50..50, -40..40)
+  const minWX = CITY_BOUNDS.minX - 2;
+  const maxWX = CITY_BOUNDS.maxX + 2;
+  const minWZ = CITY_BOUNDS.minZ - 2;
+  const maxWZ = CITY_BOUNDS.maxZ + 2;
+  const worldW = maxWX - minWX;
+  const worldH = maxWZ - minWZ;
+  const toX = (v: number) => ((v - minWX) / worldW) * svgW;
+  const toY = (v: number) => ((v - minWZ) / worldH) * svgH;
+  const toWorldX = (px: number) => (px / svgW) * worldW + minWX;
+  const toWorldZ = (py: number) => (py / svgH) * worldH + minWZ;
 
   const focusedSiteId = state.activeSiteId || state.facilityTier;
+  const highestTierIdx = getHighestUnlockedTierIndex(state);
   const playerX =
     radar.zone === 'city' ? radar.playerX : FACILITY_PORTALS[focusedSiteId].x;
   const playerZ =
@@ -122,13 +134,16 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       const def = CITY_UPGRADES.find((u) => u.id === lot.upgradeId);
       const spot = CIVIC_LOT_SPOTS.find((s) => s.upgradeId === lot.upgradeId);
       if (!def) continue;
-      const built = Boolean(state.cityUpgrades?.[lot.upgradeId]);
+      const lvl =
+        state.civicLevels?.[lot.upgradeId] ?? (state.cityUpgrades?.[lot.upgradeId] ? 1 : 0);
+      const built = lvl > 0;
+      const nextCost = lvl === 0 ? def.costLTC : lvl < 3 ? def.upgradeCosts[lvl - 1] : 0;
       list.push({
         key: `civic:${lot.upgradeId}`,
         category: 'civic',
         title: built ? def.name : lot.slumName,
-        subtitle: built ? def.perkLabel : `Rebuild into ${def.name}`,
-        status: built ? 'Built' : `Fund ${def.costLTC.toFixed(2)} Ł`,
+        subtitle: built ? `Lv.${lvl}/3 · ${def.levelPerks[Math.min(2, lvl - 1)]}` : `Rebuild into ${def.name}`,
+        status: lvl >= 3 ? 'Max Lv.3' : built ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)` : `Fund ${nextCost.toFixed(2)} Ł`,
         statusTone: built ? 'emerald' : 'amber',
         x: spot?.x ?? lot.x,
         z: spot?.z ?? lot.z,
@@ -157,24 +172,23 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
     for (const spot of DISTRIBUTOR_SPOTS) {
       const dist = DISTRIBUTORS.find((d) => d.id === spot.distributorId);
       if (!dist) continue;
-      const activeOrders = state.activeOrders.filter((o) => o.distributorId === spot.distributorId);
+      const unlocked = FACILITY_ORDER.indexOf(dist.tierRequired) <= highestTierIdx;
       list.push({
         key: `buyer:${spot.distributorId}`,
         category: 'buyers',
         title: dist.name,
         subtitle: `${spot.spotName} · Prefers ${dist.preferredProduct}`,
-        status:
-          activeOrders.length > 0
-            ? `${activeOrders.length} Active Drop (${activeOrders[0].payoutLTC.toFixed(2)} Ł)`
-            : 'Standby Drop',
-        statusTone: activeOrders.length > 0 ? 'amber' : 'slate',
+        status: unlocked
+          ? `Direct P2P (${dist.payoutMultiplier.toFixed(2)}x)`
+          : `Needs ${FACILITY_TIERS[dist.tierRequired].name}`,
+        statusTone: unlocked ? 'amber' : 'slate',
         x: spot.x,
         z: spot.z,
       });
     }
 
     return list;
-  }, [state]);
+  }, [state, highestTierIdx]);
 
   const visiblePois = useMemo(
     () => (filter === 'all' ? pois : pois.filter((p) => p.category === filter)),
@@ -193,10 +207,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickPxX = ((e.clientX - rect.left) / rect.width) * svgSize;
-    const clickPxY = ((e.clientY - rect.top) / rect.height) * svgSize;
-    const wx = Math.max(-33, Math.min(33, +toWorld(clickPxX).toFixed(1)));
-    const wz = Math.max(-33, Math.min(33, +toWorld(clickPxY).toFixed(1)));
+    const clickPxX = ((e.clientX - rect.left) / rect.width) * svgW;
+    const clickPxY = ((e.clientY - rect.top) / rect.height) * svgH;
+    const wx = Math.max(CITY_BOUNDS.minX + 1, Math.min(CITY_BOUNDS.maxX - 1, +toWorldX(clickPxX).toFixed(1)));
+    const wz = Math.max(CITY_BOUNDS.minZ + 1, Math.min(CITY_BOUNDS.maxZ - 1, +toWorldZ(clickPxY).toFixed(1)));
     setSelectedKey(null);
     onSetWaypoint({
       x: wx,
@@ -248,8 +262,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       ['all', 'All'],
                       ['ops', 'Grow Sites'],
                       ['businesses', 'Shops (9)'],
-                      ['civic', 'Civic Lots (6)'],
-                      ['buildings', 'Exteriors (5)'],
+                      ['civic', 'Civic Lots (7)'],
+                      ['buildings', 'Exteriors (9)'],
                       ['buyers', 'Buyers'],
                     ] as const
                   ).map(([id, label]) => (
@@ -284,19 +298,19 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
               {/* Interactive Tactical Grid */}
               <div className="flex-1 min-h-0 bg-[#090c12] p-3 flex items-center justify-center relative overflow-hidden">
                 <svg
-                  viewBox={`0 0 ${svgSize} ${svgSize}`}
+                  viewBox={`0 0 ${svgW} ${svgH}`}
                   onClick={handleSvgClick}
-                  className="w-full h-full max-w-[600px] max-h-[600px] rounded-lg border border-slate-800 bg-[#121722] cursor-crosshair shadow-inner select-none"
+                  className="w-full h-full max-w-[680px] max-h-[550px] rounded-lg border border-slate-800 bg-[#121722] cursor-crosshair shadow-inner select-none"
                 >
                   <defs>
                     <pattern
                       id="dds-grid"
-                      width={svgSize / 12}
-                      height={svgSize / 12}
+                      width={svgW / 14}
+                      height={svgH / 11}
                       patternUnits="userSpaceOnUse"
                     >
                       <path
-                        d={`M ${svgSize / 12} 0 L 0 0 0 ${svgSize / 12}`}
+                        d={`M ${svgW / 14} 0 L 0 0 0 ${svgH / 11}`}
                         fill="none"
                         stroke="#1e293b"
                         strokeWidth="0.6"
@@ -304,14 +318,14 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     </pattern>
                   </defs>
 
-                  <rect x={0} y={0} width={svgSize} height={svgSize} fill="url(#dds-grid)" />
+                  <rect x={0} y={0} width={svgW} height={svgH} fill="url(#dds-grid)" />
 
-                  {/* District Sector Quadrants */}
+                  {/* 6 District Sector Blocks */}
                   {CITY_SECTORS.map((sec) => {
-                    const x = toPx(sec.minX);
-                    const y = toPx(sec.minZ);
-                    const w = toPx(sec.maxX) - x;
-                    const h = toPx(sec.maxZ) - y;
+                    const x = toX(sec.minX);
+                    const y = toY(sec.minZ);
+                    const w = toX(sec.maxX) - x;
+                    const h = toY(sec.maxZ) - y;
                     return (
                       <g key={sec.id}>
                         <rect
@@ -327,11 +341,11 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           strokeWidth={1}
                         />
                         <text
-                          x={x + 8}
-                          y={y + 16}
+                          x={x + 6}
+                          y={y + 14}
                           fill={sec.color}
-                          fillOpacity={0.72}
-                          fontSize="10"
+                          fillOpacity={0.78}
+                          fontSize="9"
                           fontFamily="monospace"
                           fontWeight="700"
                         >
@@ -341,68 +355,78 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     );
                   })}
 
-                  {/* Main Avenues */}
-                  <rect
-                    x={toPx(-4)}
-                    y={0}
-                    width={(8 / worldSpan) * svgSize}
-                    height={svgSize}
-                    fill="#0b0f17"
-                  />
-                  <rect
-                    x={0}
-                    y={toPx(-4)}
-                    width={svgSize}
-                    height={(8 / worldSpan) * svgSize}
-                    fill="#0b0f17"
-                  />
-                  {/* Road center dashed stripes */}
-                  <line
-                    x1={toPx(0)}
-                    y1={0}
-                    x2={toPx(0)}
-                    y2={svgSize}
-                    stroke="#f59e0b"
-                    strokeOpacity={0.35}
-                    strokeWidth={1.2}
-                    strokeDasharray="8 8"
-                  />
-                  <line
-                    x1={0}
-                    y1={toPx(0)}
-                    x2={svgSize}
-                    y2={toPx(0)}
-                    stroke="#f59e0b"
-                    strokeOpacity={0.35}
-                    strokeWidth={1.2}
-                    strokeDasharray="8 8"
-                  />
+                  {/* Main Avenues (2 N-S + 1 E-W Boulevard) */}
+                  {CITY_STREETS.nsAvenues.map((ax) => (
+                    <g key={`map-ns-${ax}`}>
+                      <rect
+                        x={toX(ax - CITY_STREETS.nsWidth / 2)}
+                        y={0}
+                        width={(CITY_STREETS.nsWidth / worldW) * svgW}
+                        height={svgH}
+                        fill="#0b0f17"
+                      />
+                      <line
+                        x1={toX(ax)}
+                        y1={0}
+                        x2={toX(ax)}
+                        y2={svgH}
+                        stroke="#f59e0b"
+                        strokeOpacity={0.35}
+                        strokeWidth={1.2}
+                        strokeDasharray="8 8"
+                      />
+                    </g>
+                  ))}
+                  {CITY_STREETS.ewBoulevards.map((bz) => (
+                    <g key={`map-ew-${bz}`}>
+                      <rect
+                        x={0}
+                        y={toY(bz - CITY_STREETS.ewWidth / 2)}
+                        width={svgW}
+                        height={(CITY_STREETS.ewWidth / worldH) * svgH}
+                        fill="#0b0f17"
+                      />
+                      <line
+                        x1={0}
+                        y1={toY(bz)}
+                        x2={svgW}
+                        y2={toY(bz)}
+                        stroke="#f59e0b"
+                        strokeOpacity={0.35}
+                        strokeWidth={1.2}
+                        strokeDasharray="8 8"
+                      />
+                    </g>
+                  ))}
                   <text
-                    x={toPx(-22)}
-                    y={toPx(-0.8)}
+                    x={toX(-34)}
+                    y={toY(-1.0)}
                     fill="#64748b"
-                    fontSize="9"
+                    fontSize="8.5"
                     fontFamily="monospace"
                   >
-                    FOUNDRY AVE
+                    OAK BOULEVARD WEST
                   </text>
                   <text
-                    x={toPx(12)}
-                    y={toPx(-0.8)}
+                    x={toX(22)}
+                    y={toY(-1.0)}
                     fill="#64748b"
-                    fontSize="9"
+                    fontSize="8.5"
                     fontFamily="monospace"
                   >
-                    HARBOR BLVD
+                    HARBOR BOULEVARD
                   </text>
 
                   {/* Civic Slum Lots / Rebuilt Landmarks */}
                   {CIVIC_SLUM_LOTS.map((lot) => {
-                    const built = Boolean(state.cityUpgrades?.[lot.upgradeId]);
-                    const x = toPx(lot.x - lot.w / 2);
-                    const y = toPx(lot.z - lot.d / 2);
-                    const w = (lot.w / worldSpan) * svgSize;
-                    const h = (lot.d / worldSpan) * svgSize;
+                    const lvl =
+                      state.civicLevels?.[lot.upgradeId] ??
+                      (state.cityUpgrades?.[lot.upgradeId] ? 1 : 0);
+                    const built = lvl > 0;
+                    const x = toX(lot.x - lot.w / 2);
+                    const y = toY(lot.z - lot.d / 2);
+                    const w = (lot.w / worldW) * svgW;
+                    const h = (lot.d / worldH) * svgH;
                     const isSel = selectedKey === `civic:${lot.upgradeId}`;
                     return (
                       <g
@@ -425,15 +449,15 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           strokeWidth={isSel ? 2.4 : 1.2}
                         />
                         <text
-                          x={toPx(lot.x)}
-                          y={toPx(lot.z) + 3}
+                          x={toX(lot.x)}
+                          y={toY(lot.z) + 3}
                           textAnchor="middle"
                           fill={built ? '#ccfbf1' : '#fde68a'}
-                          fontSize="8.5"
+                          fontSize="7.8"
                           fontFamily="monospace"
                           fontWeight="700"
                         >
-                          {built ? lot.name.split(' ')[0].toUpperCase() : 'SLUM LOT'}
+                          {built ? `${lot.name.split(' ')[0].toUpperCase()} Lv.${lvl}` : 'CIVIC LOT'}
                         </text>
                       </g>
                     );
@@ -441,10 +465,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
                   {/* City Buildings */}
                   {CITY_BUILDINGS.map((b) => {
-                    const x = toPx(b.x - b.w / 2);
-                    const y = toPx(b.z - b.d / 2);
-                    const w = (b.w / worldSpan) * svgSize;
-                    const h = (b.d / worldSpan) * svgSize;
+                    const x = toX(b.x - b.w / 2);
+                    const y = toY(b.z - b.d / 2);
+                    const w = (b.w / worldW) * svgW;
+                    const h = (b.d / worldH) * svgH;
                     const biz = CITY_BUSINESSES.find((cb) => cb.buildingId === b.id);
                     const bizLvl = biz ? state.ownedBusinesses?.[biz.id]?.level ?? 0 : 0;
                     const renoLvl = state.buildingUpgrades?.[b.id] ?? 0;
@@ -482,26 +506,26 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   {waypoint && (
                     <g pointerEvents="none">
                       <line
-                        x1={toPx(playerX)}
-                        y1={toPx(playerZ)}
-                        x2={toPx(waypoint.x)}
-                        y2={toPx(waypoint.z)}
+                        x1={toX(playerX)}
+                        y1={toY(playerZ)}
+                        x2={toX(waypoint.x)}
+                        y2={toY(waypoint.z)}
                         stroke="#f59e0b"
                         strokeWidth={1.8}
                         strokeDasharray="6 5"
                         strokeOpacity={0.85}
                       />
                       <circle
-                        cx={toPx(waypoint.x)}
-                        cy={toPx(waypoint.z)}
+                        cx={toX(waypoint.x)}
+                        cy={toY(waypoint.z)}
                         r={10}
                         fill="none"
                         stroke="#fbbf24"
                         strokeWidth={2}
                       />
                       <circle
-                        cx={toPx(waypoint.x)}
-                        cy={toPx(waypoint.z)}
+                        cx={toX(waypoint.x)}
+                        cy={toY(waypoint.z)}
                         r={4}
                         fill="#f59e0b"
                         stroke="#111827"
@@ -512,8 +536,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
                   {/* Filtered POI Markers */}
                   {visiblePois.map((poi) => {
-                    const px = toPx(poi.x);
-                    const py = toPx(poi.z);
+                    const px = toX(poi.x);
+                    const py = toY(poi.z);
                     const isSel = selectedKey === poi.key;
                     const color =
                       poi.category === 'ops'
@@ -546,17 +570,17 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <circle
                           cx={px}
                           cy={py}
-                          r={isSel ? 9 : 6.5}
+                          r={isSel ? 8.5 : 6}
                           fill={color}
                           stroke={isSel ? '#ffffff' : '#090d16'}
-                          strokeWidth={isSel ? 2.5 : 1.5}
+                          strokeWidth={isSel ? 2.4 : 1.4}
                         />
                         <text
                           x={px}
-                          y={py + 3}
+                          y={py + 2.8}
                           textAnchor="middle"
                           fill="#090d16"
-                          fontSize="7.5"
+                          fontSize="7"
                           fontFamily="monospace"
                           fontWeight="800"
                         >
@@ -576,10 +600,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
                   {/* Police Patrols (Sky Blue if Bribed, Yellow/Blue if Active) */}
                   {radar.cops.map((c) => {
-                    const cx = toPx(c.x);
-                    const cy = toPx(c.z);
-                    const fx = Math.sin(c.yaw) * 26;
-                    const fz = Math.cos(c.yaw) * 26;
+                    const cx = toX(c.x);
+                    const cy = toY(c.z);
+                    const fx = Math.sin(c.yaw) * 24;
+                    const fz = Math.cos(c.yaw) * 24;
                     const bribedUntil = state.copBribes?.[c.id] ?? 0;
                     const isBribed = c.bribed || bribedUntil > curDayFloat + 0.05;
                     return (
@@ -596,10 +620,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <circle
                           cx={cx}
                           cy={cy}
-                          r={5.5}
+                          r={5}
                           fill={isBribed ? '#0284c7' : '#ef4444'}
                           stroke="#f8fafc"
-                          strokeWidth={1.3}
+                          strokeWidth={1.2}
                         />
                       </g>
                     );
@@ -607,21 +631,21 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
                   {/* Player + FOV Cone */}
                   {(() => {
-                    const px = toPx(playerX);
-                    const py = toPx(playerZ);
+                    const px = toX(playerX);
+                    const py = toY(playerZ);
                     const deg = (radar.playerYaw * 180) / Math.PI;
                     return (
                       <g transform={`translate(${px}, ${py}) rotate(${-deg})`} pointerEvents="none">
                         <path
-                          d="M 0 0 L -24 44 A 50 50 0 0 0 24 44 Z"
+                          d="M 0 0 L -22 40 A 45 45 0 0 0 22 40 Z"
                           fill="#34d399"
                           fillOpacity={0.18}
                         />
                         <polygon
-                          points="0,9 -6.5,-6.5 6.5,-6.5"
+                          points="0,8.5 -6,-6 6,-6"
                           fill="#34d399"
                           stroke="#022c22"
-                          strokeWidth={1.6}
+                          strokeWidth={1.5}
                         />
                       </g>
                     );
