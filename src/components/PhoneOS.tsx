@@ -176,18 +176,18 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
           animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
           exit={{ opacity: 0, x: 20, y: 24, scale: 0.97 }}
           transition={{ duration: 0.2, ease: PS1_EASE }}
-          className="fixed right-3 sm:right-5 top-4 bottom-24 z-30 w-[370px] max-w-[92vw] flex flex-col rounded-[26px] border-2 border-slate-700 bg-[#0b0e14] shadow-2xl overflow-hidden"
+          className="fixed inset-2 sm:inset-auto sm:right-5 sm:top-4 sm:bottom-6 z-30 sm:w-[375px] flex flex-col rounded-2xl sm:rounded-[26px] border-2 border-slate-700 bg-[#0b0e14] shadow-2xl overflow-hidden pb-safe"
         >
           {/* Clean Modern Phone Top Bar */}
-          <div className="px-4 py-2.5 bg-[#0f131b] border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
+          <div className="px-4 py-2 bg-[#0f131b] border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               {activeApp !== 'home' ? (
                 <button
                   type="button"
                   onClick={() => onSelectApp('home')}
-                  className="flex items-center gap-0.5 text-blue-400 hover:text-blue-300 font-sans font-medium whitespace-nowrap shrink-0"
+                  className="min-h-[36px] pr-2 flex items-center gap-0.5 text-blue-400 hover:text-blue-300 font-sans font-medium whitespace-nowrap shrink-0"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
                   Home
                 </button>
               ) : (
@@ -198,10 +198,10 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1 text-slate-400 hover:text-white rounded shrink-0"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-white rounded shrink-0"
               aria-label="Close Phone"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 

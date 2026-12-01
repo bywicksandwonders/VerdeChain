@@ -138,6 +138,7 @@ export class WorldEngine {
 
   private heldKeys = new Set<string>();
   private virtualInput = { x: 0, z: 0 };
+  private touchSprintActive = false;
   private inputDisabled = false;
   private titleOrbit = false;
 
@@ -148,6 +149,8 @@ export class WorldEngine {
   private isPointerLocked = false;
   private isDraggingCamera = false;
   private pointerDownButton = -1;
+  private activeLookPointerId: number | null = null;
+  private activeLookType = 'mouse';
   private dragStartX = 0;
   private dragStartY = 0;
   private lastDragX = 0;
@@ -313,6 +316,7 @@ export class WorldEngine {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -4288,8 +4292,10 @@ export class WorldEngine {
   public clearInputs() {
     this.heldKeys.clear();
     this.virtualInput = { x: 0, z: 0 };
+    this.touchSprintActive = false;
     this.isDraggingCamera = false;
     this.pointerDownButton = -1;
+    this.activeLookPointerId = null;
     this.dragDistance = 0;
   }
 
@@ -4414,6 +4420,10 @@ export class WorldEngine {
   public setVirtualInput(x: number, z: number) {
     this.virtualInput.x = x;
     this.virtualInput.z = z;
+  }
+
+  public setTouchSprint(active: boolean) {
+    this.touchSprintActive = active;
   }
 
   public triggerCurrentPrompt() {
@@ -4840,7 +4850,23 @@ export class WorldEngine {
         document.activeElement.blur();
       }
       if (this.inputDisabled) return;
+      if (e.pointerType === 'touch') {
+        e.preventDefault();
+        if (this.activeLookPointerId === null) {
+          this.activeLookPointerId = e.pointerId;
+          this.activeLookType = 'touch';
+          this.pointerDownButton = 0;
+          this.dragStartX = e.clientX;
+          this.dragStartY = e.clientY;
+          this.lastDragX = e.clientX;
+          this.lastDragY = e.clientY;
+          this.dragDistance = 0;
+        }
+        return;
+      }
       if (e.button === 0 || e.button === 2) {
+        this.activeLookPointerId = e.pointerId;
+        this.activeLookType = e.pointerType || 'mouse';
         this.pointerDownButton = e.button;
         this.dragStartX = e.clientX;
         this.dragStartY = e.clientY;
@@ -4869,6 +4895,32 @@ export class WorldEngine {
         return;
       }
 
+      if (e.pointerType === 'touch') {
+        if (this.activeLookPointerId !== e.pointerId) return;
+        e.preventDefault();
+        this.dragDistance = Math.max(
+          this.dragDistance,
+          Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY)
+        );
+        if (this.dragDistance > 4) {
+          this.isDraggingCamera = true;
+          const dx = e.clientX - this.lastDragX;
+          const dy = e.clientY - this.lastDragY;
+          this.lastDragX = e.clientX;
+          this.lastDragY = e.clientY;
+          const sens = 0.0068 * this.settings.lookSensitivity;
+          this.cameraYaw -= dx * sens;
+          this.cameraPitch = THREE.MathUtils.clamp(
+            this.cameraPitch - dy * sens,
+            -1.25,
+            1.25
+          );
+          this.pointerNdc.set(0, 0);
+          this.hasPointerHover = true;
+        }
+        return;
+      }
+
       const rect = canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -4876,7 +4928,7 @@ export class WorldEngine {
         this.hasPointerHover = true;
       }
 
-      if (this.pointerDownButton !== -1) {
+      if (this.pointerDownButton !== -1 && this.activeLookPointerId === e.pointerId) {
         this.dragDistance = Math.max(
           this.dragDistance,
           Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY)
@@ -4902,12 +4954,21 @@ export class WorldEngine {
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      const wasLeftClick = this.pointerDownButton === 0 && this.dragDistance <= 5;
+      if (this.activeLookPointerId !== null && e.pointerId !== this.activeLookPointerId) {
+        return;
+      }
+      const isTouch = e.pointerType === 'touch' || this.activeLookType === 'touch';
+      const tapThreshold = isTouch ? 12 : 5;
+      const wasTapOrClick =
+        e.type !== 'pointercancel' &&
+        (isTouch || this.pointerDownButton === 0) &&
+        this.dragDistance <= tapThreshold;
       this.isDraggingCamera = false;
       this.pointerDownButton = -1;
+      this.activeLookPointerId = null;
 
       if (
-        wasLeftClick &&
+        wasTapOrClick &&
         !this.inputDisabled &&
         !this.titleOrbit &&
         !this.latestState.paused &&
@@ -4942,8 +5003,8 @@ export class WorldEngine {
           }
         }
 
-        // Clicking open viewport engages FPS Pointer Lock (when supported)
-        if (!this.isPointerLocked && canvas.requestPointerLock) {
+        // Clicking open viewport engages FPS Pointer Lock on desktop mouse only
+        if (!isTouch && !this.isPointerLocked && canvas.requestPointerLock) {
           try {
             const maybePromise = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
             if (maybePromise && typeof maybePromise.catch === 'function') {
@@ -4983,6 +5044,7 @@ export class WorldEngine {
       if (this.disposed) return;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
+      if (w <= 0 || h <= 0) return;
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
@@ -4992,20 +5054,24 @@ export class WorldEngine {
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     document.addEventListener('visibilitychange', onVisibility);
     document.addEventListener('pointerlockchange', onPointerLockChange);
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    canvas.addEventListener('pointermove', onPointerMove, { passive: false });
     canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     this.cleanupListeners = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -5014,6 +5080,8 @@ export class WorldEngine {
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
     };
   }
 
@@ -5047,11 +5115,17 @@ export class WorldEngine {
 
     const len = Math.hypot(mx, mz);
     if (len > 0.01) {
+      const analogThrottle = Math.min(1, len);
       mx /= len;
       mz /= len;
       const sprinting =
-        this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
-      const speed = (this.activeZone === 'city' ? 6.4 : 4.5) * (sprinting ? 1.48 : 1);
+        this.touchSprintActive ||
+        this.heldKeys.has('ShiftLeft') ||
+        this.heldKeys.has('ShiftRight');
+      const speed =
+        (this.activeZone === 'city' ? 6.4 : 4.5) *
+        analogThrottle *
+        (sprinting ? 1.48 : 1);
 
       const nextX = this.playerX + mx * speed * dt;
       const nextZ = this.playerZ + mz * speed * dt;

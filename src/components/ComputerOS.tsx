@@ -137,7 +137,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.18, ease: PS1_EASE }}
-            className="w-full max-w-5xl h-[84vh] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-5xl h-[92dvh] sm:h-[84vh] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Desktop Window Bar */}
             <div className="px-4 py-2.5 bg-[#151a24] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
@@ -150,16 +150,16 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-2.5 py-1 text-xs text-slate-300 hover:text-white hover:bg-slate-800 rounded flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="min-h-[36px] px-2.5 py-1 text-xs text-slate-300 hover:text-white hover:bg-slate-800 rounded flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <X className="w-3.5 h-3.5 shrink-0" />
                 <span>Exit Terminal</span>
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 flex">
-              {/* Sidebar */}
-              <aside className="w-40 md:w-48 border-r border-slate-800 bg-[#10141c] p-2 space-y-1 shrink-0 overflow-y-auto os-scroll">
+            <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+              {/* Sidebar (horizontal scrollable tab bar on phones, vertical sidebar on desktop) */}
+              <aside className="w-full md:w-48 border-b md:border-b-0 md:border-r border-slate-800 bg-[#10141c] p-2 flex md:flex-col gap-1 shrink-0 overflow-x-auto md:overflow-y-auto os-scroll">
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -167,7 +167,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => setApp(item.id)}
-                      className={`w-full px-2.5 py-2 rounded text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+                      className={`w-auto md:w-full min-h-[38px] px-2.5 py-2 rounded text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                         app === item.id
                           ? 'bg-[#345D9D] text-white'
                           : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'

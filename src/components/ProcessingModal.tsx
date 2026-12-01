@@ -82,7 +82,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.18, ease: PS1_EASE }}
-            className="w-full max-w-3xl rounded-xl border border-slate-700 bg-[#11151d] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+            className="w-full max-w-3xl rounded-xl border border-slate-700 bg-[#11151d] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
           >
             <div className="px-5 py-3.5 bg-[#151a24] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">

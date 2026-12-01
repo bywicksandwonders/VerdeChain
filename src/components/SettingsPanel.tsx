@@ -209,7 +209,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-4 py-1.5">
+      <div className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-800">
         <div className="min-w-0">
           <div className="font-medium text-slate-100 truncate">Guided Objective Tracker</div>
           <div className="text-[11px] text-slate-400">
@@ -227,6 +227,37 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         >
           {settings.showObjectives ? 'On' : 'Off'}
         </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 py-1.5 flex-wrap">
+        <div className="min-w-0">
+          <div className="font-medium text-slate-100 truncate">Mobile Dual-Thumb Controls</div>
+          <div className="text-[11px] text-slate-400">
+            Virtual analog joystick &amp; touch interact pad
+          </div>
+        </div>
+        <div className="flex items-center gap-1 p-0.5 rounded bg-[#0b0e14] border border-slate-800 shrink-0">
+          {(
+            [
+              ['auto', 'Auto'],
+              ['on', 'On'],
+              ['off', 'Off'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => onChange({ ...settings, touchControls: mode })}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                settings.touchControls === mode
+                  ? 'bg-[#345D9D] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="pt-2 flex justify-end">

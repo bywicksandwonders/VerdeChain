@@ -69,10 +69,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: PS1_EASE }}
-        className="w-full max-w-4xl max-h-[90vh] rounded-2xl border border-slate-700/90 bg-[#10141c] shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-12"
+        className="w-full max-w-4xl max-h-[94dvh] rounded-2xl border border-slate-700/90 bg-[#10141c] shadow-2xl overflow-y-auto md:overflow-hidden flex flex-col md:grid md:grid-cols-12 os-scroll"
       >
         {/* Left Navigation Column */}
-        <div className="md:col-span-4 p-5 bg-[#131822] border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between gap-4 overflow-y-auto os-scroll">
+        <div className="md:col-span-4 p-4 sm:p-5 bg-[#131822] border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between gap-4 md:overflow-y-auto os-scroll shrink-0">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-emerald-400">
               <Sprout className="w-5 h-5 shrink-0" />
@@ -92,7 +92,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={onNewGame}
-              className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
             >
               <Play className="w-4 h-4 fill-current shrink-0" />
               <span>New Game</span>
@@ -101,7 +101,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => setView('wardrobe')}
-              className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`w-full min-h-[42px] py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
                 view === 'wardrobe'
                   ? 'bg-[#345D9D] text-white'
                   : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200'
@@ -114,7 +114,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => setView('load')}
-              className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap ${
+              className={`w-full min-h-[42px] py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap ${
                 view === 'load'
                   ? 'bg-[#345D9D] text-white'
                   : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200'
@@ -130,7 +130,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => setView('settings')}
-              className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`w-full min-h-[42px] py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
                 view === 'settings'
                   ? 'bg-[#345D9D] text-white'
                   : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200'
@@ -143,7 +143,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => setView('controls')}
-              className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`w-full min-h-[42px] py-2.5 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
                 view === 'controls'
                   ? 'bg-[#345D9D] text-white'
                   : 'bg-slate-800/90 hover:bg-slate-800 text-slate-200'
@@ -196,7 +196,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Right Detail Panel */}
-        <div className="md:col-span-8 p-5 sm:p-6 bg-[#0e1219] flex flex-col min-h-0 max-h-[60vh] md:max-h-[85vh] overflow-y-auto os-scroll">
+        <div className="md:col-span-8 p-4 sm:p-6 bg-[#0e1219] flex flex-col min-h-0 md:max-h-[85vh] md:overflow-y-auto os-scroll">
           {view === 'menu' && (
             <motion.div
               key="title-menu"

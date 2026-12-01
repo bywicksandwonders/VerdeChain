@@ -1,4 +1,5 @@
 export type CameraViewMode = 'first' | 'third';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface GameSettings {
   muted: boolean;
@@ -12,6 +13,7 @@ export interface GameSettings {
   lookSensitivity: number; // 0.5 to 2.0
   buildingCutaway: boolean;
   showObjectives: boolean;
+  touchControls: TouchControlsMode;
 }
 
 const SETTINGS_KEY = 'verdechain_settings_v1';
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   lookSensitivity: 1.0,
   buildingCutaway: true,
   showObjectives: true,
+  touchControls: 'auto',
 };
 
 export function loadSettings(): GameSettings {

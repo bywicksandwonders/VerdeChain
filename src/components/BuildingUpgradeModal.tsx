@@ -571,18 +571,20 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.16, ease: PS1_EASE }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-xl border border-slate-700 bg-[#11151d] shadow-2xl overflow-hidden"
+            className="w-full max-w-lg max-h-[92dvh] rounded-xl border border-slate-700 bg-[#11151d] shadow-2xl overflow-hidden flex flex-col"
           >
-            <div className="px-5 py-1.5 bg-[#0b0e14] border-b border-slate-800/90 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
-              <span>Curbside Property Deed & Renovation Terminal</span>
-              <span className="text-blue-400 font-semibold">
+            <div className="px-4 sm:px-5 py-1.5 bg-[#0b0e14] border-b border-slate-800/90 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+              <span className="truncate">Curbside Property Deed Terminal</span>
+              <span className="text-blue-400 font-semibold shrink-0">
                 Wallet: {state.balanceLTC.toFixed(4)} LTC
               </span>
             </div>
 
-            {target.kind === 'business' && renderBusinessContent(target.id)}
-            {target.kind === 'civic' && renderCivicContent(target.id)}
-            {target.kind === 'building' && renderBuildingContent(target.id)}
+            <div className="flex-1 min-h-0 overflow-y-auto os-scroll">
+              {target.kind === 'business' && renderBusinessContent(target.id)}
+              {target.kind === 'civic' && renderCivicContent(target.id)}
+              {target.kind === 'building' && renderBuildingContent(target.id)}
+            </div>
           </motion.div>
         </motion.div>
       )}

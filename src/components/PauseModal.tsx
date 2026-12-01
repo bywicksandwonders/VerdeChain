@@ -80,7 +80,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.18, ease: PS1_EASE }}
-            className={`w-full ${widthClass} rounded-xl border border-slate-700 bg-[#10141c] shadow-2xl overflow-hidden flex flex-col max-h-[86vh] transition-[max-width] duration-150`}
+            className={`w-full ${widthClass} rounded-xl border border-slate-700 bg-[#10141c] shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] transition-[max-width] duration-150`}
           >
             <div className="px-5 py-3.5 bg-[#151a24] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
@@ -191,7 +191,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   >
                     ← Back to Pause Menu
                   </button>
-                  <div className="h-[420px] border border-slate-800 rounded-lg overflow-hidden">
+                  <div className="h-[52dvh] sm:h-[420px] border border-slate-800 rounded-lg overflow-hidden">
                     <HowToGuide compact />
                   </div>
                 </div>
@@ -206,7 +206,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   >
                     ← Back to Pause Menu
                   </button>
-                  <div className="h-[400px] border border-slate-800 rounded-lg overflow-hidden">
+                  <div className="h-[52dvh] sm:h-[400px] border border-slate-800 rounded-lg overflow-hidden">
                     <SaveManagerApp
                       state={state}
                       slots={slots}

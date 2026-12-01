@@ -41,23 +41,23 @@ const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       {
         heading: 'Walk, Sprint & Toggle 1P / 3P Camera [V]',
-        body: 'Use WASD, Arrow keys, or the bottom-right D-Pad to move relative to your view direction. Press V (or the top-right 1P/3P button) anytime to toggle between First-Person and Third-Person over-the-shoulder view. Hold Shift to sprint.',
+        body: 'Desktop: WASD / Arrow keys + Shift to sprint. Mobile: Push the bottom-left thumb stick to walk, or push it to the outer rim to auto-sprint (RUN). Press V (or tap 1P/3P) anytime to toggle First-Person vs Third-Person view.',
       },
       {
-        heading: 'FPS Mouse Look (Pointer Lock + Drag Fallback)',
-        body: 'Click the 3D viewport to lock your cursor for smooth mouse look (press Esc to release), or hold and drag anytime without locking.',
+        heading: 'Look & Camera Rotation (Mouse or Touch Swipe)',
+        body: 'Desktop: Click the viewport for FPS mouse look (Esc releases) or drag anytime. Mobile: Swipe anywhere on the open right/center screen with your right thumb to look around smoothly while walking.',
       },
       {
-        heading: 'Aim Crosshair & Act (Click / E)',
-        body: 'Point your center reticle (or cursor when unlocked) at any grow bay, bench, PC, doorway, buyer, civic lot, or signed storefront and press E or Click within reach.',
+        heading: 'Aim Crosshair & Act (Click / E / Tap ACT)',
+        body: 'Point at any grow bay, bench, PC, doorway, buyer, civic lot, or signed storefront and press E, Click, tap directly on the object in 3D, or press the mobile ACT button.',
       },
       {
-        heading: 'Bribe Patrolling Officers Directly (E / Click)',
-        body: 'Walk up to any patrolling police officer on the street and press E or Click to slip them LTC hush money. Paid-off officers turn sky-blue on your map, lower city heat by 18%, and ignore you for 2 days.',
+        heading: 'Bribe Patrolling Officers Directly (E / Tap / ACT)',
+        body: 'Walk up to any patrolling police officer on the street and interact to slip them LTC hush money. Paid-off officers turn sky-blue on your map, lower city heat by 18%, and ignore you for 2 days.',
       },
       {
         heading: 'Tactical Map [M], District Tasks & Street Radar',
-        body: 'Press M (or click the bottom-left radar) to open the 6-block Tactical District Map with sectors and GPS waypoints. After your first sale, your HUD swaps to collapsible District Tasks with bonus LTC & Heat perks. Press P for Phone, H for controls, and Esc for Pause.',
+        body: 'Tap the radar (or press M) to open the 6-block Tactical District Map with sectors and GPS waypoints. After your first sale, your HUD swaps to collapsible District Tasks with bonus LTC & Heat perks. Press P / Phone button for Phone and Esc / Pause for Pause.',
       },
     ],
   },

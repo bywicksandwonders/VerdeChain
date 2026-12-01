@@ -19,6 +19,7 @@ interface StreetRadarProps {
   state: GameState;
   radar: RadarSnapshot;
   waypoint?: MapWaypoint | null;
+  compact?: boolean;
   onOpenMap?: () => void;
 }
 
@@ -26,6 +27,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
   state,
   radar,
   waypoint = null,
+  compact = false,
   onOpenMap,
 }) => {
   const wPx = 176;
@@ -65,10 +67,14 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
 
   return (
     <motion.div
-      initial={{ opacity: 0, x: -16 }}
+      initial={{ opacity: 0, x: compact ? 14 : -16 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed bottom-4 left-4 z-20 hidden sm:flex flex-col gap-1.5 select-none"
+      className={
+        compact
+          ? 'fixed top-[58px] right-3 z-20 flex flex-col items-end gap-1 select-none'
+          : 'fixed bottom-4 left-4 z-20 hidden sm:flex flex-col gap-1.5 select-none'
+      }
     >
       {radar.copSuspicion > 4 && (
         <div className="px-2.5 py-1 rounded border border-rose-700/80 bg-rose-950/90 text-[11px] font-mono tabular-nums text-rose-200 flex items-center justify-between pointer-events-none">
@@ -78,7 +84,11 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
       )}
 
       {waypoint && (
-        <div className="px-2.5 py-1 rounded border border-amber-600/70 bg-[#1a1409]/95 text-[10px] font-mono tabular-nums text-amber-200 flex items-center justify-between gap-2 pointer-events-none max-w-[184px]">
+        <div
+          className={`px-2 py-0.5 rounded border border-amber-600/70 bg-[#1a1409]/95 text-[10px] font-mono tabular-nums text-amber-200 flex items-center justify-between gap-1.5 pointer-events-none ${
+            compact ? 'max-w-[116px]' : 'max-w-[184px]'
+          }`}
+        >
           <span className="flex items-center gap-1 truncate">
             <Compass className="w-3 h-3 text-amber-400 shrink-0" />
             <span className="truncate">{waypoint.label}</span>
@@ -94,7 +104,9 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
           onOpenMap?.();
         }}
         title="Open Full Tactical District Map (M)"
-        className="w-[184px] text-left rounded-lg border border-slate-700 hover:border-emerald-500/70 bg-[#0d1118]/95 p-1 shadow-xl transition-colors group"
+        className={`${
+          compact ? 'w-[116px]' : 'w-[184px]'
+        } text-left rounded-lg border border-slate-700 hover:border-emerald-500/70 bg-[#0d1118]/95 p-1 shadow-xl transition-colors group`}
       >
         <div className="relative">
           <svg
@@ -336,17 +348,19 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
           </span>
         </div>
 
-        <div className="mt-1 px-1 flex items-center justify-between gap-1.5 text-[10px] font-mono text-slate-400">
+        <div className="mt-1 px-1 flex items-center justify-between gap-1 text-[10px] font-mono text-slate-400">
           <span className="truncate">
             {radar.zone === 'city'
-              ? 'City Streets'
+              ? compact
+                ? 'Streets'
+                : 'City Streets'
               : radar.zone === 'venue'
-              ? activeVenue?.name || 'Renovated Venue'
+              ? activeVenue?.name || 'Venue'
               : FACILITY_TIERS[focusedSiteId].name}
           </span>
-          <span className="text-emerald-400 group-hover:text-emerald-300 flex items-center gap-1 shrink-0">
+          <span className="text-emerald-400 group-hover:text-emerald-300 flex items-center gap-0.5 shrink-0">
             <MapIcon className="w-2.5 h-2.5" />
-            <span>Map [M]</span>
+            <span>{compact ? 'Map' : 'Map [M]'}</span>
           </span>
         </div>
       </button>

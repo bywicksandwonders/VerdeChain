@@ -121,6 +121,36 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [webglLost, setWebglLost] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [isTouchOrNarrow, setIsTouchOrNarrow] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth < 768
+    );
+  });
+
+  useEffect(() => {
+    const checkViewport = () => {
+      setIsTouchOrNarrow(
+        window.matchMedia('(pointer: coarse)').matches ||
+          navigator.maxTouchPoints > 0 ||
+          window.innerWidth < 768
+      );
+    };
+    window.addEventListener('resize', checkViewport);
+    window.addEventListener('orientationchange', checkViewport);
+    return () => {
+      window.removeEventListener('resize', checkViewport);
+      window.removeEventListener('orientationchange', checkViewport);
+    };
+  }, []);
+
+  const isMobileMode = useMemo(() => {
+    if (settings.touchControls === 'on') return true;
+    if (settings.touchControls === 'off') return false;
+    return isTouchOrNarrow;
+  }, [settings.touchControls, isTouchOrNarrow]);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngine | null>(null);
@@ -1114,7 +1144,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div className="relative w-full h-full overflow-hidden bg-[#0b0e14]">
         {/* Playable 3D GTA-Style City & Interior World */}
-        <div ref={canvasMountRef} className="w-full h-full" />
+        <div ref={canvasMountRef} className="w-full h-full touch-game-surface" />
 
         {webglLost && (
           <div className="fixed inset-0 z-50 bg-[#0b0e14] flex items-center justify-center p-6 text-center">
@@ -1157,6 +1187,7 @@ export default function App() {
               state={gameState}
               radar={radar}
               waypoint={waypoint}
+              compact={isMobileMode}
               onOpenMap={() => {
                 ps1Audio.playClick();
                 setPhoneOpen(false);
@@ -1220,6 +1251,8 @@ export default function App() {
               toastMessage={toastMessage}
               pointerLocked={pointerLocked}
               onVirtualMove={(vx, vz) => engineRef.current?.setVirtualInput(vx, vz)}
+              onTouchSprintChange={(sprinting) => engineRef.current?.setTouchSprint(sprinting)}
+              isMobileMode={isMobileMode}
             />
           </>
         )}

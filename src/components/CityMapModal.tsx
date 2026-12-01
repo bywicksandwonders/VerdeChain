@@ -32,6 +32,7 @@ import {
   DISTRIBUTOR_SPOTS,
   FACILITY_PORTALS,
 } from '../data/cityMap';
+import { getVenueById } from '../data/venues';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
 import { BuildingModalTarget } from './BuildingUpgradeModal';
@@ -89,10 +90,22 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
   const focusedSiteId = state.activeSiteId || state.facilityTier;
   const highestTierIdx = getHighestUnlockedTierIndex(state);
+  const activeVenue =
+    radar.zone === 'venue' && state.activeVenueId
+      ? getVenueById(state.activeVenueId)
+      : undefined;
   const playerX =
-    radar.zone === 'city' ? radar.playerX : FACILITY_PORTALS[focusedSiteId].x;
+    radar.zone === 'city'
+      ? radar.playerX
+      : activeVenue
+      ? activeVenue.doorX
+      : FACILITY_PORTALS[focusedSiteId].x;
   const playerZ =
-    radar.zone === 'city' ? radar.playerZ : FACILITY_PORTALS[focusedSiteId].z;
+    radar.zone === 'city'
+      ? radar.playerZ
+      : activeVenue
+      ? activeVenue.doorZ
+      : FACILITY_PORTALS[focusedSiteId].z;
 
   const pois = useMemo<MapPoi[]>(() => {
     const list: MapPoi[] = [];
@@ -237,10 +250,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 10 }}
             transition={{ duration: 0.18, ease: PS1_EASE }}
-            className="w-full max-w-5xl h-[90vh] max-h-[760px] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-5xl h-[94dvh] sm:h-[90vh] max-h-[820px] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header Bar */}
-            <div className="px-4 py-3 border-b border-slate-800 bg-[#131822] flex items-center justify-between gap-3 flex-wrap shrink-0">
+            <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-slate-800 bg-[#131822] flex items-center justify-between gap-2 sm:gap-3 flex-wrap shrink-0">
               <div className="min-w-0 flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded bg-emerald-950/80 border border-emerald-700/70 flex items-center justify-center shrink-0">
                   <MapIcon className="w-4 h-4 text-emerald-400" />
@@ -250,13 +263,13 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     VerdeChain Tactical District Map
                   </h2>
                   <p className="text-[11px] text-slate-400 truncate">
-                    Click any building/marker to inspect or upgrade · Click anywhere on roads to pin GPS beacon
+                    Tap any building/marker to inspect · Tap roads to pin GPS beacon
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="flex items-center gap-1 bg-[#0b0e14] p-1 rounded border border-slate-800">
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+                <div className="flex items-center gap-1 bg-[#0b0e14] p-1 rounded border border-slate-800 overflow-x-auto max-w-full os-scroll">
                   {(
                     [
                       ['all', 'All'],
@@ -296,7 +309,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             {/* Map + Sidebar Body */}
             <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
               {/* Interactive Tactical Grid */}
-              <div className="flex-1 min-h-0 bg-[#090c12] p-3 flex items-center justify-center relative overflow-hidden">
+              <div className="flex-1 min-h-[220px] bg-[#090c12] p-2 sm:p-3 flex items-center justify-center relative overflow-hidden">
                 <svg
                   viewBox={`0 0 ${svgW} ${svgH}`}
                   onClick={handleSvgClick}
@@ -654,7 +667,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
               </div>
 
               {/* Right-hand Tactical Dossier Sidebar */}
-              <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#11151d] flex flex-col shrink-0 max-h-[42vh] lg:max-h-none">
+              <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#11151d] flex flex-col shrink-0 max-h-[38dvh] lg:max-h-none">
                 {/* Active Waypoint Bar */}
                 <div className="p-3 border-b border-slate-800 bg-[#151a24] space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
