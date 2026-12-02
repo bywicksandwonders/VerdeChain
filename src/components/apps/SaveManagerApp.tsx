@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { Cloud, Download, FolderOpen, HardDrive, LogIn, LogOut, Save, Trash2, Upload } from 'lucide-react';
-import { FACILITY_TIERS } from '../../data/catalog';
+import { FACILITY_TIERS, getGrowPropertyDef } from '../../data/catalog';
 import { GameState, SaveSlot } from '../../types/game';
 
 interface SaveManagerAppProps {
@@ -35,16 +35,19 @@ export const SaveManagerApp: React.FC<SaveManagerAppProps> = ({
   onSignInGoogle,
   onSignOut,
 }) => {
-  const defaultLabel = `Day ${state.day} — ${FACILITY_TIERS[state.facilityTier].name}`;
+  const siteLabel = state.activeSiteId
+    ? getGrowPropertyDef(state.activeSiteId).name
+    : 'Choosing Starter Op';
+  const defaultLabel = `Day ${state.day} — ${siteLabel}`;
   const [slotName, setSlotName] = useState(defaultLabel);
   const [customEdited, setCustomEdited] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!customEdited) {
-      setSlotName(`Day ${state.day} — ${FACILITY_TIERS[state.facilityTier].name}`);
+      setSlotName(`Day ${state.day} — ${siteLabel}`);
     }
-  }, [state.day, state.facilityTier, customEdited]);
+  }, [state.day, siteLabel, customEdited]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,8 +202,11 @@ export const SaveManagerApp: React.FC<SaveManagerAppProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                      Day {slot.day} · {FACILITY_TIERS[slot.facilityTier].name} ·{' '}
-                      {slot.balanceLTC.toFixed(3)} LTC · Heat {Math.round(slot.heat)}%
+                      Day {slot.day} ·{' '}
+                      {slot.state?.activeSiteId
+                        ? getGrowPropertyDef(slot.state.activeSiteId).name
+                        : FACILITY_TIERS[slot.facilityTier]?.name || 'Grow Op'}{' '}
+                      · {slot.balanceLTC.toFixed(3)} LTC · Heat {Math.round(slot.heat)}%
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
                       Saved {new Date(slot.savedAt).toLocaleString()}

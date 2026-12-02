@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterAppearance } from '../types/game';
+import { AccessoryStyle, CharacterAppearance } from '../types/game';
 
 export interface CharacterRigHandles {
   group: THREE.Group;
@@ -14,6 +14,7 @@ export interface CharacterRigHandles {
 export interface CharacterRigOptions {
   withLocatorRing?: boolean;
   withBackpack?: boolean;
+  accessory?: AccessoryStyle;
   pantsColor?: string;
   bootColor?: string;
   badgeColor?: string;
@@ -36,6 +37,8 @@ export function buildCharacterRig(
     bootColor = '#0f172a',
     badgeColor,
   } = options;
+  const activeAccessory: AccessoryStyle =
+    options.accessory ?? appearance.accessory ?? (withBackpack ? 'backpack' : 'none');
 
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
@@ -206,7 +209,7 @@ export function buildCharacterRig(
   rightHand.position.set(0, -0.25, 0.01);
   rightArm.add(rightCuff, rightHand);
 
-  if (withBackpack) {
+  if (activeAccessory === 'backpack') {
     const backpack = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.32, 0.39, 0.15)),
       packMat
@@ -226,6 +229,58 @@ export function buildCharacterRig(
     );
     buckle.position.set(0, 0.87, -0.27);
     group.add(backpack, pocket, buckle);
+  } else if (activeAccessory === 'satchel') {
+    const leatherMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#5c3a21',
+        roughness: 0.78,
+        flatShading: true,
+      })
+    );
+    const strap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.055, 0.62, 0.27)),
+      leatherMat
+    );
+    strap.position.set(-0.02, 0.77, 0);
+    strap.rotation.z = -0.52;
+    const bag = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)),
+      leatherMat
+    );
+    bag.position.set(-0.24, 0.56, -0.04);
+    bag.castShadow = true;
+    const flap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.12, 0.09, 0.25)),
+      buckleMat
+    );
+    flap.position.set(-0.245, 0.63, -0.04);
+    group.add(strap, bag, flap);
+  } else if (activeAccessory === 'coffee') {
+    const cupMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65, flatShading: true })
+    );
+    const sleeveMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.9, flatShading: true })
+    );
+    const lidMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, flatShading: true })
+    );
+    const cup = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.042, 0.033, 0.115, 7)),
+      cupMat
+    );
+    cup.position.set(0, -0.29, 0.06);
+    const sleeve = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.044, 0.039, 0.048, 7)),
+      sleeveMat
+    );
+    sleeve.position.set(0, -0.295, 0.06);
+    const lid = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.046, 0.045, 0.02, 7)),
+      lidMat
+    );
+    lid.position.set(0, -0.228, 0.06);
+    rightArm.add(cup, sleeve, lid);
   }
 
   if (badgeColor) {
@@ -532,6 +587,36 @@ export function buildCharacterRig(
     );
     buzzCap.position.set(0, 0.144, -0.004);
     headGroup.add(buzzCap);
+  }
+
+  if (activeAccessory === 'headphones') {
+    const phoneMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.5 })
+    );
+    const padMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.65 })
+    );
+    const arch = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.165, 0.015, 5, 12, Math.PI)),
+      phoneMat
+    );
+    arch.position.set(0, 0.075, -0.01);
+    headGroup.add(arch);
+    for (const side of [-1, 1]) {
+      const cup = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.034, 8)),
+        phoneMat
+      );
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(side * 0.165, 0.01, -0.01);
+      const pad = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.046, 0.046, 0.02, 8)),
+        padMat
+      );
+      pad.rotation.z = Math.PI / 2;
+      pad.position.set(side * 0.148, 0.01, -0.01);
+      headGroup.add(cup, pad);
+    }
   }
 
   if (withLocatorRing) {

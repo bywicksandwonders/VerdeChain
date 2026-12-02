@@ -134,18 +134,18 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'property',
     shortTitle: '05 · Multi-Site Ops',
-    title: 'Owning Multiple Grow Sites Simultaneously',
+    title: '12 Properties, Subways & Stacked Multi-Level Ops',
     icon: Building2,
     summary:
-      'Lease new facilities across the city without losing older rooms—run all 4 grow operations at once.',
+      'Pick your starter grow op first, then expand across 12 ground, abandoned subway, and 2F/3F stacked rooftop properties—all running simultaneously.',
     steps: [
       {
-        heading: 'Open Leases (Phone, PC, or Any Locked Door)',
-        body: 'Walk up to any leasable facility doorway on the street or open Phone [P] -> Leases to unlock additional properties with LTC deposits.',
+        heading: 'Choose Your Starter Grow Op First',
+        body: 'You start on Oak Boulevard with 1.50 LTC and zero leased properties. Inspect any Tier 1 amber doorway—214 Oak Duplex Basement (free), Westside Abandoned Subway (high stealth), or Foundry Boiler Cellar (5 starter bays)—or open Phone [P] -> Leases.',
       },
       {
-        heading: 'All Sites Run Concurrently',
-        body: 'Tier 1: Sub-Level Basement (4 bays, 1 crew) -> Tier 2: Backroom Lockup (8 bays, 2 crew, unlocks Vespera Club) -> Tier 3: Suburban Warehouse (12 bays, 4 crew, unlocks Harbor Syndicate) -> Tier 4: Hydroponic Bunker (16 bays, 6 crew, unlocks Atelier Net).',
+        heading: '3 Distinct Options Across All 4 Price Tiers',
+        body: 'Each tier offers 3 distinct locations: descend subway stairs into buried transit stations for maximum Stealth, climb exterior steel stairs onto 2F/3F stacked lofts and penthouses for extra bays, or lease convenient street-level units.',
       },
       {
         heading: 'Shared Vault & Per-Site Hardware/Crew',

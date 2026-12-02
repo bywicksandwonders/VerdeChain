@@ -22,7 +22,7 @@ import {
   VolumeX,
   Wrench,
 } from 'lucide-react';
-import { FACILITY_TIERS, STRAINS } from '../data/catalog';
+import { getGrowPropertyDef, STRAINS } from '../data/catalog';
 import { getVenueById } from '../data/venues';
 import {
   BAG_MAX_SLOTS,
@@ -117,7 +117,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   const [heatDetailOpen, setHeatDetailOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
 
-  const tier = FACILITY_TIERS[state.activeSiteId || state.facilityTier];
+  const activeProp = state.activeSiteId ? getGrowPropertyDef(state.activeSiteId) : null;
   const unlockedOpsCount = getUnlockedSites(state).length;
   const clock = getClockInfo(state.dayProgress);
   const bagSummary = getBagStockSummary(state.bag);
@@ -164,12 +164,14 @@ export const DockHUD: React.FC<DockHUDProps> = ({
 
   const zoneLabel =
     state.activeZone === 'city'
-      ? unlockedOpsCount > 1
+      ? unlockedOpsCount === 0
+        ? 'City · No Op Leased'
+        : unlockedOpsCount > 1
         ? `City · ${unlockedOpsCount} Ops`
         : 'City'
       : state.activeZone === 'venue'
       ? getVenueById(state.activeVenueId)?.name || 'Venue'
-      : tier.name;
+      : activeProp?.name || 'Grow Op';
 
   return (
     <>

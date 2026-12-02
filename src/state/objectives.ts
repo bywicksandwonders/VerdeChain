@@ -1,4 +1,4 @@
-import { DISTRICT_TASKS, FACILITY_TIERS } from '../data/catalog';
+import { DISTRICT_TASKS, getGrowPropertyDef } from '../data/catalog';
 import { getUnlockedSites } from './gameReducer';
 import { DistrictTaskDef, GameState } from '../types/game';
 
@@ -41,13 +41,24 @@ export function getActiveObjective(state: GameState): ActiveObjective {
     state.inventory.oilGrams >= 0.5 ||
     state.inventory.ediblesUnits >= 1;
 
+  if (sites.length === 0) {
+    return {
+      step: 1,
+      totalSteps,
+      title: 'Lease Your First Grow Op',
+      detail:
+        'Explore 3 Tier-1 starter ops (Oak Basement 0.00 LTC, Westside Subway 0.15 LTC, Foundry Cellar 0.30 LTC) via any "FOR LEASE" door or Phone [P] -> Leases.',
+    };
+  }
+
   if (!hasPlantedOrReady && !hasWetOrDrying && !hasSellable) {
     if (state.activeZone === 'city') {
+      const targetName = getGrowPropertyDef(state.activeSiteId || sites[0].siteId).name;
       return {
         step: 1,
         totalSteps,
-        title: 'Enter Starter Basement',
-        detail: `Step up to the green door at ${FACILITY_TIERS[state.activeSiteId || state.facilityTier].name} and press [E] or Click.`,
+        title: 'Enter Your Grow Op',
+        detail: `Step up to the green door at ${targetName} and press [E] or Click.`,
       };
     }
     return {

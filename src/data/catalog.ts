@@ -9,6 +9,8 @@ import {
   EmployeeDef,
   FacilityTier,
   FacilityTierId,
+  GrowPropertyDef,
+  GrowPropertyId,
   StrainDef,
   StrainId,
 } from '../types/game';
@@ -80,6 +82,264 @@ export const FACILITY_ORDER: FacilityTierId[] = [
   'warehouse',
   'bunker',
 ];
+
+export const TIER_DEFAULT_PROPERTY: Record<FacilityTierId, GrowPropertyId> = {
+  basement: 'prop_oak_basement',
+  studio: 'prop_vespera_lockup',
+  warehouse: 'prop_eastside_warehouse',
+  bunker: 'prop_apex_bunker',
+};
+
+export const GROW_PROPERTIES: Record<GrowPropertyId, GrowPropertyDef> = {
+  // TIER 1: STARTERS (3 distinct choices)
+  prop_oak_basement: {
+    id: 'prop_oak_basement',
+    tierId: 'basement',
+    name: '214 Oak Duplex Basement',
+    subtitle: 'Tier 1 · Street-Level Crawlspace',
+    kind: 'street',
+    kindLabel: 'Ground Door',
+    districtLabel: 'Westside Slums',
+    depositLTC: 0.0,
+    rentPerDayLTC: 0.08,
+    maxGrowSlots: 4,
+    maxEmployees: 1,
+    baseStealth: 12,
+    roomWidth: 9,
+    roomDepth: 8,
+    description:
+      'Zero-deposit starter cellar beneath 214 Oak Duplex. 4 grow bays, 1 crew cap, quick street access near West Corner Bodega.',
+  },
+  prop_canal_subway: {
+    id: 'prop_canal_subway',
+    tierId: 'basement',
+    name: 'Westside Abandoned Subway',
+    subtitle: 'Tier 1 · Sunken Metro Concourse',
+    kind: 'subway',
+    kindLabel: 'Subway Stairs',
+    districtLabel: 'Westside Slums',
+    depositLTC: 0.15,
+    rentPerDayLTC: 0.07,
+    maxGrowSlots: 4,
+    maxEmployees: 1,
+    baseStealth: 22,
+    roomWidth: 10,
+    roomDepth: 8,
+    description:
+      'Decommissioned tiled transit tunnel under Westside. Low 0.15 LTC key fee buys superior underground Stealth (22%) and cheaper daily rent.',
+  },
+  prop_foundry_cellar: {
+    id: 'prop_foundry_cellar',
+    tierId: 'basement',
+    name: 'Foundry Boiler Cellar',
+    subtitle: 'Tier 1 · Printshop Sub-Basement',
+    kind: 'street',
+    kindLabel: 'Ground Door',
+    districtLabel: 'Old Foundry Row',
+    depositLTC: 0.3,
+    rentPerDayLTC: 0.09,
+    maxGrowSlots: 5,
+    maxEmployees: 1,
+    baseStealth: 15,
+    roomWidth: 10,
+    roomDepth: 8,
+    description:
+      'Warm brick cellar tucked beneath Old Foundry Printing Press. Costs 0.30 LTC upfront for a 5th starter grow bay near Midnight Diner.',
+  },
+
+  // TIER 2: COMMERCIAL / STACKED LOFTS (3 distinct choices)
+  prop_vespera_lockup: {
+    id: 'prop_vespera_lockup',
+    tierId: 'studio',
+    name: 'Vespera Backroom Lockup',
+    subtitle: 'Tier 2 · Alley Commercial Unit',
+    kind: 'street',
+    kindLabel: 'Ground Door',
+    districtLabel: 'Old Foundry Row',
+    depositLTC: 1.4,
+    rentPerDayLTC: 0.22,
+    maxGrowSlots: 8,
+    maxEmployees: 2,
+    baseStealth: 24,
+    roomWidth: 12,
+    roomDepth: 10,
+    description:
+      'Sound-buffered rear unit behind Vespera Lounge. Balanced 8 bays, 2 crew, right next to night buyer dropoffs.',
+  },
+  prop_midtown_biz_2f: {
+    id: 'prop_midtown_biz_2f',
+    tierId: 'studio',
+    name: 'Midtown Biz Center · Suite 2F',
+    subtitle: 'Tier 2 · Stacked 2nd-Floor Office',
+    kind: 'stacked_2f',
+    kindLabel: '2F Exterior Stairs',
+    districtLabel: 'Civic Square',
+    depositLTC: 1.55,
+    rentPerDayLTC: 0.24,
+    maxGrowSlots: 8,
+    maxEmployees: 2,
+    baseStealth: 30,
+    roomWidth: 12,
+    roomDepth: 10,
+    description:
+      'Climb the steel stairwell onto the 2F balcony of Midtown Business Center. Central hub location with 30% commercial stealth cover.',
+  },
+  prop_foundry_loft_2f: {
+    id: 'prop_foundry_loft_2f',
+    tierId: 'studio',
+    name: 'Foundry Stacked Lofts · Unit 2B',
+    subtitle: 'Tier 2 · Multi-Level Apartment Grow',
+    kind: 'stacked_2f',
+    kindLabel: '2F Apt Balcony',
+    districtLabel: 'Old Foundry Row',
+    depositLTC: 1.75,
+    rentPerDayLTC: 0.25,
+    maxGrowSlots: 9,
+    maxEmployees: 2,
+    baseStealth: 22,
+    roomWidth: 13,
+    roomDepth: 10,
+    description:
+      'Knocked-through 2nd-floor stacked apartment above Foundry Row. Extra 9th grow bay reachable via exterior iron stairs.',
+  },
+
+  // TIER 3: INDUSTRIAL / SUBWAY DEPOT (3 distinct choices)
+  prop_metro_depot: {
+    id: 'prop_metro_depot',
+    tierId: 'warehouse',
+    name: 'Commons Abandoned Metro Depot',
+    subtitle: 'Tier 3 · Underground Rail Platform',
+    kind: 'subway',
+    kindLabel: 'Subway Stairs',
+    districtLabel: 'Eastside Commons',
+    depositLTC: 4.2,
+    rentPerDayLTC: 0.48,
+    maxGrowSlots: 12,
+    maxEmployees: 4,
+    baseStealth: 46,
+    roomWidth: 15,
+    roomDepth: 12,
+    description:
+      'Buried two-track metro maintenance hall below Eastside Commons. Massive 46% stealth rating and lower daily power overhead.',
+  },
+  prop_eastside_warehouse: {
+    id: 'prop_eastside_warehouse',
+    tierId: 'warehouse',
+    name: 'Eastside Logistics Bay',
+    subtitle: 'Tier 3 · Industrial Freight Bay',
+    kind: 'street',
+    kindLabel: 'Ground Door',
+    districtLabel: 'Harbor Freight District',
+    depositLTC: 4.5,
+    rentPerDayLTC: 0.55,
+    maxGrowSlots: 12,
+    maxEmployees: 4,
+    baseStealth: 36,
+    roomWidth: 15,
+    roomDepth: 12,
+    description:
+      'High-ceiling logistics bay with three-phase power drops. Fits 12 heavy-yield stations steps from Harbor Freight.',
+  },
+  prop_boiler_annex: {
+    id: 'prop_boiler_annex',
+    tierId: 'warehouse',
+    name: 'Canal Boiler 2F Annex',
+    subtitle: 'Tier 3 · Stacked Catwalk Loft',
+    kind: 'stacked_2f',
+    kindLabel: '2F Steel Catwalk',
+    districtLabel: 'Eastside Commons',
+    depositLTC: 4.9,
+    rentPerDayLTC: 0.58,
+    maxGrowSlots: 13,
+    maxEmployees: 4,
+    baseStealth: 34,
+    roomWidth: 16,
+    roomDepth: 12,
+    description:
+      'Elevated 2nd-story steel mezzanine bolted onto Canal Boiler Works. Pays a higher deposit for a 13th industrial bay.',
+  },
+
+  // TIER 4: FLAGSHIPS / DEEP VAULTS (3 distinct choices)
+  prop_subrail_vault: {
+    id: 'prop_subrail_vault',
+    tierId: 'bunker',
+    name: 'Deep Sub-Rail Command Vault',
+    subtitle: 'Tier 4 · Sunken Harbor Metro Bunker',
+    kind: 'subway',
+    kindLabel: 'Subway Stairs',
+    districtLabel: 'Harbor Freight District',
+    depositLTC: 11.5,
+    rentPerDayLTC: 1.12,
+    maxGrowSlots: 16,
+    maxEmployees: 6,
+    baseStealth: 64,
+    roomWidth: 18,
+    roomDepth: 14,
+    description:
+      'Reinforced subterranean switching vault off Harbor Freight. Best-in-city 64% stealth shielding and lowest Tier 4 rent.',
+  },
+  prop_apex_bunker: {
+    id: 'prop_apex_bunker',
+    tierId: 'bunker',
+    name: 'Apex Cold-Storage Bunker',
+    subtitle: 'Tier 4 · Shielded Vault Shell',
+    kind: 'street',
+    kindLabel: 'Ground Door',
+    districtLabel: 'Eastside Commons',
+    depositLTC: 12.0,
+    rentPerDayLTC: 1.25,
+    maxGrowSlots: 16,
+    maxEmployees: 6,
+    baseStealth: 54,
+    roomWidth: 18,
+    roomDepth: 14,
+    description:
+      'Reinforced ground-entry cryo facility with acoustic baffling and capacity for 16 flagship grow bays and 6 staff.',
+  },
+  prop_skyline_penthouse: {
+    id: 'prop_skyline_penthouse',
+    tierId: 'bunker',
+    name: 'Midtown Biz · 3F Penthouse Lab',
+    subtitle: 'Tier 4 · Stacked Rooftop Terrace',
+    kind: 'stacked_3f',
+    kindLabel: '3F Rooftop Stairs',
+    districtLabel: 'Civic Square',
+    depositLTC: 13.2,
+    rentPerDayLTC: 1.35,
+    maxGrowSlots: 18,
+    maxEmployees: 6,
+    baseStealth: 50,
+    roomWidth: 19,
+    roomDepth: 14,
+    description:
+      'Top-floor corporate glasshouse crowning Midtown Business Center. Climbs 3 stories high for a city-best 18 grow bays.',
+  },
+};
+
+export const GROW_PROPERTY_ORDER: GrowPropertyId[] = [
+  'prop_oak_basement',
+  'prop_canal_subway',
+  'prop_foundry_cellar',
+  'prop_vespera_lockup',
+  'prop_midtown_biz_2f',
+  'prop_foundry_loft_2f',
+  'prop_metro_depot',
+  'prop_eastside_warehouse',
+  'prop_boiler_annex',
+  'prop_subrail_vault',
+  'prop_apex_bunker',
+  'prop_skyline_penthouse',
+];
+
+export function getGrowPropertyDef(id: string | null | undefined): GrowPropertyDef {
+  if (id && id in GROW_PROPERTIES) {
+    return GROW_PROPERTIES[id as GrowPropertyId];
+  }
+  if (id && id in TIER_DEFAULT_PROPERTY) {
+    return GROW_PROPERTIES[TIER_DEFAULT_PROPERTY[id as FacilityTierId]];
+  }
+  return GROW_PROPERTIES.prop_oak_basement;
+}
 
 export const STRAINS: Record<StrainId, StrainDef> = {
   northern_brick: {
@@ -1077,7 +1337,7 @@ export const DISTRICT_TASKS: DistrictTaskDef[] = [
     id: 'task_renovate_duplex',
     title: 'Fix Up 214 Oak Duplex',
     description:
-      'Walk to the right side of your starter duplex facade and renovate it to Lv.1 so neighbors see a well-kept block.',
+      'Walk to the right side of 214 Oak Duplex facade and renovate it to Lv.1 so neighbors see a well-kept block.',
     rewardLTC: 0.35,
     perkLabel: '+0.35 LTC · -3 Base Heat',
     heatReduction: 3,

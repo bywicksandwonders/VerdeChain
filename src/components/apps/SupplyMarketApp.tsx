@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
-import { FACILITY_TIERS, STRAINS, SUPPLY_ITEMS, UPGRADE_CATALOG } from '../../data/catalog';
+import { getGrowPropertyDef, STRAINS, SUPPLY_ITEMS, UPGRADE_CATALOG } from '../../data/catalog';
 import { getUnlockedSites } from '../../state/gameReducer';
-import { FacilityTierId, GameState, StrainId } from '../../types/game';
+import { GameState, GrowPropertyId, StrainId } from '../../types/game';
 import { Check, Package, Sprout, Sun, Wind, Wrench } from 'lucide-react';
 
 interface SupplyMarketAppProps {
   state: GameState;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
-  onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
-  onSwitchSite?: (siteId: FacilityTierId) => void;
+  onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
+  onSwitchSite?: (siteId: GrowPropertyId) => void;
 }
 
 type MarketCat = 'supplies' | 'lighting' | 'climate' | 'automation' | 'processing';
@@ -21,8 +21,14 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
 }) => {
   const [cat, setCat] = useState<MarketCat>('supplies');
   const unlockedSites = getUnlockedSites(state);
-  const targetSiteId = state.activeSiteId || state.facilityTier;
-  const targetSiteUpgrades = state.sites?.[targetSiteId]?.upgrades || state.upgrades;
+  const targetSiteId: GrowPropertyId | null =
+    state.activeSiteId && state.sites?.[state.activeSiteId]?.unlocked
+      ? state.activeSiteId
+      : unlockedSites[0]?.siteId || null;
+  const targetProp = targetSiteId ? getGrowPropertyDef(targetSiteId) : null;
+  const targetSiteUpgrades = targetSiteId
+    ? state.sites?.[targetSiteId]?.upgrades || state.upgrades
+    : state.upgrades;
 
   const filteredUpgrades = UPGRADE_CATALOG.filter((u) => {
     if (cat === 'lighting') return u.category === 'lighting';
@@ -43,7 +49,9 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
           <div className="text-[11px] text-slate-400 truncate">
             {cat === 'supplies'
               ? 'Shared Empire Stash · Available at all grow sites'
-              : `Installing into ${FACILITY_TIERS[targetSiteId].name}`}
+              : targetProp
+              ? `Installing into ${targetProp.name}`
+              : 'Lease a starter grow op first in Leases'}
           </div>
         </div>
         <div className="text-xs font-mono font-semibold tabular-nums text-blue-400 whitespace-nowrap shrink-0">
@@ -98,7 +106,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
                   : 'bg-slate-800/80 text-slate-300 hover:text-white'
               }`}
             >
-              {FACILITY_TIERS[s.siteId].name}
+              {getGrowPropertyDef(s.siteId).name}
             </button>
           ))}
         </div>
@@ -219,7 +227,13 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
           </>
         )}
 
-        {cat !== 'supplies' && (
+        {cat !== 'supplies' && !targetSiteId && (
+          <div className="p-4 rounded border border-amber-700/60 bg-amber-950/25 text-xs text-amber-200 leading-relaxed">
+            Lease your starter grow property first (open <span className="font-semibold text-white">Leases</span> or inspect any amber doorway on the map) before installing room lights, filters, or processing hardware.
+          </div>
+        )}
+
+        {cat !== 'supplies' && targetSiteId && (
           <div className="space-y-2.5">
             {filteredUpgrades.map((u) => {
               const owned = isOwned(u.upgradeField, u.tierValue);

@@ -18,7 +18,7 @@ import {
   BUILDING_RENOVATIONS,
   CITY_BUSINESSES,
   CITY_UPGRADES,
-  FACILITY_TIERS,
+  getGrowPropertyDef,
 } from '../data/catalog';
 import { getVenueById } from '../data/venues';
 import {
@@ -32,7 +32,6 @@ import {
 import {
   CityBusinessId,
   CityUpgradeId,
-  FacilityTierId,
   GameState,
   MapWaypoint,
 } from '../types/game';
@@ -406,10 +405,10 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     const nextCost = isMax ? 0 : def.upgradeCosts[lvl];
     const canAfford = state.balanceLTC >= nextCost + 0.0004;
 
-    const linkedPortal = (Object.keys(FACILITY_PORTALS) as FacilityTierId[]).find(
-      (tid) => FACILITY_PORTALS[tid].buildingId === buildingId
+    const linkedPortals = Object.values(FACILITY_PORTALS).filter(
+      (p) => p.buildingId === buildingId
     );
-    const linkedTier = linkedPortal ? FACILITY_TIERS[linkedPortal] : null;
+    const linkedProps = linkedPortals.map((p) => getGrowPropertyDef(p.propertyId));
 
     return (
       <>
@@ -440,12 +439,13 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-300 leading-relaxed">{def.description}</p>
 
-          {linkedTier && (
+          {linkedProps.length > 0 && (
             <div className="px-3 py-2 rounded border border-emerald-800/50 bg-emerald-950/25 text-[11px] text-emerald-300 flex items-center gap-2">
               <Shield className="w-3.5 h-3.5 shrink-0" />
               <span>
-                Covers street facade of <strong>{linkedTier.name}</strong> — upgrading hides heat
-                and adds clean residential/commercial windows.
+                Covers street facade of{' '}
+                <strong>{linkedProps.map((p) => p.name).join(' & ')}</strong> — upgrading hides
+                heat and adds clean residential/commercial windows.
               </span>
             </div>
           )}

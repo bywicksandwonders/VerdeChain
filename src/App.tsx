@@ -17,7 +17,7 @@ import { StreetRadar } from './components/StreetRadar';
 import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import { FACILITY_PORTALS } from './data/cityMap';
-import { FACILITY_TIERS, STRAINS } from './data/catalog';
+import { getGrowPropertyDef, STRAINS } from './data/catalog';
 import { getVenueById } from './data/venues';
 import {
   deleteCloudSlot,
@@ -87,8 +87,8 @@ import {
   CharacterAppearance,
   CityBusinessId,
   CityUpgradeId,
-  FacilityTierId,
   GameState,
+  GrowPropertyId,
   GrowTool,
   MapWaypoint,
   NearbyPrompt,
@@ -395,22 +395,32 @@ export default function App() {
             setPhoneApp('rentals');
             setPhoneOpen(true);
           } else {
-            const siteId = (prompt.id as FacilityTierId) || cur.activeSiteId || cur.facilityTier;
+            const siteId = (prompt.id as GrowPropertyId) || cur.activeSiteId || 'prop_oak_basement';
+            const prop = getGrowPropertyDef(siteId);
             const next = enterFacilitySite(cur, siteId);
             ps1Audio.playDoor();
             setGameState(next);
             engine.teleportPlayer('interior', next.interiorPos.x, next.interiorPos.z, 0);
-            showToast(`Entered ${FACILITY_TIERS[siteId].name}`);
+            showToast(`Entered ${prop.name}`);
           }
         } else if (prompt.type === 'exit_facility') {
-          const portal = FACILITY_PORTALS[cur.activeSiteId || cur.facilityTier];
+          const portal =
+            FACILITY_PORTALS[cur.activeSiteId || 'prop_oak_basement'] ||
+            FACILITY_PORTALS.prop_oak_basement;
           ps1Audio.playDoor();
           setGameState((prev) => ({
             ...prev,
             activeZone: 'city',
             cityPos: { x: portal.spawnOutX, z: portal.spawnOutZ },
+            cityY: portal.spawnOutY,
           }));
-          engine.teleportPlayer('city', portal.spawnOutX, portal.spawnOutZ, portal.facing);
+          engine.teleportPlayer(
+            'city',
+            portal.spawnOutX,
+            portal.spawnOutZ,
+            portal.facing,
+            portal.spawnOutY
+          );
           showToast('Stepped out onto city streets');
         } else if (prompt.type === 'grow_slot') {
           const res = performPotInteraction(cur, Number(prompt.id));
@@ -539,9 +549,9 @@ export default function App() {
           if (zone === 'venue') {
             return { ...prev, venuePos: { x, z } };
           }
-          const siteId = prev.activeSiteId || prev.facilityTier;
-          const site = prev.sites?.[siteId];
-          if (!site) return { ...prev, interiorPos: { x, z } };
+          const siteId = prev.activeSiteId;
+          const site = siteId ? prev.sites?.[siteId] : undefined;
+          if (!siteId || !site) return { ...prev, interiorPos: { x, z } };
           return {
             ...prev,
             interiorPos: { x, z },
@@ -872,7 +882,7 @@ export default function App() {
     showToast(res.message);
   };
 
-  const handleBuyUpgrade = (upgradeKey: string, siteId?: FacilityTierId) => {
+  const handleBuyUpgrade = (upgradeKey: string, siteId?: GrowPropertyId) => {
     const res = buyFacilityUpgrade(stateRef.current, upgradeKey, siteId);
     if (res.ok) {
       setGameState(res.state);
@@ -883,7 +893,7 @@ export default function App() {
     showToast(res.message);
   };
 
-  const handleHireEmployee = (empId: string, siteId?: FacilityTierId) => {
+  const handleHireEmployee = (empId: string, siteId?: GrowPropertyId) => {
     const res = hireEmployee(stateRef.current, empId, siteId);
     if (res.ok) {
       setGameState(res.state);
@@ -895,11 +905,11 @@ export default function App() {
   };
 
   const handleSwitchSite = useCallback(
-    (siteId: FacilityTierId) => {
+    (siteId: GrowPropertyId) => {
       const next = switchActiveSite(stateRef.current, siteId);
       setGameState(next);
       ps1Audio.playClick();
-      showToast(`Managing ${FACILITY_TIERS[siteId].name}`);
+      showToast(`Managing ${getGrowPropertyDef(siteId).name}`);
     },
     [showToast]
   );
@@ -915,17 +925,24 @@ export default function App() {
     );
   };
 
-  const handleRentTier = (tierId: FacilityTierId) => {
-    const res = rentFacilityTier(stateRef.current, tierId);
+  const handleRentTier = (propertyId: GrowPropertyId) => {
+    const res = rentFacilityTier(stateRef.current, propertyId);
     if (res.ok) {
-      const portal = FACILITY_PORTALS[tierId];
+      const portal = FACILITY_PORTALS[propertyId];
       const nextState: GameState = {
         ...res.state,
         activeZone: 'city',
         cityPos: { x: portal.spawnOutX, z: portal.spawnOutZ },
+        cityY: portal.spawnOutY,
       };
       setGameState(nextState);
-      engineRef.current?.teleportPlayer('city', portal.spawnOutX, portal.spawnOutZ, portal.facing);
+      engineRef.current?.teleportPlayer(
+        'city',
+        portal.spawnOutX,
+        portal.spawnOutZ,
+        portal.facing,
+        portal.spawnOutY
+      );
       ps1Audio.playLtcConfirm();
     } else {
       ps1Audio.playError();
@@ -1174,7 +1191,13 @@ export default function App() {
         : loaded.interiorPos;
     engineRef.current?.setTitleOrbit(false);
     engineRef.current?.updatePlayerAppearance(loaded.appearance);
-    engineRef.current?.teleportPlayer(loaded.activeZone, pos.x, pos.z);
+    engineRef.current?.teleportPlayer(
+      loaded.activeZone,
+      pos.x,
+      pos.z,
+      undefined,
+      loaded.activeZone === 'city' ? loaded.cityY : undefined
+    );
     engineRef.current?.clearInputs();
     setScreen('playing');
     setPauseOpen(false);
@@ -1249,7 +1272,7 @@ export default function App() {
     ps1Audio.playClick();
     setGameState(fresh);
     engineRef.current?.setTitleOrbit(false);
-    engineRef.current?.teleportPlayer('city', fresh.cityPos.x, fresh.cityPos.z);
+    engineRef.current?.teleportPlayer('city', fresh.cityPos.x, fresh.cityPos.z, undefined, fresh.cityY ?? 0.08);
     engineRef.current?.clearInputs();
     setScreen('playing');
     setPauseOpen(false);
@@ -1261,7 +1284,7 @@ export default function App() {
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
-    showToast('Started fresh run outside Sub-Level Basement.');
+    showToast('Choose and lease your first grow op! Inspect any door or open Phone [P] -> Leases.');
   };
 
   const activeObjective = useMemo(() => getActiveObjective(gameState), [gameState]);

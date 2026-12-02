@@ -9,9 +9,12 @@ import {
   EMPLOYEES,
   FACILITY_ORDER,
   FACILITY_TIERS,
+  GROW_PROPERTIES,
+  GROW_PROPERTY_ORDER,
   INITIAL_ECONOMY_SECTORS,
   STRAINS,
   SUPPLY_ITEMS,
+  TIER_DEFAULT_PROPERTY,
   UPGRADE_CATALOG,
 } from '../data/catalog';
 import { CITY_BOUNDS, CITY_COLLIDERS, POLICE_PATROLS, resolveCircleCollisions } from '../data/cityMap';
@@ -38,6 +41,7 @@ import {
   FacilityTierId,
   FacilityUpgrades,
   GameState,
+  GrowPropertyId,
   GrowSlot,
   GrowTool,
   OwnedBusinessState,
@@ -402,17 +406,29 @@ export function createDefaultUpgrades(): FacilityUpgrades {
   };
 }
 
+export function resolvePropertyId(id: string | null | undefined): GrowPropertyId {
+  if (id && id in GROW_PROPERTIES) {
+    return id as GrowPropertyId;
+  }
+  if (id && id in TIER_DEFAULT_PROPERTY) {
+    return TIER_DEFAULT_PROPERTY[id as FacilityTierId];
+  }
+  return 'prop_oak_basement';
+}
+
 export function createSiteState(
-  siteId: FacilityTierId,
+  siteId: GrowPropertyId | FacilityTierId,
   unlocked: boolean,
   starterPot = false
 ): FacilitySiteState {
-  const tier = FACILITY_TIERS[siteId];
-  const spawnZ = (tier.roomDepth + 2) / 2 - 1.65;
+  const propId = resolvePropertyId(siteId);
+  const prop = GROW_PROPERTIES[propId];
+  const spawnZ = (prop.roomDepth + 2) / 2 - 1.65;
   return {
-    siteId,
+    siteId: prop.id,
+    tierId: prop.tierId,
     unlocked,
-    growSlots: createEmptySlots(tier.maxGrowSlots, starterPot),
+    growSlots: createEmptySlots(prop.maxGrowSlots, starterPot),
     upgrades: createDefaultUpgrades(),
     processingBatches: [],
     employees: [],
@@ -421,14 +437,14 @@ export function createSiteState(
 }
 
 export function createDefaultSites(
-  activeTier: FacilityTierId = 'basement'
-): Record<FacilityTierId, FacilitySiteState> {
-  return {
-    basement: createSiteState('basement', true, activeTier === 'basement'),
-    studio: createSiteState('studio', activeTier === 'studio', false),
-    warehouse: createSiteState('warehouse', activeTier === 'warehouse', false),
-    bunker: createSiteState('bunker', activeTier === 'bunker', false),
-  };
+  unlockedSiteId: GrowPropertyId | FacilityTierId | null = null
+): Record<string, FacilitySiteState> {
+  const resolved = unlockedSiteId ? resolvePropertyId(unlockedSiteId) : null;
+  const out: Record<string, FacilitySiteState> = {};
+  for (const propId of GROW_PROPERTY_ORDER) {
+    out[propId] = createSiteState(propId, resolved === propId, false);
+  }
+  return out;
 }
 
 export function createDefaultOwnedBusinesses(): Record<CityBusinessId, OwnedBusinessState> {
@@ -513,13 +529,31 @@ export function createDefaultSupplyPreferences(
 }
 
 export function syncActiveSiteToRoot(state: GameState): GameState {
-  const siteId = state.activeSiteId || state.facilityTier || 'basement';
-  const site = state.sites?.[siteId];
-  if (!site) return state;
+  const unlocked = getUnlockedSites(state);
+  let targetId: GrowPropertyId | null = null;
+  if (state.activeSiteId && state.sites?.[state.activeSiteId]?.unlocked) {
+    targetId = state.activeSiteId;
+  } else if (unlocked.length > 0) {
+    targetId = unlocked[0].siteId;
+  }
+
+  if (!targetId) {
+    return {
+      ...state,
+      activeSiteId: null,
+      facilityTier: 'basement',
+      growSlots: [],
+      upgrades: createDefaultUpgrades(),
+      processingBatches: [],
+      employees: [],
+    };
+  }
+
+  const site = state.sites[targetId];
   return {
     ...state,
-    activeSiteId: siteId,
-    facilityTier: siteId,
+    activeSiteId: targetId,
+    facilityTier: site.tierId || GROW_PROPERTIES[targetId].tierId,
     growSlots: site.growSlots,
     upgrades: site.upgrades,
     processingBatches: site.processingBatches,
@@ -530,14 +564,15 @@ export function syncActiveSiteToRoot(state: GameState): GameState {
 
 export function updateSiteAndSync(
   state: GameState,
-  siteId: FacilityTierId,
+  siteId: GrowPropertyId | FacilityTierId,
   updater: (site: FacilitySiteState) => FacilitySiteState
 ): GameState {
-  const curSite = state.sites[siteId] || createSiteState(siteId, true, false);
+  const propId = resolvePropertyId(siteId);
+  const curSite = state.sites?.[propId] || createSiteState(propId, true, false);
   const updated = updater(curSite);
   const nextSites = {
-    ...state.sites,
-    [siteId]: updated,
+    ...(state.sites || createDefaultSites(null)),
+    [propId]: updated,
   };
   return syncActiveSiteToRoot({
     ...state,
@@ -547,15 +582,19 @@ export function updateSiteAndSync(
 
 export function getUnlockedSites(state: GameState): FacilitySiteState[] {
   if (!state.sites) return [];
-  return FACILITY_ORDER.map((id) => state.sites[id]).filter(
+  return GROW_PROPERTY_ORDER.map((id) => state.sites[id]).filter(
     (s): s is FacilitySiteState => Boolean(s && s.unlocked)
   );
 }
 
 export function getHighestUnlockedTierIndex(state: GameState): number {
   const unlocked = getUnlockedSites(state);
-  if (unlocked.length === 0) return FACILITY_ORDER.indexOf(state.facilityTier);
-  return Math.max(...unlocked.map((s) => FACILITY_ORDER.indexOf(s.siteId)));
+  if (unlocked.length === 0) return -1;
+  return Math.max(
+    ...unlocked.map((s) =>
+      FACILITY_ORDER.indexOf(s.tierId || GROW_PROPERTIES[s.siteId]?.tierId || 'basement')
+    )
+  );
 }
 
 export function hasAnyUpgradeAcrossEmpire(
@@ -563,7 +602,7 @@ export function hasAnyUpgradeAcrossEmpire(
   pred: (u: FacilityUpgrades) => boolean
 ): boolean {
   const sites = getUnlockedSites(state);
-  if (sites.length === 0) return pred(state.upgrades);
+  if (sites.length === 0) return false;
   return sites.some((s) => pred(s.upgrades));
 }
 
@@ -571,40 +610,53 @@ export function hydrateGameState(raw: GameState): GameState {
   const defaultBiz = createDefaultOwnedBusinesses();
   const defaultUpgrades = createDefaultCityUpgrades();
   const defaultPrefs = createDefaultSupplyPreferences(raw.selectedSeed || 'northern_brick');
-  const activeId: FacilityTierId = raw.activeSiteId || raw.facilityTier || 'basement';
 
-  const baseSites = createDefaultSites(activeId);
-  const hydratedSites = { ...baseSites };
+  const baseSites = createDefaultSites(null);
+  const hydratedSites: Record<string, FacilitySiteState> = { ...baseSites };
 
   if (raw.sites) {
-    for (const id of FACILITY_ORDER) {
-      const existing = raw.sites[id];
-      const fallback = baseSites[id];
-      if (existing) {
-        hydratedSites[id] = {
-          siteId: id,
-          unlocked: id === 'basement' ? true : Boolean(existing.unlocked),
-          growSlots: existing.growSlots?.length ? existing.growSlots : fallback.growSlots,
-          upgrades: { ...createDefaultUpgrades(), ...(existing.upgrades || {}) },
-          processingBatches: existing.processingBatches || [],
-          employees: existing.employees || [],
-          interiorPos: existing.interiorPos || fallback.interiorPos,
-        };
-      }
+    for (const [rawKey, existing] of Object.entries(raw.sites)) {
+      if (!existing) continue;
+      const mappedId = resolvePropertyId(rawKey);
+      const fallback = baseSites[mappedId];
+      hydratedSites[mappedId] = {
+        siteId: mappedId,
+        tierId: GROW_PROPERTIES[mappedId].tierId,
+        unlocked: Boolean(existing.unlocked),
+        growSlots: existing.growSlots?.length ? existing.growSlots : fallback.growSlots,
+        upgrades: { ...createDefaultUpgrades(), ...(existing.upgrades || {}) },
+        processingBatches: existing.processingBatches || [],
+        employees: existing.employees || [],
+        interiorPos: existing.interiorPos || fallback.interiorPos,
+      };
     }
   } else {
-    // Legacy single-site save migration: preserve active site's slots, upgrades, batches & crew
-    hydratedSites[activeId] = {
-      siteId: activeId,
+    // Legacy single-site save migration
+    const legacyPropId = resolvePropertyId(raw.activeSiteId || raw.facilityTier || 'basement');
+    hydratedSites[legacyPropId] = {
+      siteId: legacyPropId,
+      tierId: GROW_PROPERTIES[legacyPropId].tierId,
       unlocked: true,
       growSlots: raw.growSlots?.length
         ? raw.growSlots
-        : createEmptySlots(FACILITY_TIERS[activeId].maxGrowSlots, activeId === 'basement'),
+        : createEmptySlots(GROW_PROPERTIES[legacyPropId].maxGrowSlots, false),
       upgrades: { ...createDefaultUpgrades(), ...(raw.upgrades || {}) },
       processingBatches: raw.processingBatches || [],
       employees: raw.employees || [],
-      interiorPos: raw.interiorPos || { x: 0, z: 2.3 },
+      interiorPos: raw.interiorPos || baseSites[legacyPropId].interiorPos,
     };
+  }
+
+  let activeId: GrowPropertyId | null = null;
+  if (raw.activeSiteId) {
+    const candidate = resolvePropertyId(raw.activeSiteId);
+    if (hydratedSites[candidate]?.unlocked) {
+      activeId = candidate;
+    }
+  }
+  if (!activeId) {
+    const firstUnlocked = GROW_PROPERTY_ORDER.find((id) => hydratedSites[id]?.unlocked);
+    activeId = firstUnlocked ?? null;
   }
 
   const mergedUpgrades: Record<CityUpgradeId, boolean> = {
@@ -669,16 +721,21 @@ export function hydrateGameState(raw: GameState): GameState {
     };
   });
 
+  const activeTierId: FacilityTierId = activeId
+    ? hydratedSites[activeId].tierId || GROW_PROPERTIES[activeId].tierId
+    : 'basement';
+
   const hydrated: GameState = {
     ...raw,
-    activeZone: resolvedZone,
+    activeZone: resolvedZone === 'interior' && !activeId ? 'city' : resolvedZone,
     cityPos: safeCityPos,
-    interiorPos: hydratedSites[activeId].interiorPos,
+    cityY: typeof raw.cityY === 'number' ? raw.cityY : 0.08,
+    interiorPos: activeId ? hydratedSites[activeId].interiorPos : { x: 0, z: 2.3 },
     activeVenueId: resolvedZone === 'venue' ? raw.activeVenueId || null : null,
     venuePos: raw.venuePos || { x: 0, z: 2.8 },
     venuePerkUsedDay: { ...(raw.venuePerkUsedDay || {}) },
     activeSiteId: activeId,
-    facilityTier: activeId,
+    facilityTier: activeTierId,
     sites: hydratedSites,
     bag: normalizeBag(raw.bag),
     activeOrders: [],
@@ -736,35 +793,36 @@ export function createInitialGameState(): GameState {
   const starterTxId = makeTxId();
 
   const sectors = JSON.parse(JSON.stringify(INITIAL_ECONOMY_SECTORS));
-  sectors.operation.inflowLTC = 1.45;
+  sectors.operation.inflowLTC = 1.5;
 
-  const sites = createDefaultSites('basement');
+  const sites = createDefaultSites(null);
 
   return {
-    version: 3,
+    version: 4,
     day: 1,
     dayProgress: 0,
     simSpeed: 1,
     paused: false,
     activeZone: 'city',
-    cityPos: { x: -24.5, z: 5.8 },
-    interiorPos: sites.basement.interiorPos,
+    cityPos: { x: -22.5, z: 5.8 },
+    cityY: 0.08,
+    interiorPos: { x: 0, z: 2.3 },
     activeVenueId: null,
     venuePos: { x: 0, z: 2.8 },
     venuePerkUsedDay: {},
     facilityTier: 'basement',
-    activeSiteId: 'basement',
+    activeSiteId: null,
     sites,
     lastRentPaidDay: 1,
-    heat: 8,
+    heat: 4,
     selectedTool: 'auto',
     selectedSeed: 'northern_brick',
     appearance: loadSavedAppearance(),
-    growSlots: sites.basement.growSlots,
-    upgrades: sites.basement.upgrades,
+    growSlots: [],
+    upgrades: createDefaultUpgrades(),
     inventory: {
-      emptyPots: 2,
-      soilBags: 3,
+      emptyPots: 4,
+      soilBags: 4,
       seeds: {
         northern_brick: 4,
         emerald_kush: 0,
@@ -782,8 +840,8 @@ export function createInitialGameState(): GameState {
       ediblesUnits: 0,
     },
     bag: [],
-    processingBatches: sites.basement.processingBatches,
-    employees: sites.basement.employees,
+    processingBatches: [],
+    employees: [],
     activeOrders: [],
     distributorTrust: {
       dist_dante: 15,
@@ -796,7 +854,7 @@ export function createInitialGameState(): GameState {
         {
           id: 'msg_init_1',
           sender: 'Dante "Corner"',
-          body: 'Welcome to the block. Step inside your basement, grow 4 pots, dry the harvest, and ping me when 16g is ready. Zero banks, pure LTC.',
+          body: 'Welcome to the district. Pick your first grow site before planting—214 Oak Basement (0.00 LTC deposit), Westside Abandoned Subway (0.15 LTC, 22% stealth), or Foundry Cellar (0.30 LTC, 5 bays). Walk to any door or open Phone -> Leases, grow 4 pots, and ping me when 16g is ready.',
           day: 1,
           isPlayer: false,
         },
@@ -805,7 +863,7 @@ export function createInitialGameState(): GameState {
         {
           id: 'msg_init_2',
           sender: 'Vespera Private Club',
-          body: 'We source cured top-shelf batches once you lease the Backroom Lockup alongside your basement.',
+          body: 'We source cured top-shelf batches once you lease any Tier 2 commercial lockup, business suite, or stacked loft.',
           day: 1,
           isPlayer: false,
         },
@@ -814,7 +872,7 @@ export function createInitialGameState(): GameState {
         {
           id: 'msg_init_3',
           sender: 'Harbor Syndicate',
-          body: 'Bulk rosin oil contracts open once you add the Suburban Warehouse to your empire.',
+          body: 'Bulk rosin oil contracts open once you add any Tier 3 warehouse, metro depot, or boiler annex.',
           day: 1,
           isPlayer: false,
         },
@@ -823,13 +881,13 @@ export function createInitialGameState(): GameState {
         {
           id: 'msg_init_4',
           sender: 'Atelier Dispensary Net',
-          body: 'Gourmet infused edibles move at peak margins once you unlock the Hydroponic Bunker.',
+          body: 'Gourmet infused edibles move at peak margins once you unlock a Tier 4 bunker, sub-rail vault, or 3F penthouse.',
           day: 1,
           isPlayer: false,
         },
       ],
     },
-    balanceLTC: 1.45,
+    balanceLTC: 1.5,
     unconfirmedLTC: 0,
     blockHeight: 2891420,
     receiveAddresses: [starterAddr1, starterAddr2],
@@ -837,7 +895,7 @@ export function createInitialGameState(): GameState {
       {
         id: 'utxo_genesis',
         address: starterAddr1,
-        amountLTC: 1.45,
+        amountLTC: 1.5,
         confirmations: 18,
         label: 'Initial Self-Custody Stake',
       },
@@ -847,7 +905,7 @@ export function createInitialGameState(): GameState {
         txid: starterTxId,
         day: 1,
         timestamp: 'Day 1 · 08:00',
-        amountLTC: 1.45,
+        amountLTC: 1.5,
         feeLTC: 0.0001,
         confirmations: 18,
         blockHeight: 2891402,
@@ -863,10 +921,10 @@ export function createInitialGameState(): GameState {
         id: 'rip_init',
         day: 1,
         sourceTxLabel: 'Self-Custody Treasury Ready',
-        amountLTC: 1.45,
-        path: ['Cold Storage', 'Electrum-LTC Node', 'Local Operation'],
+        amountLTC: 1.5,
+        path: ['Cold Storage', 'Electrum-LTC Node', 'Street Operations'],
         summary:
-          '1.4500 LTC loaded directly into your local SPV wallet. Reinvest into supplies, grow sites, storefronts, and rebuilding the slum.',
+          '1.5000 LTC loaded into your cold wallet with starter pots, soil, and seeds. Scout the city and lease your first grow location.',
       },
     ],
     streetDemandMultiplier: 1.0,
@@ -1097,7 +1155,7 @@ export function getCityCivicModifiers(state: GameState) {
   // Greater city daily output comparison (plain-English economic share telemetry)
   const unlockedSites = getUnlockedSites(state);
   const dailyRentOutflow = unlockedSites.reduce(
-    (sum, s) => sum + FACILITY_TIERS[s.siteId].rentPerDayLTC,
+    (sum, s) => sum + GROW_PROPERTIES[s.siteId].rentPerDayLTC,
     0
   );
   const dailyWagesOutflow = unlockedSites.reduce(
@@ -1182,7 +1240,6 @@ export function getCityCivicModifiers(state: GameState) {
 export function getHeatBreakdown(state: GameState) {
   const civic = getCityCivicModifiers(state);
   const sites = getUnlockedSites(state);
-  const activeSites = sites.length > 0 ? sites : [createSiteState(state.facilityTier, true, false)];
 
   let activePlants = 0;
   let scentHeat = 0;
@@ -1190,10 +1247,10 @@ export function getHeatBreakdown(state: GameState) {
   let hardwareDelta = 0;
   let facilityMitigation = 0;
 
-  for (const site of activeSites) {
+  for (const site of sites) {
     const mods = getGrowthModifiers(state, site.upgrades);
     hardwareDelta += mods.heatDelta;
-    facilityMitigation += FACILITY_TIERS[site.siteId].baseStealth * 0.38;
+    facilityMitigation += GROW_PROPERTIES[site.siteId].baseStealth * 0.38;
 
     for (const s of site.growSlots) {
       if (
@@ -1214,15 +1271,18 @@ export function getHeatBreakdown(state: GameState) {
     }
   }
 
-  const targetHeat = Math.max(
-    4,
-    scentHeat +
-      staffHeat +
-      activePlants * 1.1 +
-      hardwareDelta -
-      facilityMitigation -
-      civic.civicMitigation
-  );
+  const targetHeat =
+    sites.length === 0
+      ? 2
+      : Math.max(
+          4,
+          scentHeat +
+            staffHeat +
+            activePlants * 1.1 +
+            hardwareDelta -
+            facilityMitigation -
+            civic.civicMitigation
+        );
   return {
     activePlants,
     scentHeat: +scentHeat.toFixed(1),
@@ -1636,15 +1696,15 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
   const nextSites = { ...state.sites };
 
   // 2-4. Tick ALL unlocked grow sites concurrently!
-  for (const siteId of FACILITY_ORDER) {
+  for (const siteId of GROW_PROPERTY_ORDER) {
     const site = nextSites[siteId];
     if (!site || !site.unlocked) continue;
 
     const mods = getGrowthModifiers(state, site.upgrades);
-    const tier = FACILITY_TIERS[site.siteId];
+    const prop = GROW_PROPERTIES[site.siteId];
     totalHardwareDelta += mods.heatDelta;
-    totalFacilityMitigation += tier.baseStealth * 0.38;
-    totalDailyRent += tier.rentPerDayLTC;
+    totalFacilityMitigation += prop.baseStealth * 0.38;
+    totalDailyRent += prop.rentPerDayLTC;
 
     const autoWater =
       site.upgrades.irrigation === 'drip' || site.upgrades.irrigation === 'hydro';
@@ -1718,7 +1778,7 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
         const tempState: GameState = {
           ...state,
           activeSiteId: siteId,
-          facilityTier: siteId,
+          facilityTier: prop.tierId,
           growSlots: workSlots,
           upgrades: site.upgrades,
           inventory: sharedInv,
@@ -1866,15 +1926,19 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
 
   // 5. Heat calculation across entire multi-site empire
   const civic = getCityCivicModifiers(state);
-  const rawHeatTarget = Math.max(
-    4,
-    totalScentHeat +
-      totalEmpHeat +
-      totalActivePlants * 1.1 +
-      totalHardwareDelta -
-      totalFacilityMitigation -
-      civic.civicMitigation
-  );
+  const unlockedAtTick = getUnlockedSites({ ...state, sites: nextSites });
+  const rawHeatTarget =
+    unlockedAtTick.length === 0
+      ? 2
+      : Math.max(
+          4,
+          totalScentHeat +
+            totalEmpHeat +
+            totalActivePlants * 1.1 +
+            totalHardwareDelta -
+            totalFacilityMitigation -
+            civic.civicMitigation
+        );
   const heatDrift = (rawHeatTarget - state.heat) * dt * 0.08;
   let heat = Math.max(2, Math.min(100, state.heat + heatDrift));
 
@@ -1906,13 +1970,16 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     const unlockedCount = getUnlockedSites(nextState).length;
     if (totalDailyRent > 0) {
       if (nextState.balanceLTC >= totalDailyRent) {
+        const singleSiteName = nextState.activeSiteId
+          ? GROW_PROPERTIES[nextState.activeSiteId].name
+          : 'Facility';
         nextState = recordTransaction(nextState, {
           amountLTC: -totalDailyRent,
           feeLTC: 0.0001,
           label:
             unlockedCount > 1
               ? `Daily Rent (${unlockedCount} Grow Sites)`
-              : `Daily Facility Rent — ${FACILITY_TIERS[nextState.activeSiteId].name}`,
+              : `Daily Facility Rent — ${singleSiteName}`,
           category: 'rent',
           sector: 'neighborhood',
         });
@@ -2117,14 +2184,20 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
   return evaluateDistrictTasks(nextState).state;
 }
 
-export function enterFacilitySite(state: GameState, siteId: FacilityTierId): GameState {
-  const tier = FACILITY_TIERS[siteId];
-  const spawnZ = (tier.roomDepth + 2) / 2 - 1.65;
-  const site = state.sites[siteId] || createSiteState(siteId, true, false);
+export function enterFacilitySite(
+  state: GameState,
+  siteId: GrowPropertyId | FacilityTierId
+): GameState {
+  const propId = resolvePropertyId(siteId);
+  const prop = GROW_PROPERTIES[propId];
+  const spawnZ = (prop.roomDepth + 2) / 2 - 1.65;
+  const site = state.sites?.[propId] || createSiteState(propId, true, false);
   const nextSites = {
-    ...state.sites,
-    [siteId]: {
+    ...(state.sites || createDefaultSites(null)),
+    [propId]: {
       ...site,
+      siteId: propId,
+      tierId: prop.tierId,
       unlocked: true,
       interiorPos: { x: 0, z: spawnZ },
     },
@@ -2132,18 +2205,23 @@ export function enterFacilitySite(state: GameState, siteId: FacilityTierId): Gam
   return syncActiveSiteToRoot({
     ...state,
     activeZone: 'interior',
-    activeSiteId: siteId,
-    facilityTier: siteId,
+    activeSiteId: propId,
+    facilityTier: prop.tierId,
     sites: nextSites,
   });
 }
 
-export function switchActiveSite(state: GameState, siteId: FacilityTierId): GameState {
-  if (!state.sites[siteId]?.unlocked) return state;
+export function switchActiveSite(
+  state: GameState,
+  siteId: GrowPropertyId | FacilityTierId
+): GameState {
+  const propId = resolvePropertyId(siteId);
+  const site = state.sites?.[propId];
+  if (!site?.unlocked) return state;
   return syncActiveSiteToRoot({
     ...state,
-    activeSiteId: siteId,
-    facilityTier: siteId,
+    activeSiteId: propId,
+    facilityTier: site.tierId || GROW_PROPERTIES[propId].tierId,
   });
 }
 
@@ -2177,7 +2255,7 @@ export function performPotInteraction(
     nextSlots: GrowSlot[],
     nextInv = inv
   ): GameState => {
-    if (!state.sites) {
+    if (!state.sites || !state.activeSiteId) {
       return { ...state, growSlots: nextSlots, inventory: nextInv };
     }
     return updateSiteAndSync(
@@ -2308,7 +2386,7 @@ export function performPotInteraction(
 }
 
 export function hangWetBudInActiveSite(state: GameState): GameState {
-  if (state.inventory.wetBudGrams < 1) return state;
+  if (state.inventory.wetBudGrams < 1 || !state.activeSiteId) return state;
   const grams = state.inventory.wetBudGrams;
   const strainId = state.inventory.wetBudStrainId || state.selectedSeed;
   const quality = state.inventory.wetBudQuality ?? 1.0;
@@ -2336,6 +2414,7 @@ export function hangWetBudInActiveSite(state: GameState): GameState {
 }
 
 export function trimBatchInActiveSite(state: GameState, batchId: string): GameState {
+  if (!state.activeSiteId) return state;
   const site = state.sites[state.activeSiteId];
   const batch = site?.processingBatches.find((b) => b.id === batchId);
   if (!batch || batch.stage !== 'ready_to_trim') return state;
@@ -2359,6 +2438,7 @@ export function trimBatchInActiveSite(state: GameState, batchId: string): GameSt
 }
 
 export function trimAllBatchesInActiveSite(state: GameState): GameState {
+  if (!state.activeSiteId) return state;
   const site = state.sites[state.activeSiteId];
   const readyList = site?.processingBatches.filter((b) => b.stage === 'ready_to_trim') || [];
   if (readyList.length === 0) return state;
@@ -2467,21 +2547,30 @@ export function buySupplyOrder(
 export function buyFacilityUpgrade(
   state: GameState,
   upgradeKey: string,
-  targetSiteId?: FacilityTierId
+  targetSiteId?: GrowPropertyId | FacilityTierId
 ): { state: GameState; ok: boolean; message: string } {
   const item = UPGRADE_CATALOG.find((u) => u.key === upgradeKey);
   if (!item) return { state, ok: false, message: 'Upgrade not found.' };
 
-  const siteId = targetSiteId || state.activeSiteId || state.facilityTier;
+  const unlocked = getUnlockedSites(state);
+  const rawSiteId = targetSiteId || state.activeSiteId || unlocked[0]?.siteId;
+  if (!rawSiteId) {
+    return { state, ok: false, message: 'Lease a grow property first in Phone -> Leases.' };
+  }
+  const siteId = resolvePropertyId(rawSiteId);
+  const prop = GROW_PROPERTIES[siteId];
   const site = state.sites?.[siteId];
-  const curUpgrades = site ? site.upgrades : state.upgrades;
+  if (!site?.unlocked) {
+    return { state, ok: false, message: `Lease ${prop.name} first before installing hardware.` };
+  }
+  const curUpgrades = site.upgrades;
 
   const currentVal = (curUpgrades as unknown as Record<string, unknown>)[item.upgradeField];
   if (currentVal === item.tierValue) {
     return {
       state,
       ok: false,
-      message: `Already installed in ${FACILITY_TIERS[siteId].name}.`,
+      message: `Already installed in ${prop.name}.`,
     };
   }
 
@@ -2495,14 +2584,12 @@ export function buyFacilityUpgrade(
     [item.upgradeField]: item.tierValue,
   };
 
-  let next = state.sites
-    ? updateSiteAndSync(state, siteId, (s) => ({ ...s, upgrades }))
-    : { ...state, upgrades };
+  let next = updateSiteAndSync(state, siteId, (s) => ({ ...s, upgrades }));
 
   next = recordTransaction(next, {
     amountLTC: -item.costLTC,
     feeLTC: fee,
-    label: `Hardware Install (${FACILITY_TIERS[siteId].name}): ${item.name}`,
+    label: `Hardware Install (${prop.name}): ${item.name}`,
     category: 'upgrade',
     sector: item.sector,
   });
@@ -2510,26 +2597,27 @@ export function buyFacilityUpgrade(
   return {
     state: next,
     ok: true,
-    message: `Installed ${item.name} in ${FACILITY_TIERS[siteId].name}.`,
+    message: `Installed ${item.name} in ${prop.name}.`,
   };
 }
 
 export function rentFacilityTier(
   state: GameState,
-  tierId: FacilityTierId
+  siteOrTierId: GrowPropertyId | FacilityTierId
 ): { state: GameState; ok: boolean; message: string } {
-  const target = FACILITY_TIERS[tierId];
-  const existingSite = state.sites?.[tierId];
+  const propId = resolvePropertyId(siteOrTierId);
+  const target = GROW_PROPERTIES[propId];
+  const existingSite = state.sites?.[propId];
 
   if (existingSite?.unlocked) {
     return {
-      state: switchActiveSite(state, tierId),
+      state: switchActiveSite(state, propId),
       ok: true,
       message: `Switched management focus to ${target.name} (already leased).`,
     };
   }
 
-  const fee = 0.0005;
+  const fee = target.depositLTC > 0 ? 0.0005 : 0;
   if (state.balanceLTC < target.depositLTC + fee) {
     return {
       state,
@@ -2538,55 +2626,68 @@ export function rentFacilityTier(
     };
   }
 
-  const newSite = createSiteState(tierId, true, false);
+  const newSite = createSiteState(propId, true, false);
   const nextSites = {
-    ...state.sites,
-    [tierId]: newSite,
+    ...(state.sites || createDefaultSites(null)),
+    [propId]: newSite,
   };
 
   let next = syncActiveSiteToRoot({
     ...state,
-    activeSiteId: tierId,
-    facilityTier: tierId,
+    activeSiteId: propId,
+    facilityTier: target.tierId,
     sites: nextSites,
-    heat: Math.max(5, state.heat - 8),
+    heat: Math.max(4, state.heat - 4),
   });
 
-  next = recordTransaction(next, {
-    amountLTC: -target.depositLTC,
-    feeLTC: fee,
-    label: `New Grow Site Lease: ${target.name}`,
-    category: 'rent',
-    sector: 'neighborhood',
-  });
+  if (target.depositLTC > 0) {
+    next = recordTransaction(next, {
+      amountLTC: -target.depositLTC,
+      feeLTC: fee,
+      label: `Grow Site Lease: ${target.name}`,
+      category: 'rent',
+      sector: 'neighborhood',
+    });
+  }
 
   const unlockedCount = getUnlockedSites(next).length;
   return {
     state: next,
     ok: true,
-    message: `Leased ${target.name} (+${target.maxGrowSlots} bays)! Operating ${unlockedCount} grow sites simultaneously.`,
+    message:
+      unlockedCount === 1
+        ? `Leased ${target.name} (${target.maxGrowSlots} bays)! Step inside its door to plant.`
+        : `Leased ${target.name} (+${target.maxGrowSlots} bays)! Operating ${unlockedCount} grow sites simultaneously.`,
   };
 }
 
 export function hireEmployee(
   state: GameState,
   empId: string,
-  targetSiteId?: FacilityTierId
+  targetSiteId?: GrowPropertyId | FacilityTierId
 ): { state: GameState; ok: boolean; message: string } {
-  const siteId = targetSiteId || state.activeSiteId || state.facilityTier;
-  const tier = FACILITY_TIERS[siteId];
+  const unlocked = getUnlockedSites(state);
+  const rawSiteId = targetSiteId || state.activeSiteId || unlocked[0]?.siteId;
+  if (!rawSiteId) {
+    return { state, ok: false, message: 'Lease a grow property first before hiring crew.' };
+  }
+  const siteId = resolvePropertyId(rawSiteId);
+  const prop = GROW_PROPERTIES[siteId];
   const site = state.sites?.[siteId];
-  const siteEmployees = site ? site.employees : state.employees;
+  if (!site?.unlocked) {
+    return { state, ok: false, message: `Lease ${prop.name} first before hiring crew.` };
+  }
+  const siteEmployees = site.employees;
 
-  if (siteEmployees.length >= tier.maxEmployees) {
+  if (siteEmployees.length >= prop.maxEmployees) {
     return {
       state,
       ok: false,
-      message: `${tier.name} supports max ${tier.maxEmployees} crew. Lease or pick a larger site.`,
+      message: `${prop.name} supports max ${prop.maxEmployees} crew. Lease or pick a larger site.`,
     };
   }
   if (siteEmployees.some((e) => e.defId === empId)) {
-    return { state, ok: false, message: `Already assigned to ${tier.name}.` };
+    return { state, ok: false, message: `Already assigned to ${prop.name}.` };
   }
   const def = EMPLOYEES.find((e) => e.id === empId);
   if (!def) return { state, ok: false, message: 'Unknown candidate.' };
@@ -2605,17 +2706,15 @@ export function hireEmployee(
     assignedBayIndex: null,
   };
 
-  let next = state.sites
-    ? updateSiteAndSync(state, siteId, (s) => ({
-        ...s,
-        employees: [...s.employees, nextEmp],
-      }))
-    : { ...state, employees: [...state.employees, nextEmp] };
+  let next = updateSiteAndSync(state, siteId, (s) => ({
+    ...s,
+    employees: [...s.employees, nextEmp],
+  }));
 
   next = recordTransaction(next, {
     amountLTC: -def.hireCostLTC,
     feeLTC: fee,
-    label: `Crew Onboarding (${tier.name}): ${def.name}`,
+    label: `Crew Onboarding (${prop.name}): ${def.name}`,
     category: 'wages',
     sector: 'neighborhood',
   });
@@ -2623,7 +2722,7 @@ export function hireEmployee(
   return {
     state: next,
     ok: true,
-    message: `Hired ${def.name} for ${tier.name} (actively plants, harvests & trims!).`,
+    message: `Hired ${def.name} for ${prop.name} (actively plants, harvests & trims!).`,
   };
 }
 
@@ -2642,7 +2741,10 @@ export function sellProductDirect(
     return {
       state,
       ok: false,
-      message: `Lease ${FACILITY_TIERS[dist.tierRequired].name} in Phone -> Leases to unlock ${dist.name}, or sell to Dante right now.`,
+      message:
+        tierIdx < 0
+          ? `Lease any Tier 1 grow property in Phone -> Leases (or walk to a green/amber door) to unlock ${dist.name}.`
+          : `Lease any Tier ${reqIdx + 1} (${FACILITY_TIERS[dist.tierRequired].name} tier) site in Phone -> Leases to unlock ${dist.name}, or sell to Dante right now.`,
     };
   }
 

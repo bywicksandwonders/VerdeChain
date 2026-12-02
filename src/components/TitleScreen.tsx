@@ -223,9 +223,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <div className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
                   <div className="p-3 rounded-lg border border-slate-800 bg-[#151a24]">
                     <div className="font-semibold text-emerald-400 mb-0.5">
-                      1. Cultivate & Upgrade Inside Rented Ops
+                      1. Choose Your Starter Op & Scale Multi-Level
                     </div>
-                    Enter your Sub-Level Basement by clicking the doorway or pressing [E], hover any pot or bench to target it, and process buds into Oil or Edibles.
+                    Start with 1.50 LTC and pick your first grow site—ground basement, abandoned subway, or Foundry cellar—then climb exterior stairs to lease stacked lofts, metro depots, and 3F penthouses.
                   </div>
                   <div className="p-3 rounded-lg border border-slate-800 bg-[#151a24]">
                     <div className="font-semibold text-amber-400 mb-0.5">

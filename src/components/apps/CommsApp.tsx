@@ -5,6 +5,7 @@ import {
   EMPLOYEES,
   FACILITY_ORDER,
   FACILITY_TIERS,
+  getGrowPropertyDef,
   STRAINS,
 } from '../../data/catalog';
 import {
@@ -14,7 +15,7 @@ import {
   getUnlockedSites,
 } from '../../state/gameReducer';
 import { getDistributorShiftInfo } from '../../state/timeSystem';
-import { FacilityTierId, GameState, SellableProduct } from '../../types/game';
+import { GameState, GrowPropertyId, SellableProduct } from '../../types/game';
 import {
   ArrowUpRight,
   Backpack,
@@ -35,8 +36,8 @@ interface CommsAppProps {
     product: SellableProduct,
     qty?: number
   ) => void;
-  onHireEmployee: (empId: string, siteId?: FacilityTierId) => void;
-  onSwitchSite?: (siteId: FacilityTierId) => void;
+  onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
+  onSwitchSite?: (siteId: GrowPropertyId) => void;
   onToggleAutoRestock?: () => void;
   onOpenLeases?: () => void;
   onOpenBag?: () => void;
@@ -65,9 +66,12 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   }, [initialDistributorId]);
 
   const unlockedSites = getUnlockedSites(state);
-  const targetSiteId = state.activeSiteId || state.facilityTier;
-  const tier = FACILITY_TIERS[targetSiteId];
-  const siteEmployees = state.sites?.[targetSiteId]?.employees || state.employees;
+  const targetSiteId: GrowPropertyId | null =
+    state.activeSiteId && state.sites?.[state.activeSiteId]?.unlocked
+      ? state.activeSiteId
+      : unlockedSites[0]?.siteId || null;
+  const targetProp = targetSiteId ? getGrowPropertyDef(targetSiteId) : null;
+  const siteEmployees = targetSiteId ? state.sites?.[targetSiteId]?.employees || [] : [];
   const highestTierIdx = getHighestUnlockedTierIndex(state);
 
   const activeDist = DISTRIBUTORS.find((d) => d.id === selectedDistId) || DISTRIBUTORS[0];
@@ -142,7 +146,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
             }`}
           >
             <Users className="w-3 h-3 shrink-0" />
-            Crew ({siteEmployees.length}/{tier.maxEmployees})
+            Crew ({siteEmployees.length}/{targetProp ? targetProp.maxEmployees : 0})
           </button>
         </div>
       </div>
@@ -203,13 +207,13 @@ export const CommsApp: React.FC<CommsAppProps> = ({
               {!distUnlocked && (
                 <div className="p-2.5 rounded border border-amber-800/60 bg-amber-950/25 space-y-2">
                   <div className="text-[11px] font-semibold text-amber-300">
-                    Locked — Requires Tier {requiredTierNum}: {requiredTier.name}
+                    Locked — Requires Any Tier {requiredTierNum} ({requiredTier.name} Class) Property
                   </div>
                   <div className="text-[11px] text-slate-300 leading-snug">
                     How to reach this tier: open <span className="font-semibold text-white">Leases</span> on
-                    your Phone [P] or Workstation PC and pay the{' '}
+                    your Phone [P] or inspect a Tier {requiredTierNum} doorway (from{' '}
                     <span className="font-mono text-amber-300">{requiredTier.depositLTC.toFixed(1)} LTC</span>{' '}
-                    facility lease deposit (keeps all earlier sites running).
+                    deposit — keeps all earlier sites running).
                   </div>
                   <div className="flex items-center gap-2 flex-wrap pt-0.5">
                     {onOpenLeases && (
@@ -352,33 +356,57 @@ export const CommsApp: React.FC<CommsAppProps> = ({
         </div>
       )}
 
-      {tab === 'crew' && (
+      {tab === 'crew' && !targetProp && (
+        <div className="flex-1 overflow-y-auto os-scroll p-4 space-y-3">
+          <div className="p-4 rounded border border-amber-700/60 bg-amber-950/25 space-y-2.5 text-xs text-slate-200">
+            <div className="font-semibold text-amber-300">Lease a Grow Property First</div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              You haven&apos;t leased your starter operation yet. Pick a ground basement, abandoned
+              subway, or Foundry boiler cellar in Leases before hiring crew.
+            </p>
+            {onOpenLeases && (
+              <button
+                type="button"
+                onClick={onOpenLeases}
+                className="px-3 py-1.5 text-xs font-semibold rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white inline-flex items-center gap-1.5"
+              >
+                <span>Open Leases</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'crew' && targetProp && targetSiteId && (
         <div className="flex-1 overflow-y-auto os-scroll p-3 space-y-3">
           {unlockedSites.length > 1 && onSwitchSite && (
             <div className="p-2 rounded border border-slate-800 bg-[#0e1219] flex items-center gap-1.5 overflow-x-auto os-scroll">
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 shrink-0">
                 Assign Site:
               </span>
-              {unlockedSites.map((s) => (
-                <button
-                  key={s.siteId}
-                  type="button"
-                  onClick={() => onSwitchSite(s.siteId)}
-                  className={`px-2 py-1 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
-                    s.siteId === targetSiteId
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-800/80 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {FACILITY_TIERS[s.siteId].name} ({s.employees.length}/
-                  {FACILITY_TIERS[s.siteId].maxEmployees})
-                </button>
-              ))}
+              {unlockedSites.map((s) => {
+                const sProp = getGrowPropertyDef(s.siteId);
+                return (
+                  <button
+                    key={s.siteId}
+                    type="button"
+                    onClick={() => onSwitchSite(s.siteId)}
+                    className={`px-2 py-1 text-[11px] font-medium rounded whitespace-nowrap shrink-0 transition-colors ${
+                      s.siteId === targetSiteId
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-800/80 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {sProp.name} ({s.employees.length}/{sProp.maxEmployees})
+                  </button>
+                );
+              })}
             </div>
           )}
 
           <div className="text-[11px] text-slate-400">
-            Staff assigned to <span className="text-slate-200 font-semibold">{tier.name}</span>{' '}
+            Staff assigned to <span className="text-slate-200 font-semibold">{targetProp.name}</span>{' '}
             actively walk the bays to place pots, fill soil, plant seeds, water plants, harvest
             ready buds, hang wet harvest, and trim dried batches.
           </div>
@@ -456,7 +484,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
 
           {EMPLOYEES.map((emp) => {
             const hired = siteEmployees.find((e) => e.defId === emp.id);
-            const atCap = siteEmployees.length >= tier.maxEmployees;
+            const atCap = siteEmployees.length >= targetProp.maxEmployees;
             const affordable = state.balanceLTC >= emp.hireCostLTC + 0.0003;
 
             return (
@@ -473,7 +501,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                   </div>
                   {hired ? (
                     <span className="text-[11px] font-medium text-emerald-400 flex items-center gap-1 whitespace-nowrap shrink-0">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> At {tier.name}
+                      <CheckCircle2 className="w-3.5 h-3.5" /> At {targetProp.name}
                     </span>
                   ) : (
                     <button

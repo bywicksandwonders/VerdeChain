@@ -11,9 +11,13 @@ import {
   CIVIC_LOT_SPOTS,
   CIVIC_SLUM_LOTS,
   DISTRIBUTOR_SPOTS,
+  ELEVATED_DECK_SURFACES,
   FACILITY_PORTALS,
+  getCityGroundElevation,
   POLICE_PATROLS,
   resolveCircleCollisions,
+  SUBWAY_STATIONS,
+  SubwayStationDef,
 } from '../data/cityMap';
 import { sanitizeAppearance } from '../data/appearance';
 import {
@@ -23,6 +27,7 @@ import {
   DISTRIBUTORS,
   FACILITY_ORDER,
   FACILITY_TIERS,
+  getGrowPropertyDef,
   STRAINS,
 } from '../data/catalog';
 import { getBagStockSummary, getStreetCopBribeCost } from '../state/gameReducer';
@@ -45,6 +50,7 @@ import {
   CityUpgradeId,
   FacilityTierId,
   GameState,
+  GrowPropertyId,
   GrowSlot,
   MapWaypoint,
   NearbyPrompt,
@@ -57,6 +63,17 @@ import { createPS1TexturePack, PS1TexturePack } from './textures';
 import { buildVenueInterior } from './venueBuilder';
 import { ps1Audio } from '../audio/ps1Audio';
 
+const CITY_COLLIDERS_3F: AABBBox[] = CITY_COLLIDERS.map((box) => {
+  // Replace full b_cn_5 footprint (x: -5.55..4.55, z: -35.45..-28.95) with 3F setback tower so players walk on East terrace
+  if (
+    Math.abs(box.minX - (-0.5 - 9.4 / 2 - 0.35)) < 0.05 &&
+    Math.abs(box.minZ - (-32.2 - 5.8 / 2 - 0.35)) < 0.05
+  ) {
+    return { minX: -5.55, maxX: 1.45, minZ: -35.45, maxZ: -30.15 };
+  }
+  return box;
+});
+
 interface CopRuntime {
   id: string;
   speed: number;
@@ -65,6 +82,8 @@ interface CopRuntime {
   x: number;
   z: number;
   yaw: number;
+  walkPhase: number;
+  rig: CharacterRigHandles;
   mesh: THREE.Group;
   coneMat: THREE.MeshBasicMaterial;
   bribed: boolean;
@@ -106,10 +125,7 @@ interface CitizenRuntime {
   shift: CitizenShiftWindow;
   favoriteBusinesses: CityBusinessId[];
   group: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
+  rig: CharacterRigHandles;
   x: number;
   z: number;
   yaw: number;
@@ -128,8 +144,10 @@ interface InteractMeta {
   id: string | number;
   x: number;
   z: number;
+  y?: number;
   reach: number;
   tierId?: FacilityTierId;
+  propertyId?: GrowPropertyId;
 }
 
 export interface WorldCallbacks {
@@ -228,7 +246,8 @@ export class WorldEngine {
   private tempVec2 = new THREE.Vector3();
   private tempHitPt = new THREE.Vector3();
 
-  private playerX = -24.5;
+  private playerX = -22.5;
+  private playerY = 0.08;
   private playerZ = 5.8;
   private playerYaw = Math.PI;
   private velX = 0;
@@ -236,10 +255,10 @@ export class WorldEngine {
   private walkPhase = 0;
   private activeZone: WorldZone = 'city';
 
-  private camPosX = -24.5;
+  private camPosX = -22.5;
   private camPosY = 2.2;
   private camPosZ = 9.4;
-  private camLookX = -24.5;
+  private camLookX = -22.5;
   private camLookY = 1.46;
   private camLookZ = 5.8;
   private camCurrentDist = 3.6;
@@ -251,6 +270,7 @@ export class WorldEngine {
   private skyCloudMeshes: THREE.Object3D[] = [];
   private cityCitizensGroup = new THREE.Group();
   private citizenRuntimes: CitizenRuntime[] = [];
+  private citizenRigs: CharacterRigHandles[] = [];
   private citizenSharedGeos: THREE.BufferGeometry[] = [];
   private citizenCreatedMats: THREE.Material[] = [];
   private lastCitizenSyncAt = 0;
@@ -364,12 +384,15 @@ export class WorldEngine {
     if (this.activeZone === 'city') {
       this.playerX = initialState.cityPos.x;
       this.playerZ = initialState.cityPos.z;
+      this.playerY = initialState.cityY ?? getCityGroundElevation(this.playerX, this.playerZ, 0.08);
     } else if (this.activeZone === 'venue') {
       this.playerX = initialState.venuePos?.x ?? 0;
       this.playerZ = initialState.venuePos?.z ?? 2.5;
+      this.playerY = 0;
     } else {
       this.playerX = initialState.interiorPos.x;
       this.playerZ = initialState.interiorPos.z;
+      this.playerY = 0;
     }
 
     this.isSoftwareGl = (() => {
@@ -452,7 +475,7 @@ export class WorldEngine {
 
     this.playerGroup = new THREE.Group();
     this.updatePlayerAppearance(sanitizeAppearance(initialState.appearance));
-    this.playerGroup.position.set(this.playerX, 0, this.playerZ);
+    this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
 
     this.targetRing = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.56, 16),
@@ -654,16 +677,24 @@ export class WorldEngine {
     this.waypointGroup.add(beam, this.waypointRing);
     this.cityGroup.add(this.waypointGroup);
 
-    // 1. Asphalt Road Ground Plane + Outer Urban Apron (Zero Open Air!)
+    // 1. Asphalt Road Ground Plane (with Subway Pit Cutouts) + 4 Outer Urban Apron Strips
     const outerApronMat = new THREE.MeshStandardMaterial({
       color: '#13161f',
       roughness: 0.95,
     });
-    const outerApron = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), outerApronMat);
-    outerApron.rotation.x = -Math.PI / 2;
-    outerApron.position.y = -0.02;
-    outerApron.receiveShadow = true;
-    this.cityGroup.add(outerApron);
+    const apronStrips: Array<[number, number, number, number]> = [
+      [0, -87, 240, 66],
+      [0, 87, 240, 66],
+      [-92, 0, 56, 108],
+      [92, 0, 56, 108],
+    ];
+    for (const [ax, az, aw, ad] of apronStrips) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(aw, ad), outerApronMat);
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(ax, -0.02, az);
+      strip.receiveShadow = true;
+      this.cityGroup.add(strip);
+    }
 
     this.roadGroundMat = new THREE.MeshStandardMaterial({
       map: this.textures.asphaltRoad,
@@ -674,12 +705,39 @@ export class WorldEngine {
       metalness: 0.03,
       envMapIntensity: 0.42,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(128, 108), this.roadGroundMat);
-    ground.rotation.x = -Math.PI / 2;
+    const groundShape = new THREE.Shape();
+    groundShape.moveTo(-64, -54);
+    groundShape.lineTo(64, -54);
+    groundShape.lineTo(64, 54);
+    groundShape.lineTo(-64, 54);
+    groundShape.closePath();
+
+    for (const sub of SUBWAY_STATIONS) {
+      const xMin = sub.x - sub.w / 2;
+      const xMax = sub.x + sub.w / 2;
+      const syMin = -(sub.z + sub.d / 2);
+      const syMax = -(sub.z - sub.d / 2);
+      const hole = new THREE.Path();
+      hole.moveTo(xMin, syMin);
+      hole.lineTo(xMin, syMax);
+      hole.lineTo(xMax, syMax);
+      hole.lineTo(xMax, syMin);
+      hole.closePath();
+      groundShape.holes.push(hole);
+    }
+    const groundGeo = new THREE.ShapeGeometry(groundShape);
+    const gPos = groundGeo.attributes.position;
+    const gUv = groundGeo.attributes.uv;
+    for (let i = 0; i < gPos.count; i++) {
+      gUv.setXY(i, (gPos.getX(i) + 64) / 128, (gPos.getY(i) + 54) / 108);
+    }
+    gUv.needsUpdate = true;
+    groundGeo.rotateX(-Math.PI / 2);
+    const ground = new THREE.Mesh(groundGeo, this.roadGroundMat);
     ground.receiveShadow = true;
     this.cityGroup.add(ground);
 
-    // 2. Six Raised Concrete Sidewalk Blocks + Beveled Curbs & Corner Storm Drains
+    // 2. Six Raised Concrete Sidewalk Blocks (with Sunken Subway Cutouts) + Curbs & Storm Drains
     const walkMat = new THREE.MeshStandardMaterial({
       map: this.textures.sidewalkTile,
       normalMap: this.textures.sidewalkNormal,
@@ -698,13 +756,92 @@ export class WorldEngine {
       [32.75, 21.0, 30.5, 34.0],   // Block 6 SE
     ];
     for (const [qx, qz, qw, qd] of sidewalkBlocks) {
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(qw, 0.1, qd), walkMat);
-      pad.position.set(qx, 0.04, qz);
-      pad.receiveShadow = true;
-      const curbLip = new THREE.Mesh(new THREE.BoxGeometry(qw + 0.16, 0.07, qd + 0.16), curbMat);
-      curbLip.position.set(qx, 0.025, qz);
-      curbLip.receiveShadow = true;
-      this.cityGroup.add(curbLip, pad);
+      const subsInBlock = SUBWAY_STATIONS.filter(
+        (sub) =>
+          sub.x >= qx - qw / 2 &&
+          sub.x <= qx + qw / 2 &&
+          sub.z >= qz - qd / 2 &&
+          sub.z <= qz + qd / 2
+      );
+      if (subsInBlock.length === 0) {
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(qw, 0.1, qd), walkMat);
+        pad.position.set(qx, 0.04, qz);
+        pad.receiveShadow = true;
+        const curbLip = new THREE.Mesh(new THREE.BoxGeometry(qw + 0.16, 0.07, qd + 0.16), curbMat);
+        curbLip.position.set(qx, 0.025, qz);
+        curbLip.receiveShadow = true;
+        this.cityGroup.add(curbLip, pad);
+      } else {
+        const hw = qw / 2;
+        const hd = qd / 2;
+        const blockShape = new THREE.Shape();
+        blockShape.moveTo(-hw, -hd);
+        blockShape.lineTo(hw, -hd);
+        blockShape.lineTo(hw, hd);
+        blockShape.lineTo(-hw, hd);
+        blockShape.closePath();
+
+        for (const sub of subsInBlock) {
+          const sxMin = sub.x - qx - sub.w / 2;
+          const sxMax = sub.x - qx + sub.w / 2;
+          const syMin = -(sub.z - qz + sub.d / 2);
+          const syMax = -(sub.z - qz - sub.d / 2);
+          const hole = new THREE.Path();
+          hole.moveTo(sxMin, syMin);
+          hole.lineTo(sxMin, syMax);
+          hole.lineTo(sxMax, syMax);
+          hole.lineTo(sxMax, syMin);
+          hole.closePath();
+          blockShape.holes.push(hole);
+        }
+
+        const padGeo = new THREE.ExtrudeGeometry(blockShape, { depth: 0.1, bevelEnabled: false });
+        const pPos = padGeo.attributes.position;
+        const pUv = padGeo.attributes.uv;
+        for (let i = 0; i < pPos.count; i++) {
+          pUv.setXY(i, (pPos.getX(i) + hw) / qw, (pPos.getY(i) + hd) / qd);
+        }
+        pUv.needsUpdate = true;
+        padGeo.rotateX(-Math.PI / 2);
+        const pad = new THREE.Mesh(padGeo, walkMat);
+        pad.position.set(qx, 0.09, qz);
+        pad.receiveShadow = true;
+        this.cityGroup.add(pad);
+
+        // Perimeter curb rim strips outside the sidewalk block (leaves interior subway cutout open)
+        const curbBars: Array<[number, number, number, number]> = [
+          [qx, qz - hd - 0.04, qw + 0.16, 0.08],
+          [qx, qz + hd + 0.04, qw + 0.16, 0.08],
+          [qx - hw - 0.04, qz, 0.08, qd + 0.16],
+          [qx + hw + 0.04, qz, 0.08, qd + 0.16],
+        ];
+        for (const [cx, cz, cw, cd] of curbBars) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(cw, 0.07, cd), curbMat);
+          bar.position.set(cx, 0.025, cz);
+          bar.receiveShadow = true;
+          this.cityGroup.add(bar);
+        }
+      }
+    }
+
+    // 2a. Sunken Abandoned Subway Stations (Stairs, Tiled Tunnel Pits, Railings, Overhead Signs)
+    const subWallMat = new THREE.MeshStandardMaterial({
+      map: this.textures.cinderWall,
+      color: '#94a3b8',
+      roughness: 0.85,
+    });
+    const subFloorMat = new THREE.MeshStandardMaterial({
+      map: this.textures.concreteFloor,
+      color: '#475569',
+      roughness: 0.9,
+    });
+    const subIronMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.65,
+      roughness: 0.42,
+    });
+    for (const sub of SUBWAY_STATIONS) {
+      this.buildSubwayStationGeometry(sub, subFloorMat, subWallMat, curbMat, subIronMat);
     }
 
     // Road Manholes & Corner Storm Drains
@@ -1080,82 +1217,110 @@ export class WorldEngine {
       }
 
       // Ground-floor stone water-table base + main volume + horizontal belt course
-      const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), wallMat);
-      body.position.y = b.h / 2;
-      body.castShadow = true;
-      body.receiveShadow = true;
+      if (b.archStyle === 'modern_office') {
+        const lowerH = 6.2;
+        const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(b.w, lowerH, b.d), wallMat);
+        lowerBody.position.y = lowerH / 2;
+        lowerBody.castShadow = true;
+        lowerBody.receiveShadow = true;
 
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.18, 0.44, b.d + 0.18), stoneTrimMat);
-      plinth.position.y = 0.22;
-      plinth.receiveShadow = true;
+        const upperW = Math.max(3.2, b.w - 2.8);
+        const upperH = Math.max(2.4, b.h - lowerH);
+        const upperBody = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, b.d), wallMat);
+        upperBody.position.set(-(b.w - upperW) / 2, lowerH + upperH / 2, 0);
+        upperBody.castShadow = true;
+        upperBody.receiveShadow = true;
 
-      const beltY = Math.min(2.75, b.h * 0.42);
-      const beltCourse = new THREE.Mesh(
-        new THREE.BoxGeometry(b.w + 0.2, 0.16, b.d + 0.2),
-        b.archStyle === 'retro_diner' ? acMat : stoneTrimMat
-      );
-      beltCourse.position.y = beltY;
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.18, 0.44, b.d + 0.18), stoneTrimMat);
+        plinth.position.y = 0.22;
+        const midCornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 0.18, b.d + 0.24), stoneTrimMat);
+        midCornice.position.y = lowerH - 0.08;
+        const topCornice = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.28, 0.22, b.d + 0.28), stoneTrimMat);
+        topCornice.position.set(-(b.w - upperW) / 2, b.h - 0.1, 0);
 
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.34, 0.24, b.d + 0.34), stoneTrimMat);
-      cornice.position.y = b.h - 0.1;
-
-      const roofMat = new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.88 });
-      bGroup.add(body, plinth, beltCourse, cornice);
-
-      // Archetype-Varied Upper Silhouettes & Roof Crowns (No identical flat box copy-paste!)
-      if (b.archStyle === 'duplex_porch' || b.archStyle === 'apothecary_gable') {
-        // Pitched gabled roof prism + brick chimney
-        const gableH = 1.45;
-        const slopeA = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
-        slopeA.position.set(0, b.h + gableH * 0.46, -b.d * 0.24);
-        slopeA.rotation.x = 0.46;
-        const slopeB = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
-        slopeB.position.set(0, b.h + gableH * 0.46, b.d * 0.24);
-        slopeB.rotation.x = -0.46;
-        const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.32, 0.2, 0.24), trimMat);
-        ridgeBeam.position.set(0, b.h + gableH * 0.88, 0);
-        const gableWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, gableH * 0.68, b.d * 0.52), wallMat);
-        gableWall.position.set(0, b.h + gableH * 0.34, 0);
-        const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.5, 0.58), stoneTrimMat);
-        chimney.position.set(-b.w * 0.28, b.h + 1.05, -b.d * 0.18);
-        bGroup.add(gableWall, slopeA, slopeB, ridgeBeam, chimney);
-      } else if (b.archStyle === 'cinema_marquee' || b.archStyle === 'club_marquee') {
-        // Stepped Art-Deco crown parapet + side wing coping
-        const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.46, b.d + 0.14), roofMat);
-        parapet.position.y = b.h + 0.23;
-        const centerCrown = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.52, 1.25, b.d * 0.55), wallMat);
-        centerCrown.position.y = b.h + 0.62;
-        const crownCap = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.55, 0.2, b.d * 0.58), stoneTrimMat);
-        crownCap.position.y = b.h + 1.28;
-        bGroup.add(parapet, centerCrown, crownCap);
-      } else if (b.archStyle === 'tenement_fire_escape' || b.archStyle === 'brownstone_stoop') {
-        // Raised parapet wall + rooftop stairwell bulkhead + cedar water-tower barrel on tenements
-        const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.16, 0.48, b.d + 0.16), roofMat);
-        parapet.position.y = b.h + 0.24;
-        const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 2.2), wallMat);
-        bulkhead.position.set(-b.w * 0.2, b.h + 0.72, -b.d * 0.14);
-        const bulkheadCap = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.16, 2.4), trimMat);
-        bulkheadCap.position.set(-b.w * 0.2, b.h + 1.44, -b.d * 0.14);
-        bGroup.add(parapet, bulkhead, bulkheadCap);
-      } else if (b.archStyle === 'industrial_sawtooth' || b.archStyle === 'garage_bay') {
-        // Clean sawtooth skylight roof monitors (rendered on main roof deck)
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.26, b.d + 0.14), roofMat);
-        deck.position.y = b.h + 0.13;
-        bGroup.add(deck);
-      } else if (b.archStyle === 'bunker_concrete') {
-        const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.18, 0.44, b.d + 0.18), trimMat);
-        parapet.position.y = b.h + 0.22;
-        const mechBox = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.46, 0.95, b.d * 0.5), acMat);
-        mechBox.position.set(b.w * 0.14, b.h + 0.72, -b.d * 0.1);
-        bGroup.add(parapet, mechBox);
+        const roofMat = new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.88 });
+        const pentRoof = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.12, 0.28, b.d + 0.12), roofMat);
+        pentRoof.position.set(-(b.w - upperW) / 2, b.h + 0.14, 0);
+        const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.56, 1.1), acMat);
+        hvac.position.set(-(b.w - upperW) / 2 - 0.8, b.h + 0.52, -0.4);
+        bGroup.add(lowerBody, upperBody, plinth, midCornice, topCornice, pentRoof, hvac);
       } else {
-        const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.38, b.d + 0.14), roofMat);
-        parapet.position.y = b.h + 0.19;
-        bGroup.add(parapet);
-        if (bIdx % 3 === 0) {
-          const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.52, 1.05), acMat);
-          hvac.position.set(b.w * 0.2, b.h + 0.62, -b.d * 0.15);
-          bGroup.add(hvac);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), wallMat);
+        body.position.y = b.h / 2;
+        body.castShadow = true;
+        body.receiveShadow = true;
+
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.18, 0.44, b.d + 0.18), stoneTrimMat);
+        plinth.position.y = 0.22;
+        plinth.receiveShadow = true;
+
+        const beltY = Math.min(2.75, b.h * 0.42);
+        const beltCourse = new THREE.Mesh(
+          new THREE.BoxGeometry(b.w + 0.2, 0.16, b.d + 0.2),
+          b.archStyle === 'retro_diner' ? acMat : stoneTrimMat
+        );
+        beltCourse.position.y = beltY;
+
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.34, 0.24, b.d + 0.34), stoneTrimMat);
+        cornice.position.y = b.h - 0.1;
+
+        const roofMat = new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.88 });
+        bGroup.add(body, plinth, beltCourse, cornice);
+
+        // Archetype-Varied Upper Silhouettes & Roof Crowns (No identical flat box copy-paste!)
+        if (b.archStyle === 'duplex_porch' || b.archStyle === 'apothecary_gable') {
+          // Pitched gabled roof prism + brick chimney
+          const gableH = 1.45;
+          const slopeA = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
+          slopeA.position.set(0, b.h + gableH * 0.46, -b.d * 0.24);
+          slopeA.rotation.x = 0.46;
+          const slopeB = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
+          slopeB.position.set(0, b.h + gableH * 0.46, b.d * 0.24);
+          slopeB.rotation.x = -0.46;
+          const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.32, 0.2, 0.24), trimMat);
+          ridgeBeam.position.set(0, b.h + gableH * 0.88, 0);
+          const gableWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, gableH * 0.68, b.d * 0.52), wallMat);
+          gableWall.position.set(0, b.h + gableH * 0.34, 0);
+          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.5, 0.58), stoneTrimMat);
+          chimney.position.set(-b.w * 0.28, b.h + 1.05, -b.d * 0.18);
+          bGroup.add(gableWall, slopeA, slopeB, ridgeBeam, chimney);
+        } else if (b.archStyle === 'cinema_marquee' || b.archStyle === 'club_marquee') {
+          // Stepped Art-Deco crown parapet + side wing coping
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.46, b.d + 0.14), roofMat);
+          parapet.position.y = b.h + 0.23;
+          const centerCrown = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.52, 1.25, b.d * 0.55), wallMat);
+          centerCrown.position.y = b.h + 0.62;
+          const crownCap = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.55, 0.2, b.d * 0.58), stoneTrimMat);
+          crownCap.position.y = b.h + 1.28;
+          bGroup.add(parapet, centerCrown, crownCap);
+        } else if (b.archStyle === 'tenement_fire_escape' || b.archStyle === 'brownstone_stoop') {
+          // Raised parapet wall + rooftop stairwell bulkhead
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.16, 0.48, b.d + 0.16), roofMat);
+          parapet.position.y = b.h + 0.24;
+          const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 2.2), wallMat);
+          bulkhead.position.set(-b.w * 0.2, b.h + 0.72, -b.d * 0.14);
+          const bulkheadCap = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.16, 2.4), trimMat);
+          bulkheadCap.position.set(-b.w * 0.2, b.h + 1.44, -b.d * 0.14);
+          bGroup.add(parapet, bulkhead, bulkheadCap);
+        } else if (b.archStyle === 'industrial_sawtooth' || b.archStyle === 'garage_bay') {
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.26, b.d + 0.14), roofMat);
+          deck.position.y = b.h + 0.13;
+          bGroup.add(deck);
+        } else if (b.archStyle === 'bunker_concrete') {
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.18, 0.44, b.d + 0.18), trimMat);
+          parapet.position.y = b.h + 0.22;
+          const mechBox = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.46, 0.95, b.d * 0.5), acMat);
+          mechBox.position.set(b.w * 0.14, b.h + 0.72, -b.d * 0.1);
+          bGroup.add(parapet, mechBox);
+        } else {
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.38, b.d + 0.14), roofMat);
+          parapet.position.y = b.h + 0.19;
+          bGroup.add(parapet);
+          if (bIdx % 3 === 0) {
+            const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.52, 1.05), acMat);
+            hvac.position.set(b.w * 0.2, b.h + 0.62, -b.d * 0.15);
+            bGroup.add(hvac);
+          }
         }
       }
 
@@ -1165,6 +1330,9 @@ export class WorldEngine {
       this.cityGroup.add(bGroup);
       this.cityInteractables.push(bGroup);
     });
+
+    // 3a. Walkable Exterior Steel Stairs, 2F Balconies & 3F Rooftop Terrace
+    this.buildElevatedStairsAndBalconies(ironMat, stoneTrimMat);
 
     // 3c. Detailed Multi-Part Parked Street Vehicles + Cruising Ambient Traffic Cars
     const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
@@ -1348,7 +1516,7 @@ export class WorldEngine {
       [-37.0, -13.5, Math.PI / 2],
       [28.7, -12.6, 0],
       [45.2, 5.8, Math.PI / 2],
-      [-9.2, 29.5, 0],
+      [-9.5, 29.2, 0],
     ];
     for (const [dx, dz, rot] of dumpsters) {
       const dg = new THREE.Group();
@@ -1364,12 +1532,12 @@ export class WorldEngine {
     }
 
     const hydrants: Array<[number, number]> = [
-      [-17.9, 4.6],
-      [-10.1, 4.6],
-      [10.1, 4.6],
-      [17.9, 4.6],
-      [-17.9, -4.6],
-      [17.9, -4.6],
+      [-21.2, 4.55],
+      [-7.8, 4.55],
+      [7.8, 4.55],
+      [21.2, 4.55],
+      [-21.2, -4.55],
+      [21.2, -4.55],
     ];
     for (const [hx, hz] of hydrants) {
       const hg = new THREE.Group();
@@ -1384,13 +1552,13 @@ export class WorldEngine {
       this.cityGroup.add(hg);
     }
 
-    // Newspaper dispenser boxes on corners
+    // Newspaper dispenser boxes cleanly placed away from crosswalks & trees
     const newsColors = ['#dc2626', '#2563eb', '#eab308'];
     const newsSpots: Array<[number, number, number]> = [
-      [-18.8, 5.1, 0],
-      [-9.5, -5.1, Math.PI],
-      [18.8, -5.1, Math.PI],
-      [9.5, 5.1, 0],
+      [-18.8, 6.2, 0],
+      [-9.2, -6.2, Math.PI],
+      [18.8, -6.2, Math.PI],
+      [9.2, 6.2, 0],
     ];
     newsSpots.forEach(([nx, nz, nrot], idx) => {
       const box = new THREE.Mesh(
@@ -1402,14 +1570,14 @@ export class WorldEngine {
       this.cityGroup.add(box);
     });
 
-    // Sidewalk trees in iron grates
+    // Sidewalk trees in iron grates (spaced cleanly away from utility poles, hydrants & subways)
     for (const [tx, tz] of [
-      [-26.2, 4.8],
-      [-6.5, 4.8],
-      [6.5, -4.8],
-      [27.5, -4.8],
-      [-18.2, -26.0],
-      [18.2, 26.0],
+      [-26.2, 5.2],
+      [-0.8, 5.2],
+      [0.8, -5.2],
+      [27.5, -5.2],
+      [-17.6, -24.5],
+      [17.6, 24.5],
     ]) {
       const grate = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.04, 1.15), grateMat);
       grate.position.set(tx, 0.11, tz);
@@ -1422,16 +1590,16 @@ export class WorldEngine {
       this.cityGroup.add(grate, trunk, crown);
     }
 
-    // Utility poles & overhead wires along back blocks
+    // Utility poles & overhead wires along outer blocks (zero overlaps with trees or hydrants)
     const uPoleSpots: Array<[number, number]> = [
-      [-45, 4.6],
-      [-28, 4.6],
-      [-45, -4.6],
-      [-28, -4.6],
-      [28, 4.6],
-      [45, 4.6],
-      [28, -4.6],
-      [45, -4.6],
+      [-46.2, 4.55],
+      [-29.2, 4.55],
+      [-46.2, -4.55],
+      [-29.2, -4.55],
+      [29.2, 4.55],
+      [46.2, 4.55],
+      [29.2, -4.55],
+      [46.2, -4.55],
     ];
     const wireMat = new THREE.LineBasicMaterial({ color: '#1e293b' });
     for (const [ux, uz] of uPoleSpots) {
@@ -1442,10 +1610,10 @@ export class WorldEngine {
       this.cityGroup.add(pole, xBar);
     }
     for (const wirePair of [
-      [new THREE.Vector3(-45, 5.8, 4.6), new THREE.Vector3(-28, 5.8, 4.6)],
-      [new THREE.Vector3(-45, 5.8, -4.6), new THREE.Vector3(-28, 5.8, -4.6)],
-      [new THREE.Vector3(28, 5.8, 4.6), new THREE.Vector3(45, 5.8, 4.6)],
-      [new THREE.Vector3(28, 5.8, -4.6), new THREE.Vector3(45, 5.8, -4.6)],
+      [new THREE.Vector3(-46.2, 5.8, 4.55), new THREE.Vector3(-29.2, 5.8, 4.55)],
+      [new THREE.Vector3(-46.2, 5.8, -4.55), new THREE.Vector3(-29.2, 5.8, -4.55)],
+      [new THREE.Vector3(29.2, 5.8, 4.55), new THREE.Vector3(46.2, 5.8, 4.55)],
+      [new THREE.Vector3(29.2, 5.8, -4.55), new THREE.Vector3(46.2, 5.8, -4.55)],
     ]) {
       const wGeo = new THREE.BufferGeometry().setFromPoints(wirePair);
       this.cityGroup.add(new THREE.Line(wGeo, wireMat));
@@ -1467,7 +1635,7 @@ export class WorldEngine {
       this.cityGroup.add(c1, c2);
     }
 
-    // 4. Crossroads Streetlights + Animated 3-Color Traffic Signals at (-14,0) & (+14,0)
+    // 4. Crossroads Streetlights (shifted clear of signal masts & hydrants) + Traffic Signals
     const poleMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.7, roughness: 0.35 });
     const lampConeMat = new THREE.MeshBasicMaterial({
       color: '#fbbf24',
@@ -1488,14 +1656,14 @@ export class WorldEngine {
     });
 
     const lampSpots: Array<[number, number, number]> = [
-      [-17.9, 4.5, 1],
-      [-10.1, 4.5, -1],
-      [-17.9, -4.5, 1],
-      [-10.1, -4.5, -1],
-      [10.1, 4.5, 1],
-      [17.9, 4.5, -1],
-      [10.1, -4.5, 1],
-      [17.9, -4.5, -1],
+      [-17.9, 9.2, 1],
+      [-10.1, 9.2, -1],
+      [-17.9, -9.2, 1],
+      [-10.1, -9.2, -1],
+      [10.1, 9.2, 1],
+      [17.9, 9.2, -1],
+      [10.1, -9.2, 1],
+      [17.9, -9.2, -1],
     ];
     for (const [lx, lz, armDir] of lampSpots) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.3, 8), poleMat);
@@ -1559,31 +1727,33 @@ export class WorldEngine {
       this.cityGroup.add(sigMast, sigArm, nsHousing, ewMast, ewArm, ewHousing);
     }
 
-    // 5. Facility Entrance Portals (all 4 sites independently enterable or leasable!)
+    // 5. All 12 Facility Entrance Portals (Ground, Sunken Subway & Stacked 2F/3F)
     const portalHitMat = new THREE.MeshBasicMaterial({ visible: false });
     Object.values(FACILITY_PORTALS).forEach((portal) => {
       const pGroup = new THREE.Group();
-      pGroup.position.set(portal.x, 0, portal.z);
+      pGroup.position.set(portal.x, portal.y, portal.z);
       pGroup.rotation.y = portal.facing;
       pGroup.userData.interact = {
         type: 'enter_facility',
-        id: portal.tierId,
+        id: portal.propertyId,
         x: portal.x,
         z: portal.z,
+        y: portal.y,
         reach: 2.5,
         tierId: portal.tierId,
+        propertyId: portal.propertyId,
       } as InteractMeta;
 
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.55, 0.85, 16),
         new THREE.MeshBasicMaterial({
-          color: '#22c55e',
+          color: '#f59e0b',
           side: THREE.DoubleSide,
         })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.12;
-      this.facilityPortalsMeshes.set(portal.tierId, ring);
+      ring.position.y = 0.05;
+      this.facilityPortalsMeshes.set(portal.propertyId, ring);
 
       const arch = new THREE.Mesh(
         new THREE.BoxGeometry(1.4, 2.2, 0.28),
@@ -1597,10 +1767,10 @@ export class WorldEngine {
       );
       doorwayPanel.position.set(0, 0.94, -0.26);
 
-      const neonMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
+      const neonMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
       const doorGlow = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.14, 0.09), neonMat);
       doorGlow.position.set(0, 2.04, -0.22);
-      this.facilityPortalNeonMeshes.set(portal.tierId, doorGlow);
+      this.facilityPortalNeonMeshes.set(portal.propertyId, doorGlow);
 
       const hitBox = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.2, 1.35), portalHitMat);
       hitBox.position.set(0, 1.1, -0.15);
@@ -1750,6 +1920,8 @@ export class WorldEngine {
         x: start.x,
         z: start.z,
         yaw: 0,
+        walkPhase: idx * 1.15,
+        rig: copRig,
         mesh: copGroup,
         coneMat,
         bribed: false,
@@ -2262,26 +2434,197 @@ export class WorldEngine {
     }
   }
 
+  private buildSubwayStationGeometry(
+    sub: SubwayStationDef,
+    floorMat: THREE.Material,
+    wallMat: THREE.Material,
+    trimMat: THREE.Material,
+    ironMat: THREE.Material
+  ) {
+    const sg = new THREE.Group();
+    const hw = sub.w / 2;
+    const hd = sub.d / 2;
+    const depthH = 0.35 - sub.floorY;
+
+    // Sunken concourse pit floor + lower tiled side & back walls
+    const pitFloor = new THREE.Mesh(new THREE.BoxGeometry(sub.w + 0.3, 0.16, sub.d + 0.3), floorMat);
+    pitFloor.position.set(sub.x, sub.floorY - 0.08, sub.z);
+    pitFloor.receiveShadow = true;
+    sg.add(pitFloor);
+
+    const wallCenterY = sub.floorY + depthH / 2;
+    for (const side of [-1, 1]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, depthH, sub.d + 0.24), wallMat);
+      sideWall.position.set(sub.x + side * (hw + 0.12), wallCenterY, sub.z);
+      const curbTop = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, sub.d + 0.32), trimMat);
+      curbTop.position.set(sub.x + side * (hw + 0.12), 0.35, sub.z);
+      const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, sub.d + 0.2), ironMat);
+      railTop.position.set(sub.x + side * (hw + 0.12), 1.02, sub.z);
+      sg.add(sideWall, curbTop, railTop);
+      for (let pz = -hd + 0.2; pz <= hd - 0.1; pz += 1.45) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.08), ironMat);
+        post.position.set(sub.x + side * (hw + 0.12), 0.68, sub.z + pz);
+        sg.add(post);
+      }
+    }
+
+    const backZ = sub.descendDir === 'south' ? sub.z + hd + 0.12 : sub.z - hd - 0.12;
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(sub.w + 0.48, depthH, 0.24), wallMat);
+    backWall.position.set(sub.x, wallCenterY, backZ);
+    const backCap = new THREE.Mesh(new THREE.BoxGeometry(sub.w + 0.56, 0.12, 0.32), trimMat);
+    backCap.position.set(sub.x, 0.35, backZ);
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(sub.w + 0.36, 0.06, 0.08), ironMat);
+    backRail.position.set(sub.x, 1.02, backZ);
+    sg.add(backWall, backCap, backRail);
+
+    // Illuminated Subway Entrance Gantry Arch & Signboard at stair head
+    const headZ = sub.descendDir === 'south' ? sub.z - hd + 0.12 : sub.z + hd - 0.12;
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.75, 0.24), ironMat);
+      pillar.position.set(sub.x + side * (hw + 0.12), 1.45, headZ);
+      sg.add(pillar);
+    }
+    const headerSign = this.createSignMesh(
+      sub.label,
+      sub.sublabel,
+      sub.w + 0.55,
+      0.72,
+      '#0f172a',
+      '#f8fafc',
+      sub.accentColor
+    );
+    headerSign.position.set(sub.x, 2.65, headZ);
+    headerSign.rotation.y = sub.descendDir === 'south' ? Math.PI : 0;
+    const lampStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(sub.w * 0.72, 0.08, 0.12),
+      new THREE.MeshBasicMaterial({ color: sub.accentColor })
+    );
+    lampStrip.position.set(sub.x, 0.05, sub.z + (sub.descendDir === 'south' ? hd * 0.45 : -hd * 0.45));
+    sg.add(headerSign, lampStrip);
+
+    // 10 Descending Stair Treads
+    const stairLen = sub.d * 0.66;
+    const steps = 10;
+    const stepLen = stairLen / steps;
+    const totalDrop = 0.08 - sub.floorY;
+    const stepH = totalDrop / steps;
+    for (let s = 0; s < steps; s++) {
+      const tMid = (s + 0.5) / steps;
+      const sy = 0.08 - totalDrop * tMid;
+      const sz =
+        sub.descendDir === 'south'
+          ? sub.z - hd + stairLen * tMid
+          : sub.z + hd - stairLen * tMid;
+      const tread = new THREE.Mesh(
+        new THREE.BoxGeometry(sub.w - 0.16, stepH + 0.08, stepLen + 0.04),
+        trimMat
+      );
+      tread.position.set(sub.x, sy - stepH * 0.25, sz);
+      tread.receiveShadow = true;
+      sg.add(tread);
+    }
+
+    this.cityGroup.add(sg);
+  }
+
+  private buildElevatedStairsAndBalconies(ironMat: THREE.Material, deckMat: THREE.Material) {
+    const railAccentMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.5 });
+    for (const surf of ELEVATED_DECK_SURFACES) {
+      const sw = surf.maxX - surf.minX;
+      const sd = surf.maxZ - surf.minZ;
+      const cx = (surf.minX + surf.maxX) / 2;
+      const cz = (surf.minZ + surf.maxZ) / 2;
+
+      if (surf.rampAxis && surf.rampStartY !== undefined && surf.rampEndY !== undefined) {
+        const steps = 12;
+        const startY = surf.rampStartY;
+        const endY = surf.rampEndY;
+        for (let i = 0; i < steps; i++) {
+          const t = (i + 0.5) / steps;
+          const stepY = startY + (endY - startY) * t;
+          if (surf.rampAxis === 'x') {
+            const stepX = surf.minX + sw * t;
+            const tread = new THREE.Mesh(
+              new THREE.BoxGeometry(sw / steps + 0.04, 0.12, sd - 0.1),
+              ironMat
+            );
+            tread.position.set(stepX, stepY - 0.06, cz);
+            tread.castShadow = true;
+            tread.receiveShadow = true;
+            this.cityGroup.add(tread);
+          } else {
+            const stepZ = surf.minZ + sd * t;
+            const tread = new THREE.Mesh(
+              new THREE.BoxGeometry(sw - 0.1, 0.12, sd / steps + 0.04),
+              ironMat
+            );
+            tread.position.set(cx, stepY - 0.06, stepZ);
+            tread.castShadow = true;
+            tread.receiveShadow = true;
+            this.cityGroup.add(tread);
+          }
+        }
+        // Angled outer handrail stringer
+        const span = surf.rampAxis === 'x' ? sw : sd;
+        const rise = endY - startY;
+        const slopeLen = Math.hypot(span, rise);
+        const angle = Math.atan2(rise, span);
+        const midY = (startY + endY) / 2 + 0.85;
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            surf.rampAxis === 'x' ? slopeLen : 0.06,
+            0.06,
+            surf.rampAxis === 'z' ? slopeLen : 0.06
+          ),
+          railAccentMat
+        );
+        if (surf.rampAxis === 'x') {
+          rail.position.set(cx, midY, surf.maxZ - 0.08);
+          rail.rotation.z = angle;
+        } else {
+          rail.position.set(surf.minX + 0.08, midY, cz);
+          rail.rotation.x = -angle;
+        }
+        this.cityGroup.add(rail);
+      } else {
+        // Elevated Balcony / Terrace Slab + Support Struts + Guardrail
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.18, sd), deckMat);
+        slab.position.set(cx, surf.y - 0.09, cz);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        this.cityGroup.add(slab);
+
+        for (const px of [surf.minX + 0.2, surf.maxX - 0.2]) {
+          for (const pz of [surf.minZ + 0.2, surf.maxZ - 0.2]) {
+            const colH = surf.y > 4 ? 2.9 : surf.y - 0.1;
+            const colY = surf.y > 4 ? surf.y - colH / 2 : colH / 2 + 0.08;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, colH, 0.14), ironMat);
+            post.position.set(px, colY, pz);
+            this.cityGroup.add(post);
+          }
+        }
+
+        // Guardrail along exposed edge
+        const railBar = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.07, 0.07), railAccentMat);
+        railBar.position.set(cx, surf.y + 0.88, surf.maxZ - 0.06);
+        this.cityGroup.add(railBar);
+      }
+    }
+  }
+
   private buildCityCitizens() {
     this.clearGroup(this.cityCitizensGroup);
     this.citizenRuntimes = [];
+    this.citizenRigs.forEach((r) => r.dispose());
+    this.citizenRigs = [];
     this.citizenSharedGeos.forEach((g) => g.dispose());
     this.citizenSharedGeos = [];
     this.citizenCreatedMats.forEach((m) => m.dispose());
     this.citizenCreatedMats = [];
 
-    const torsoGeo = new THREE.BoxGeometry(0.42, 0.56, 0.24);
-    const headGeo = new THREE.BoxGeometry(0.28, 0.28, 0.26);
-    const hairGeo = new THREE.BoxGeometry(0.3, 0.1, 0.28);
-    const hatGeo = new THREE.BoxGeometry(0.31, 0.11, 0.34);
-    const legGeo = new THREE.BoxGeometry(0.15, 0.46, 0.16);
-    legGeo.translate(0, -0.23, 0);
-    const armGeo = new THREE.BoxGeometry(0.13, 0.44, 0.14);
-    armGeo.translate(0, -0.22, 0);
     const shadowGeo = new THREE.PlaneGeometry(0.68, 0.68);
     shadowGeo.rotateX(-Math.PI / 2);
-
-    this.citizenSharedGeos.push(torsoGeo, headGeo, hairGeo, hatGeo, legGeo, armGeo, shadowGeo);
+    this.citizenSharedGeos.push(shadowGeo);
 
     const shadowMat = new THREE.MeshBasicMaterial({
       map: this.textures.contactShadow,
@@ -2294,42 +2637,28 @@ export class WorldEngine {
     const initialDayProgress = this.latestState?.dayProgress ?? 0;
 
     INITIAL_CITIZENS.forEach((cit, idx) => {
-      const g = new THREE.Group();
-      const skinMat = new THREE.MeshStandardMaterial({ color: cit.skinTone, roughness: 0.75 });
-      const shirtMat = new THREE.MeshStandardMaterial({ color: cit.shirtColor, roughness: 0.72 });
-      const pantsMat = new THREE.MeshStandardMaterial({ color: cit.pantsColor, roughness: 0.85 });
-      const hairMat = new THREE.MeshStandardMaterial({ color: cit.hairColor, roughness: 0.82 });
-      this.citizenCreatedMats.push(skinMat, shirtMat, pantsMat, hairMat);
+      const rig = buildCharacterRig(
+        {
+          skinTone: cit.skinTone,
+          hairOrHat: cit.hairOrHat || (cit.hasHat ? 'cap' : 'short_hair'),
+          hairColor: cit.hairColor,
+          eyeStyle: cit.eyeStyle || 'focused',
+          facialHair: cit.facialHair || 'none',
+          glasses: cit.glasses || 'none',
+          outfitColor: cit.shirtColor,
+          accessory: cit.accessory || 'none',
+        },
+        {
+          withBackpack: false,
+          withLocatorRing: false,
+          pantsColor: cit.pantsColor,
+        }
+      );
+      this.citizenRigs.push(rig);
 
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.position.y = 0.02;
-
-      const leftLeg = new THREE.Mesh(legGeo, pantsMat);
-      leftLeg.position.set(-0.1, 0.46, 0);
-      leftLeg.castShadow = true;
-
-      const rightLeg = new THREE.Mesh(legGeo, pantsMat);
-      rightLeg.position.set(0.1, 0.46, 0);
-      rightLeg.castShadow = true;
-
-      const torso = new THREE.Mesh(torsoGeo, shirtMat);
-      torso.position.y = 0.74;
-      torso.castShadow = true;
-
-      const leftArm = new THREE.Mesh(armGeo, shirtMat);
-      leftArm.position.set(-0.28, 0.96, 0);
-
-      const rightArm = new THREE.Mesh(armGeo, shirtMat);
-      rightArm.position.set(0.28, 0.96, 0);
-
-      const head = new THREE.Mesh(headGeo, skinMat);
-      head.position.y = 1.18;
-      head.castShadow = true;
-
-      const cap = new THREE.Mesh(cit.hasHat ? hatGeo : hairGeo, hairMat);
-      cap.position.set(0, 1.35, cit.hasHat ? 0.03 : 0);
-
-      g.add(shadow, leftLeg, rightLeg, torso, leftArm, rightArm, head, cap);
+      rig.group.add(shadow);
 
       const homeNodeId = RESIDENTIAL_DOOR_NODES[cit.homeBuildingId];
       const homeNode = CITY_SIDEWALK_NODES[homeNodeId] || { x: -24.5, z: 5.8 };
@@ -2361,20 +2690,17 @@ export class WorldEngine {
         }
       }
 
-      g.position.set(startX, 0.09, startZ);
-      g.visible = activity !== 'at_home';
-      this.cityCitizensGroup.add(g);
+      rig.group.position.set(startX, 0.09, startZ);
+      rig.group.visible = activity !== 'at_home';
+      this.cityCitizensGroup.add(rig.group);
 
       this.citizenRuntimes.push({
         id: cit.id,
         homeBuildingId: cit.homeBuildingId,
         shift: cit.shift,
         favoriteBusinesses: cit.favoriteBusinesses,
-        group: g,
-        leftLeg,
-        rightLeg,
-        leftArm,
-        rightArm,
+        group: rig.group,
+        rig,
         x: startX,
         z: startZ,
         yaw: 0,
@@ -2441,10 +2767,11 @@ export class WorldEngine {
       if (rt.activity === 'shopping') {
         rt.group.visible = true;
         rt.waitTimer -= stepDt;
-        rt.leftLeg.rotation.x = THREE.MathUtils.damp(rt.leftLeg.rotation.x, 0, 10, dt);
-        rt.rightLeg.rotation.x = THREE.MathUtils.damp(rt.rightLeg.rotation.x, 0, 10, dt);
-        rt.leftArm.rotation.x = THREE.MathUtils.damp(rt.leftArm.rotation.x, 0, 10, dt);
-        rt.rightArm.rotation.x = THREE.MathUtils.damp(rt.rightArm.rotation.x, 0, 10, dt);
+        rt.rig.leftLeg.rotation.x = THREE.MathUtils.damp(rt.rig.leftLeg.rotation.x, 0, 10, dt);
+        rt.rig.rightLeg.rotation.x = THREE.MathUtils.damp(rt.rig.rightLeg.rotation.x, 0, 10, dt);
+        rt.rig.leftArm.rotation.x = THREE.MathUtils.damp(rt.rig.leftArm.rotation.x, 0, 10, dt);
+        rt.rig.rightArm.rotation.x = THREE.MathUtils.damp(rt.rig.rightArm.rotation.x, 0, 10, dt);
+        rt.group.position.set(rt.x, 0.09, rt.z);
 
         if (rt.waitTimer <= 0) {
           const curShopId = rt.targetBusinessId;
@@ -2504,12 +2831,13 @@ export class WorldEngine {
 
         rt.walkPhase += dt * 7.8;
         const swing = Math.sin(rt.walkPhase) * 0.45;
-        rt.leftLeg.rotation.x = swing;
-        rt.rightLeg.rotation.x = -swing;
-        rt.leftArm.rotation.x = -swing * 0.65;
-        rt.rightArm.rotation.x = swing * 0.65;
+        rt.rig.leftLeg.rotation.x = swing;
+        rt.rig.rightLeg.rotation.x = -swing;
+        rt.rig.leftArm.rotation.x = -swing * 0.65;
+        rt.rig.rightArm.rotation.x = swing * 0.65;
 
-        rt.group.position.set(rt.x, 0.09, rt.z);
+        const strideBob = Math.abs(Math.sin(rt.walkPhase)) * 0.025;
+        rt.group.position.set(rt.x, 0.09 + strideBob, rt.z);
         rt.group.rotation.y = rt.yaw;
       }
     }
@@ -2642,10 +2970,11 @@ export class WorldEngine {
     signMesh.position.set(0, signY, faceHalfDepth + 0.08);
     frontGroup.add(signMesh);
 
-    // Upper-story Real 3D Recessed Window Grid (skipping signboard overlap zone)
+    // Upper-story Real 3D Recessed Window Grid (skipping signboard overlap zone & open 3F terrace on modern_office)
     const winCols = faceSpan >= 10 ? 4 : faceSpan >= 6.8 ? 3 : 2;
     const colSpacing = (faceSpan - 1.5) / Math.max(1, winCols - 1);
-    for (let wy = 4.25; wy <= b.h - 1.05; wy += 2.05) {
+    const maxWinY = b.archStyle === 'modern_office' ? 6.0 : b.h - 1.05;
+    for (let wy = 4.25; wy <= maxWinY; wy += 2.05) {
       for (let c = 0; c < winCols; c++) {
         const wx = -((winCols - 1) * colSpacing) / 2 + c * colSpacing;
         if (Math.abs(wy - signY) < 0.85 && Math.abs(wx) < signW * 0.55) continue;
@@ -2891,6 +3220,21 @@ export class WorldEngine {
         canopy.position.set(-1.35, 2.35, faceHalfDepth + 0.42);
         addRecessedDoor(-1.35, 1.05, 2.15);
         frontGroup.add(canopy);
+        break;
+      }
+      case 'modern_office': {
+        const lobbyWin = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.78, 0.1), glassMat);
+        lobbyWin.position.set(-1.6, 1.26, faceHalfDepth + 0.05);
+        const steelCanopy = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.16, 0.92), trimMat);
+        steelCanopy.position.set(1.4, 2.42, faceHalfDepth + 0.42);
+        addRecessedDoor(1.6, 1.2, 2.2);
+        for (const wy of [7.6, 9.6]) {
+          if (wy > b.h - 0.8) continue;
+          for (const wx of [-3.4, -1.6, 0.2]) {
+            addRecessedWindow(frontGroup, wx, wy, faceHalfDepth + 0.02, 1.1, 1.24, 0);
+          }
+        }
+        frontGroup.add(lobbyWin, steelCanopy);
         break;
       }
     }
@@ -3675,8 +4019,8 @@ export class WorldEngine {
         [17.9, 16.5, -1],
       ];
       const tier2Lamps: Array<[number, number, number]> = [
-        [-38.5, -4.6, 1],
-        [38.5, 4.6, -1],
+        [-37.8, -4.55, 1],
+        [37.8, 4.55, -1],
         [-10.1, 18.5, -1],
         [10.1, -18.5, 1],
       ];
@@ -3707,7 +4051,7 @@ export class WorldEngine {
       }
     }
 
-    // 4. Infrastructure Upgrade: Repaved Bike Lanes OR Unbuilt Slum Pothole Patches
+    // 4. Infrastructure Upgrade: Repaved Bike Lanes (Zero pothole discs!)
     if (repavedLvl > 0) {
       const bikeLineMat = new THREE.MeshBasicMaterial({
         color: repavedLvl >= 3 ? '#10b981' : '#38bdf8',
@@ -3737,27 +4081,6 @@ export class WorldEngine {
           }
         }
       }
-    } else {
-      // Unbuilt slum road potholes & cracked gravel patches
-      const potholeMat = new THREE.MeshBasicMaterial({
-        color: '#0b0d11',
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      });
-      const potholes: Array<[number, number, number]> = [
-        [-25.5, 1.4, 1.3],
-        [-36.2, -1.5, 1.5],
-        [-3.2, -1.6, 1.2],
-        [24.4, 1.3, 1.4],
-        [-12.6, -15.5, 1.3],
-        [15.4, 17.2, 1.5],
-      ];
-      for (const [px, pz, r] of potholes) {
-        const hole = new THREE.Mesh(new THREE.CircleGeometry(r * 0.55, 9), potholeMat);
-        hole.rotation.x = -Math.PI / 2;
-        hole.position.set(px, 0.025, pz);
-        this.cityCivicGroup.add(hole);
-      }
     }
 
     // 5. Infrastructure Upgrade: Smart Transit Shelters (2 -> 4 -> 6 stops)
@@ -3782,8 +4105,8 @@ export class WorldEngine {
           : []),
         ...(transitLvl >= 3
           ? ([
-              [-35.5, 4.6, Math.PI],
-              [35.5, -4.6, 0],
+              [-35.6, 5.1, Math.PI],
+              [35.6, -5.1, 0],
             ] as Array<[number, number, number]>)
           : []),
       ];
@@ -3964,10 +4287,12 @@ export class WorldEngine {
     this.interiorInteractables = [];
     this.growLightRigFade = null;
 
-    const siteId = state.activeSiteId || state.facilityTier;
-    const tier = FACILITY_TIERS[siteId];
-    const w = tier.roomWidth + 2;
-    const d = tier.roomDepth + 2;
+    const siteKey = state.activeSiteId || state.facilityTier;
+    const propDef = getGrowPropertyDef(siteKey);
+    const tierId = propDef.tierId;
+    const propKind = propDef.kind;
+    const w = propDef.roomWidth + 2;
+    const d = propDef.roomDepth + 2;
     const h = 3.9;
 
     this.interiorBounds = {
@@ -3977,13 +4302,19 @@ export class WorldEngine {
       maxZ: d / 2 - 0.4,
     };
 
-    // Floor & Tier-Specific Ceiling
+    const isStacked = propKind === 'stacked_2f' || propKind === 'stacked_3f';
+    const isSubway = propKind === 'subway';
+
+    // Floor & Property-Specific Ceiling
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(w, 0.2, d),
       new THREE.MeshStandardMaterial({
-        map: siteId === 'studio' ? this.textures.venueWoodFloor : this.textures.concreteFloor,
-        color: siteId === 'bunker' ? '#cbd5e1' : '#ffffff',
-        roughness: siteId === 'studio' ? 0.68 : 0.88,
+        map:
+          isStacked || tierId === 'studio'
+            ? this.textures.venueWoodFloor
+            : this.textures.concreteFloor,
+        color: isSubway ? '#94a3b8' : tierId === 'bunker' ? '#cbd5e1' : '#ffffff',
+        roughness: isStacked || tierId === 'studio' ? 0.68 : 0.88,
       })
     );
     floor.position.set(0, -0.1, 0);
@@ -3993,8 +4324,8 @@ export class WorldEngine {
     const ceiling = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.25, 0.2, d + 0.25),
       new THREE.MeshStandardMaterial({
-        map: siteId === 'studio' ? this.textures.cofferedCeiling : this.textures.concreteFloor,
-        color: siteId === 'studio' ? '#94a3b8' : '#262d38',
+        map: isStacked || tierId === 'studio' ? this.textures.cofferedCeiling : this.textures.concreteFloor,
+        color: isStacked || tierId === 'studio' ? '#94a3b8' : '#262d38',
         roughness: 0.9,
       })
     );
@@ -4005,14 +4336,16 @@ export class WorldEngine {
     const wallMat = new THREE.MeshStandardMaterial({
       map: state.upgrades.mylarWalls
         ? this.textures.mylarWall
-        : siteId === 'studio'
+        : isStacked || tierId === 'studio'
         ? this.textures.interiorPlaster
         : this.textures.cinderWall,
       color: state.upgrades.mylarWalls
         ? '#ffffff'
-        : siteId === 'studio'
+        : isSubway
         ? '#cbd5e1'
-        : siteId === 'bunker'
+        : isStacked || tierId === 'studio'
+        ? '#cbd5e1'
+        : tierId === 'bunker'
         ? '#94a3b8'
         : '#ffffff',
       roughness: state.upgrades.mylarWalls ? 0.34 : 0.85,
@@ -4068,9 +4401,48 @@ export class WorldEngine {
     breakerLed.position.set(w / 2 - 0.21, 1.65, -d * 0.22);
     this.interiorDynamicGroup.add(pipeBack, breakerBox, breakerLed);
 
-    // Tier-Specific Structural Details
-    if (siteId === 'basement') {
-      // Exposed timber ceiling joists + corner wooden staircase bulkhead
+    // Property Kind & Tier Structural Details
+    if (isSubway) {
+      // Subway Vault Tunnel Ribs, Tiled Wainscot Band & Safety Stripe
+      const tileBandMat = new THREE.MeshStandardMaterial({
+        map: this.textures.glazedStorefrontTile,
+        color: '#94a3b8',
+        roughness: 0.5,
+      });
+      const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(w - 0.25, 1.45, 0.04), tileBandMat);
+      wainscotBack.position.set(0, 0.72, -d / 2 + 0.14);
+      this.interiorDynamicGroup.add(wainscotBack);
+      for (let rx = -w * 0.34; rx <= w * 0.34; rx += w * 0.34) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.28, h, 0.24), trimDarkMat);
+        rib.position.set(rx, h / 2, -d / 2 + 0.16);
+        const archBeam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, d - 0.2), conduitMat);
+        archBeam.position.set(rx, h - 0.12, 0);
+        this.interiorDynamicGroup.add(rib, archBeam);
+      }
+      const platformStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(w - 1.2, 0.02, 0.14),
+        new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.7 })
+      );
+      platformStripe.position.set(0, 0.015, d / 2 - 1.05);
+      this.interiorDynamicGroup.add(platformStripe);
+    } else if (isStacked) {
+      // Loft / High-Rise Windows overlooking skyline + Steel Ceiling Beams
+      for (const wx of [-w * 0.26, 0, w * 0.26]) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.45, 0.08), trimDarkMat);
+        frame.position.set(wx, 2.08, -d / 2 + 0.14);
+        const pane = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.44, 1.3),
+          new THREE.MeshStandardMaterial({
+            map: this.textures.windowPaneDay,
+            emissive: propKind === 'stacked_3f' ? '#0ea5e9' : '#fde68a',
+            emissiveIntensity: 0.25,
+            roughness: 0.3,
+          })
+        );
+        pane.position.set(wx, 2.08, -d / 2 + 0.19);
+        this.interiorDynamicGroup.add(frame, pane);
+      }
+    } else if (tierId === 'basement') {
       for (let jz = -d / 2 + 1.2; jz <= d / 2 - 1.2; jz += 1.8) {
         const joist = new THREE.Mesh(new THREE.BoxGeometry(w - 0.3, 0.18, 0.14), timberMat);
         joist.position.set(0, h - 0.09, jz);
@@ -4079,8 +4451,7 @@ export class WorldEngine {
       const stairFrame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 1.4), timberMat);
       stairFrame.position.set(-w / 2 + 0.72, 2.95, d / 2 - 0.85);
       this.interiorDynamicGroup.add(stairFrame);
-    } else if (siteId === 'studio') {
-      // Framed blackout window panels on North wall
+    } else if (tierId === 'studio') {
       for (const wx of [-w * 0.24, w * 0.24]) {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.08), trimDarkMat);
         frame.position.set(wx, 2.05, -d / 2 + 0.14);
@@ -4091,8 +4462,7 @@ export class WorldEngine {
         blind.position.set(wx, 2.05, -d / 2 + 0.19);
         this.interiorDynamicGroup.add(frame, blind);
       }
-    } else if (siteId === 'warehouse') {
-      // Steel I-beam columns + open bar-joist roof trusses
+    } else if (tierId === 'warehouse') {
       for (const colX of [-w / 2 + 0.22, w / 2 - 0.22]) {
         for (const colZ of [-d * 0.25, d * 0.25]) {
           const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), conduitMat);
@@ -4105,8 +4475,7 @@ export class WorldEngine {
         truss.position.set(0, h - 0.14, tz);
         this.interiorDynamicGroup.add(truss);
       }
-    } else if (siteId === 'bunker') {
-      // Concrete blast ribs & cleanroom border striping
+    } else if (tierId === 'bunker') {
       for (const rx of [-w * 0.28, 0, w * 0.28]) {
         const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, h, 0.22), trimDarkMat);
         rib.position.set(rx, h / 2, -d / 2 + 0.18);
@@ -5053,19 +5422,22 @@ export class WorldEngine {
       if (this.activeZone === 'city') {
         this.playerX = state.cityPos.x;
         this.playerZ = state.cityPos.z;
+        this.playerY = state.cityY ?? getCityGroundElevation(this.playerX, this.playerZ, 0.08);
         this.cameraYaw = Math.PI;
       } else if (this.activeZone === 'venue') {
         this.playerX = state.venuePos?.x ?? 0;
         this.playerZ = state.venuePos?.z ?? 2.4;
+        this.playerY = 0;
         this.cameraYaw = 0;
       } else {
         this.playerX = state.interiorPos.x;
         this.playerZ = state.interiorPos.z;
+        this.playerY = 0;
         this.cameraYaw = 0;
       }
       this.velX = 0;
       this.velZ = 0;
-      this.playerGroup.position.set(this.playerX, this.activeZone === 'city' ? 0.08 : 0, this.playerZ);
+      this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
       this.cameraPitch = -0.04;
       this.applyZoneVisibility();
       this.snapCamera();
@@ -5073,23 +5445,23 @@ export class WorldEngine {
       this.bustFired = false;
     }
 
-    // Highlight ALL unlocked grow site doorways green, activeSiteId slightly larger, locked muted
-    this.facilityPortalsMeshes.forEach((ring, tid) => {
-      const siteUnlocked = Boolean(state.sites?.[tid as FacilityTierId]?.unlocked);
-      const isFocused = tid === state.activeSiteId;
+    // Highlight ALL unlocked grow property doorways green, activeSiteId slightly larger, unleased amber
+    this.facilityPortalsMeshes.forEach((ring, propId) => {
+      const siteUnlocked = Boolean(state.sites?.[propId]?.unlocked);
+      const isFocused = propId === state.activeSiteId;
       const mat = ring.material as THREE.MeshBasicMaterial;
       if (siteUnlocked) {
         mat.color.set('#22c55e');
         ring.scale.setScalar(isFocused ? 1.2 : 1.02);
       } else {
-        mat.color.set('#475569');
-        ring.scale.setScalar(0.78);
+        mat.color.set('#f59e0b');
+        ring.scale.setScalar(0.86);
       }
     });
-    this.facilityPortalNeonMeshes.forEach((neon, tid) => {
-      const siteUnlocked = Boolean(state.sites?.[tid as FacilityTierId]?.unlocked);
+    this.facilityPortalNeonMeshes.forEach((neon, propId) => {
+      const siteUnlocked = Boolean(state.sites?.[propId]?.unlocked);
       const mat = neon.material as THREE.MeshBasicMaterial;
-      mat.color.set(siteUnlocked ? '#22c55e' : '#64748b');
+      mat.color.set(siteUnlocked ? '#22c55e' : '#f59e0b');
     });
 
     // Highlight unlocked distributors
@@ -5128,19 +5500,21 @@ export class WorldEngine {
       return;
     }
     this.waypointGroup.visible = true;
-    this.waypointGroup.position.set(wp.x, 0.08, wp.z);
+    const wpY = getCityGroundElevation(wp.x, wp.z, 0.08);
+    this.waypointGroup.position.set(wp.x, wpY, wp.z);
     const col = wp.color || '#10b981';
     this.waypointBeamMat.color.set(col);
     (this.waypointRing.material as THREE.MeshBasicMaterial).color.set(col);
   }
 
-  public teleportPlayer(zone: WorldZone, x: number, z: number, facingYaw?: number) {
+  public teleportPlayer(zone: WorldZone, x: number, z: number, facingYaw?: number, y?: number) {
     this.activeZone = zone;
     this.playerX = x;
     this.playerZ = z;
+    this.playerY = zone === 'city' ? (y ?? getCityGroundElevation(x, z, 0.08)) : 0;
     this.velX = 0;
     this.velZ = 0;
-    this.playerGroup.position.set(x, zone === 'city' ? 0.08 : 0, z);
+    this.playerGroup.position.set(x, this.playerY, z);
     if (facingYaw !== undefined) {
       this.cameraYaw = facingYaw;
     } else {
@@ -5245,7 +5619,9 @@ export class WorldEngine {
     }
     const boxes =
       this.activeZone === 'city'
-        ? CITY_COLLIDERS
+        ? this.playerY >= 5.2
+          ? CITY_COLLIDERS_3F
+          : CITY_COLLIDERS
         : this.activeZone === 'venue'
         ? this.venueColliders
         : this.interiorColliders;
@@ -5264,7 +5640,7 @@ export class WorldEngine {
 
   private applyPlayCamera(dt = 0.016, immediate = false) {
     if (this.settings.cameraMode === 'third') {
-      const groundY = this.activeZone === 'city' ? 0.08 : 0;
+      const groundY = this.activeZone === 'city' ? this.playerY : 0;
       const pivotY = groundY + 1.46;
       const pitch = THREE.MathUtils.clamp(this.cameraPitch, -0.72, 0.38);
       const cosP = Math.cos(pitch);
@@ -5340,7 +5716,7 @@ export class WorldEngine {
       return;
     }
 
-    const eyeY = (this.activeZone === 'city' ? 0.08 : 0) + 1.62 + this.headBobOffset;
+    const eyeY = (this.activeZone === 'city' ? this.playerY : 0) + 1.62 + this.headBobOffset;
     this.camera.position.set(this.playerX, eyeY, this.playerZ);
     this.camera.rotation.set(this.cameraPitch, this.cameraYaw, 0, 'YXZ');
   }
@@ -5423,11 +5799,12 @@ export class WorldEngine {
   }
 
   private getHighestUnlockedIdx(): number {
-    let maxIdx = FACILITY_ORDER.indexOf(this.latestState.facilityTier);
+    let maxIdx = -1;
     if (this.latestState.sites) {
-      FACILITY_ORDER.forEach((tid, idx) => {
-        if (this.latestState.sites[tid]?.unlocked && idx > maxIdx) {
-          maxIdx = idx;
+      Object.values(this.latestState.sites).forEach((site) => {
+        if (site?.unlocked) {
+          const idx = FACILITY_ORDER.indexOf(site.tierId);
+          if (idx > maxIdx) maxIdx = idx;
         }
       });
     }
@@ -5436,19 +5813,20 @@ export class WorldEngine {
 
   private buildPromptFromMeta(meta: InteractMeta): NearbyPrompt | null {
     const dist = Math.hypot(this.playerX - meta.x, this.playerZ - meta.z);
-    const inReach = dist <= meta.reach;
+    const sameFloor = meta.y === undefined || Math.abs(this.playerY - meta.y) <= 1.9;
+    const inReach = sameFloor && dist <= meta.reach;
 
     if (meta.type === 'enter_facility') {
-      const tid = (meta.tierId || meta.id) as FacilityTierId;
-      const tierDef = FACILITY_TIERS[tid];
-      const unlocked = Boolean(this.latestState.sites?.[tid]?.unlocked);
+      const propId = (meta.propertyId || meta.id) as GrowPropertyId;
+      const propDef = getGrowPropertyDef(propId);
+      const unlocked = Boolean(this.latestState.sites?.[propId]?.unlocked);
       if (unlocked) {
         return {
           type: 'enter_facility',
-          id: tid,
-          actionText: `Enter ${tierDef.name}`,
+          id: propId,
+          actionText: `Enter ${propDef.name}`,
           subText: inReach
-            ? `Step inside (${tierDef.maxGrowSlots} bays)`
+            ? `${propDef.kindLabel} · Step inside (${propDef.maxGrowSlots} bays)`
             : `Walk closer (${dist.toFixed(1)}m) to enter`,
           hovered: true,
           inReach,
@@ -5457,10 +5835,10 @@ export class WorldEngine {
       }
       return {
         type: 'enter_facility',
-        id: `lease_${tid}`,
-        actionText: `Lease ${tierDef.name} (${tierDef.depositLTC.toFixed(1)} LTC)`,
+        id: `lease_${propId}`,
+        actionText: `Lease ${propDef.name} (${propDef.depositLTC.toFixed(2)} LTC)`,
         subText: inReach
-          ? `Open Leases to unlock +${tierDef.maxGrowSlots} bays simultaneously`
+          ? `FOR LEASE (${propDef.kindLabel}) · ${propDef.maxGrowSlots} bays · ${propDef.baseStealth}% Stealth`
           : `Walk closer (${dist.toFixed(1)}m) to inspect property`,
         hovered: true,
         inReach,
@@ -6082,7 +6460,9 @@ export class WorldEngine {
       const radius = this.activeZone === 'city' ? 0.36 : 0.32;
       const colliders =
         this.activeZone === 'city'
-          ? CITY_COLLIDERS
+          ? this.playerY >= 5.2
+            ? CITY_COLLIDERS_3F
+            : CITY_COLLIDERS
           : this.activeZone === 'venue'
           ? this.venueColliders
           : this.interiorColliders;
@@ -6108,6 +6488,19 @@ export class WorldEngine {
         );
         curX = res.x;
         curZ = res.z;
+      }
+
+      if (this.activeZone === 'city') {
+        const nextY = getCityGroundElevation(curX, curZ, this.playerY);
+        if (Math.abs(nextY - this.playerY) > 1.15) {
+          // Guard elevated balcony/stair edges so player stays on safe walkable surfaces
+          curX = prevX;
+          curZ = prevZ;
+        } else {
+          this.playerY = nextY;
+        }
+      } else {
+        this.playerY = 0;
       }
 
       this.playerX = curX;
@@ -6162,7 +6555,7 @@ export class WorldEngine {
 
     // Sync radar arrow direction cleanly with look direction
     this.playerYaw = this.titleOrbit ? this.playerYaw : this.cameraYaw + Math.PI;
-    this.playerGroup.position.set(this.playerX, this.activeZone === 'city' ? 0.08 : 0, this.playerZ);
+    this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerGroup.rotation.y = this.playerYaw;
 
     const now = performance.now();
@@ -6213,6 +6606,14 @@ export class WorldEngine {
         cop.z += (dz / dist) * cop.speed * shiftSpeedMult * dt;
         cop.yaw = Math.atan2(dx, dz);
       }
+
+      cop.walkPhase += dt * 7.6 * shiftSpeedMult;
+      const swing = Math.sin(cop.walkPhase) * 0.44;
+      cop.rig.leftLeg.rotation.x = swing;
+      cop.rig.rightLeg.rotation.x = -swing;
+      cop.rig.leftArm.rotation.x = -swing * 0.65;
+      cop.rig.rightArm.rotation.x = swing * 0.65;
+      cop.rig.group.position.y = Math.abs(Math.sin(cop.walkPhase)) * 0.03;
 
       cop.mesh.position.set(cop.x, 0.08, cop.z);
       cop.mesh.rotation.y = cop.yaw;
@@ -6335,25 +6736,26 @@ export class WorldEngine {
 
       if (this.activeZone === 'city') {
         for (const portal of Object.values(FACILITY_PORTALS)) {
+          if (Math.abs(this.playerY - portal.y) > 1.9) continue;
           const dPortal = Math.hypot(this.playerX - portal.x, this.playerZ - portal.z);
           if (dPortal < 2.3 && dPortal < bestDist) {
-            const tierDef = FACILITY_TIERS[portal.tierId];
-            const unlocked = Boolean(this.latestState.sites?.[portal.tierId]?.unlocked);
+            const propDef = getGrowPropertyDef(portal.propertyId);
+            const unlocked = Boolean(this.latestState.sites?.[portal.propertyId]?.unlocked);
             best = unlocked
               ? {
                   type: 'enter_facility',
-                  id: portal.tierId,
-                  actionText: `Enter ${tierDef.name}`,
-                  subText: `Step inside (${tierDef.maxGrowSlots} bays)`,
+                  id: portal.propertyId,
+                  actionText: `Enter ${propDef.name}`,
+                  subText: `${propDef.kindLabel} · Step inside (${propDef.maxGrowSlots} bays)`,
                   hovered: false,
                   inReach: true,
                   distanceMeters: dPortal,
                 }
               : {
                   type: 'enter_facility',
-                  id: `lease_${portal.tierId}`,
-                  actionText: `Lease ${tierDef.name} (${tierDef.depositLTC.toFixed(1)} LTC)`,
-                  subText: `Open Leases to unlock +${tierDef.maxGrowSlots} bays simultaneously`,
+                  id: `lease_${portal.propertyId}`,
+                  actionText: `Lease ${propDef.name} (${propDef.depositLTC.toFixed(2)} LTC)`,
+                  subText: `FOR LEASE (${propDef.kindLabel}) · ${propDef.maxGrowSlots} bays · ${propDef.baseStealth}% Stealth`,
                   hovered: false,
                   inReach: true,
                   distanceMeters: dPortal,
@@ -6713,7 +7115,7 @@ export class WorldEngine {
 
     if (best) {
       this.targetRing.visible = true;
-      this.targetRing.position.set(ringX, 0.08, ringZ);
+      this.targetRing.position.set(ringX, this.playerY + 0.06, ringZ);
       (this.targetRing.material as THREE.MeshBasicMaterial).color.set(ringColor);
     } else {
       this.targetRing.visible = false;
@@ -7146,6 +7548,8 @@ export class WorldEngine {
     this.cleanupListeners();
     this.playerRig?.dispose();
     this.npcRigs.forEach((r) => r.dispose());
+    this.citizenRigs.forEach((r) => r.dispose());
+    this.citizenRigs = [];
     this.venueNpcRigs.forEach((r) => r.dispose());
     this.citizenSharedGeos.forEach((g) => g.dispose());
     this.citizenSharedGeos = [];

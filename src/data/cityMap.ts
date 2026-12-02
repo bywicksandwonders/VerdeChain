@@ -1,4 +1,10 @@
-import { CityBusinessId, CityUpgradeId, FacilityTierId } from '../types/game';
+import {
+  CityBusinessId,
+  CityUpgradeId,
+  FacilityTierId,
+  GrowPropertyId,
+  PropertyKind,
+} from '../types/game';
 
 export type BuildingArchStyle =
   | 'duplex_porch'
@@ -14,7 +20,8 @@ export type BuildingArchStyle =
   | 'apothecary_gable'
   | 'civic_columns'
   | 'brownstone_stoop'
-  | 'bunker_concrete';
+  | 'bunker_concrete'
+  | 'modern_office';
 
 export interface CityBuilding {
   id: string;
@@ -45,13 +52,49 @@ export interface AABBBox {
 }
 
 export interface FacilityPortal {
+  propertyId: GrowPropertyId;
   tierId: FacilityTierId;
+  kind: PropertyKind;
   x: number;
+  y: number;
   z: number;
   spawnOutX: number;
+  spawnOutY: number;
   spawnOutZ: number;
   facing: number;
   buildingId: string;
+}
+
+export interface SubwayStationDef {
+  id: string;
+  propertyId: GrowPropertyId;
+  label: string;
+  sublabel: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  /** 'south' means open stair head at North edge descending South; 'north' means head at South descending North */
+  descendDir: 'south' | 'north';
+  floorY: number;
+  accentColor: string;
+}
+
+export interface ElevatedDeckSurface {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Constant Y if flat deck, otherwise linear ramp between startY and endY */
+  y: number;
+  rampAxis?: 'x' | 'z';
+  rampMinCoord?: number;
+  rampMaxCoord?: number;
+  rampStartY?: number;
+  rampEndY?: number;
+  minActiveY?: number;
+  maxActiveY?: number;
 }
 
 export interface DistributorSpot {
@@ -316,9 +359,29 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'industrial_sawtooth',
     signText: 'FOUNDRY PRESS',
-    signSubtext: 'OFFSET PRINT & BINDERY',
+    signSubtext: 'OFFSET PRINT & CELLAR',
     signBg: '#292524',
     signFg: '#fde68a',
+    signFacing: 'south',
+  },
+  {
+    id: 'b_nw_6',
+    name: 'Foundry Stacked Lofts',
+    x: -21.2,
+    z: -31.8,
+    w: 5.6,
+    h: 10.2,
+    d: 6.4,
+    color: '#4b4540',
+    upgradedColor: '#bf9b86',
+    roofColor: '#1f1c1a',
+    accentColor: '#38bdf8',
+    slumStyle: 'brick',
+    archStyle: 'tenement_fire_escape',
+    signText: 'FOUNDRY LOFTS 2F',
+    signSubtext: 'STACKED APTS · UNIT 2B',
+    signBg: '#172554',
+    signFg: '#bae6fd',
     signFacing: 'south',
   },
 
@@ -468,6 +531,26 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signBg: '#451a03',
     signFg: '#fef3c7',
     signFacing: 'east',
+  },
+  {
+    id: 'b_cn_5',
+    name: 'Midtown Business Center',
+    x: -0.5,
+    z: -32.2,
+    w: 9.4,
+    h: 11.4,
+    d: 5.8,
+    color: '#3c4858',
+    upgradedColor: '#9fb8d4',
+    roofColor: '#192230',
+    accentColor: '#38bdf8',
+    slumStyle: 'concrete',
+    archStyle: 'modern_office',
+    signText: 'MIDTOWN BIZ CENTER',
+    signSubtext: '2F SUITES · 3F PENTHOUSE',
+    signBg: '#0f172a',
+    signFg: '#bae6fd',
+    signFacing: 'south',
   },
 
   // ============================================
@@ -679,6 +762,252 @@ export const CIVIC_SLUM_LOTS: CivicSlumLot[] = [
   },
 ];
 
+export const SUBWAY_STATIONS: SubwayStationDef[] = [
+  {
+    id: 'subway_west',
+    propertyId: 'prop_canal_subway',
+    label: 'WESTSIDE METRO',
+    sublabel: 'ABANDONED LINE A',
+    x: -34.8,
+    z: 19.6,
+    w: 4.4,
+    d: 6.4,
+    descendDir: 'south',
+    floorY: -1.65,
+    accentColor: '#34d399',
+  },
+  {
+    id: 'subway_commons',
+    propertyId: 'prop_metro_depot',
+    label: 'COMMONS DEPOT',
+    sublabel: 'SUB-RAIL PLATFORM',
+    x: 24.5,
+    z: 33.4,
+    w: 4.4,
+    d: 6.4,
+    descendDir: 'south',
+    floorY: -1.65,
+    accentColor: '#38bdf8',
+  },
+  {
+    id: 'subway_harbor',
+    propertyId: 'prop_subrail_vault',
+    label: 'HARBOR SUB-RAIL',
+    sublabel: 'DEEP SWITCH VAULT',
+    x: 42.5,
+    z: -31.2,
+    w: 4.4,
+    d: 6.4,
+    descendDir: 'north',
+    floorY: -1.65,
+    accentColor: '#22d3ee',
+  },
+];
+
+export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
+  // Foundry Stacked Lofts (b_nw_6): East-to-West stair + 2F South balcony
+  {
+    id: 'b_nw_6_stair',
+    minX: -22.2,
+    maxX: -18.0,
+    minZ: -26.85,
+    maxZ: -25.15,
+    y: 0.08,
+    rampAxis: 'x',
+    rampMinCoord: -22.2,
+    rampMaxCoord: -18.0,
+    rampStartY: 3.15,
+    rampEndY: 0.08,
+    maxActiveY: 4.2,
+  },
+  {
+    id: 'b_nw_6_balcony',
+    minX: -23.8,
+    maxX: -18.5,
+    minZ: -28.6,
+    maxZ: -26.75,
+    y: 3.15,
+    minActiveY: 1.4,
+    maxActiveY: 4.5,
+  },
+
+  // Midtown Business Center (b_cn_5): Ground->2F stair, 2F balcony, 2F->3F stair, 3F terrace
+  {
+    id: 'b_cn_5_stair_2f',
+    minX: -5.1,
+    maxX: -0.5,
+    minZ: -27.55,
+    maxZ: -25.95,
+    y: 0.08,
+    rampAxis: 'x',
+    rampMinCoord: -5.1,
+    rampMaxCoord: -0.5,
+    rampStartY: 0.08,
+    rampEndY: 3.15,
+    maxActiveY: 4.2,
+  },
+  {
+    id: 'b_cn_5_balcony_2f',
+    minX: -2.2,
+    maxX: 5.7,
+    minZ: -29.3,
+    maxZ: -27.45,
+    y: 3.15,
+    minActiveY: 1.4,
+    maxActiveY: 4.8,
+  },
+  {
+    id: 'b_cn_5_stair_3f',
+    minX: 4.2,
+    maxX: 5.75,
+    minZ: -33.4,
+    maxZ: -28.6,
+    y: 3.15,
+    rampAxis: 'z',
+    rampMinCoord: -33.4,
+    rampMaxCoord: -28.6,
+    rampStartY: 6.2,
+    rampEndY: 3.15,
+    minActiveY: 1.6,
+    maxActiveY: 7.5,
+  },
+  {
+    id: 'b_cn_5_terrace_3f',
+    minX: 1.4,
+    maxX: 5.75,
+    minZ: -35.1,
+    maxZ: -32.9,
+    y: 6.2,
+    minActiveY: 4.2,
+    maxActiveY: 7.8,
+  },
+
+  // Canal Boiler Works (b_se_3): West alley stair + 2F catwalk
+  {
+    id: 'b_se_3_stair',
+    minX: 37.85,
+    maxX: 39.4,
+    minZ: 7.1,
+    maxZ: 11.9,
+    y: 0.08,
+    rampAxis: 'z',
+    rampMinCoord: 7.1,
+    rampMaxCoord: 11.9,
+    rampStartY: 0.08,
+    rampEndY: 3.15,
+    maxActiveY: 4.2,
+  },
+  {
+    id: 'b_se_3_catwalk',
+    minX: 37.85,
+    maxX: 39.4,
+    minZ: 11.8,
+    maxZ: 15.8,
+    y: 3.15,
+    minActiveY: 1.4,
+    maxActiveY: 4.5,
+  },
+];
+
+export function getCityGroundElevation(x: number, z: number, currentY = 0.08): number {
+  // 1. Check sunken subway pits & stairways
+  for (const sub of SUBWAY_STATIONS) {
+    const hw = sub.w / 2;
+    const hd = sub.d / 2;
+    if (x >= sub.x - hw && x <= sub.x + hw && z >= sub.z - hd && z <= sub.z + hd) {
+      const zMin = sub.z - hd;
+      const zMax = sub.z + hd;
+      const stairLen = sub.d * 0.66;
+      if (sub.descendDir === 'south') {
+        const stairEndZ = zMin + stairLen;
+        if (z <= stairEndZ) {
+          const t = Math.max(0, Math.min(1, (z - zMin) / stairLen));
+          return 0.08 + (sub.floorY - 0.08) * t;
+        }
+        return sub.floorY;
+      } else {
+        const stairStartZ = zMax - stairLen;
+        if (z >= stairStartZ) {
+          const t = Math.max(0, Math.min(1, (zMax - z) / stairLen));
+          return 0.08 + (sub.floorY - 0.08) * t;
+        }
+        return sub.floorY;
+      }
+    }
+  }
+
+  // 2. Check elevated stacked stair flights & balconies (pick closest reachable surface >= currentY - 2)
+  let bestDeckY: number | null = null;
+  let bestDelta = Infinity;
+  for (const deck of ELEVATED_DECK_SURFACES) {
+    if (x < deck.minX || x > deck.maxX || z < deck.minZ || z > deck.maxZ) continue;
+    if (deck.minActiveY !== undefined && currentY < deck.minActiveY) continue;
+    if (deck.maxActiveY !== undefined && currentY > deck.maxActiveY) continue;
+
+    let surfY = deck.y;
+    if (deck.rampAxis === 'x' && deck.rampMinCoord !== undefined && deck.rampMaxCoord !== undefined) {
+      const t = Math.max(
+        0,
+        Math.min(1, (x - deck.rampMinCoord) / Math.max(0.01, deck.rampMaxCoord - deck.rampMinCoord))
+      );
+      surfY = (deck.rampStartY ?? 0.08) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.08)) * t;
+    } else if (
+      deck.rampAxis === 'z' &&
+      deck.rampMinCoord !== undefined &&
+      deck.rampMaxCoord !== undefined
+    ) {
+      const t = Math.max(
+        0,
+        Math.min(1, (z - deck.rampMinCoord) / Math.max(0.01, deck.rampMaxCoord - deck.rampMinCoord))
+      );
+      surfY = (deck.rampStartY ?? 0.08) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.08)) * t;
+    }
+
+    const delta = Math.abs(surfY - currentY);
+    if (delta < 1.35 && delta < bestDelta) {
+      bestDelta = delta;
+      bestDeckY = surfY;
+    }
+  }
+
+  if (bestDeckY !== null) {
+    return bestDeckY;
+  }
+
+  // Fallback sidewalk/road ground level
+  return 0.08;
+}
+
+const SUBWAY_PARAPET_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.flatMap((sub) => {
+  const hw = sub.w / 2;
+  const hd = sub.d / 2;
+  const wallT = 0.28;
+  const walls: AABBBox[] = [
+    // West parapet
+    { minX: sub.x - hw - wallT, maxX: sub.x - hw + 0.05, minZ: sub.z - hd, maxZ: sub.z + hd },
+    // East parapet
+    { minX: sub.x + hw - 0.05, maxX: sub.x + hw + wallT, minZ: sub.z - hd, maxZ: sub.z + hd },
+  ];
+  if (sub.descendDir === 'south') {
+    // South back parapet (open North stair head)
+    walls.push({
+      minX: sub.x - hw - wallT,
+      maxX: sub.x + hw + wallT,
+      minZ: sub.z + hd - 0.05,
+      maxZ: sub.z + hd + wallT,
+    });
+  } else {
+    // North back parapet (open South stair head)
+    walls.push({
+      minX: sub.x - hw - wallT,
+      maxX: sub.x + hw + wallT,
+      minZ: sub.z - hd - wallT,
+      maxZ: sub.z - hd + 0.05,
+    });
+  }
+  return walls;
+});
+
 export const CITY_COLLIDERS: AABBBox[] = [
   ...CITY_BUILDINGS.map((b) => ({
     minX: b.x - b.w / 2 - 0.35,
@@ -692,44 +1021,172 @@ export const CITY_COLLIDERS: AABBBox[] = [
     minZ: l.z - l.d / 2 + 0.4,
     maxZ: l.z + l.d / 2 - 0.4,
   })),
+  ...SUBWAY_PARAPET_COLLIDERS,
 ];
 
-export const FACILITY_PORTALS: Record<FacilityTierId, FacilityPortal> = {
-  basement: {
+export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
+  // Tier 1 Starters
+  prop_oak_basement: {
+    propertyId: 'prop_oak_basement',
     tierId: 'basement',
+    kind: 'street',
     x: -24.5,
+    y: 0.08,
     z: 7.25,
     spawnOutX: -24.5,
+    spawnOutY: 0.08,
     spawnOutZ: 5.8,
     facing: Math.PI,
     buildingId: 'b_sw_1',
   },
-  studio: {
+  prop_canal_subway: {
+    propertyId: 'prop_canal_subway',
+    tierId: 'basement',
+    kind: 'subway',
+    x: -34.8,
+    y: -1.65,
+    z: 22.45,
+    spawnOutX: -34.8,
+    spawnOutY: -1.65,
+    spawnOutZ: 21.4,
+    facing: Math.PI,
+    buildingId: 'subway_west',
+  },
+  prop_foundry_cellar: {
+    propertyId: 'prop_foundry_cellar',
+    tierId: 'basement',
+    kind: 'street',
+    x: -39.2,
+    y: 0.08,
+    z: -7.15,
+    spawnOutX: -39.2,
+    spawnOutY: 0.08,
+    spawnOutZ: -5.8,
+    facing: 0,
+    buildingId: 'b_nw_5',
+  },
+
+  // Tier 2 Commercial & Stacked
+  prop_vespera_lockup: {
+    propertyId: 'prop_vespera_lockup',
     tierId: 'studio',
+    kind: 'street',
     x: -29.8,
+    y: 0.08,
     z: -7.25,
     spawnOutX: -29.8,
+    spawnOutY: 0.08,
     spawnOutZ: -5.8,
     facing: 0,
     buildingId: 'b_nw_2',
   },
-  warehouse: {
+  prop_midtown_biz_2f: {
+    propertyId: 'prop_midtown_biz_2f',
+    tierId: 'studio',
+    kind: 'stacked_2f',
+    x: -0.8,
+    y: 3.15,
+    z: -29.15,
+    spawnOutX: -0.8,
+    spawnOutY: 3.15,
+    spawnOutZ: -28.1,
+    facing: 0,
+    buildingId: 'b_cn_5',
+  },
+  prop_foundry_loft_2f: {
+    propertyId: 'prop_foundry_loft_2f',
+    tierId: 'studio',
+    kind: 'stacked_2f',
+    x: -20.2,
+    y: 3.15,
+    z: -28.45,
+    spawnOutX: -20.2,
+    spawnOutY: 3.15,
+    spawnOutZ: -27.5,
+    facing: 0,
+    buildingId: 'b_nw_6',
+  },
+
+  // Tier 3 Industrial & Metro Depot
+  prop_metro_depot: {
+    propertyId: 'prop_metro_depot',
     tierId: 'warehouse',
+    kind: 'subway',
+    x: 24.5,
+    y: -1.65,
+    z: 36.25,
+    spawnOutX: 24.5,
+    spawnOutY: -1.65,
+    spawnOutZ: 35.2,
+    facing: Math.PI,
+    buildingId: 'subway_commons',
+  },
+  prop_eastside_warehouse: {
+    propertyId: 'prop_eastside_warehouse',
+    tierId: 'warehouse',
+    kind: 'street',
     x: 21.8,
+    y: 0.08,
     z: -7.15,
     spawnOutX: 21.8,
+    spawnOutY: 0.08,
     spawnOutZ: -5.7,
     facing: 0,
     buildingId: 'b_ne_1',
   },
-  bunker: {
+  prop_boiler_annex: {
+    propertyId: 'prop_boiler_annex',
+    tierId: 'warehouse',
+    kind: 'stacked_2f',
+    x: 39.25,
+    y: 3.15,
+    z: 13.8,
+    spawnOutX: 38.4,
+    spawnOutY: 3.15,
+    spawnOutZ: 13.8,
+    facing: -Math.PI / 2,
+    buildingId: 'b_se_3',
+  },
+
+  // Tier 4 Flagship Vaults & Rooftop
+  prop_subrail_vault: {
+    propertyId: 'prop_subrail_vault',
     tierId: 'bunker',
+    kind: 'subway',
+    x: 42.5,
+    y: -1.65,
+    z: -34.05,
+    spawnOutX: 42.5,
+    spawnOutY: -1.65,
+    spawnOutZ: -33.0,
+    facing: 0,
+    buildingId: 'subway_harbor',
+  },
+  prop_apex_bunker: {
+    propertyId: 'prop_apex_bunker',
+    tierId: 'bunker',
+    kind: 'street',
     x: 21.7,
+    y: 0.08,
     z: 7.15,
     spawnOutX: 21.7,
+    spawnOutY: 0.08,
     spawnOutZ: 5.7,
     facing: Math.PI,
     buildingId: 'b_se_1',
+  },
+  prop_skyline_penthouse: {
+    propertyId: 'prop_skyline_penthouse',
+    tierId: 'bunker',
+    kind: 'stacked_3f',
+    x: 1.5,
+    y: 6.2,
+    z: -33.9,
+    spawnOutX: 2.5,
+    spawnOutY: 6.2,
+    spawnOutZ: -33.9,
+    facing: Math.PI / 2,
+    buildingId: 'b_cn_5',
   },
 };
 

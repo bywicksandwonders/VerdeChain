@@ -19,8 +19,8 @@ import { getClockInfo } from '../state/timeSystem';
 import {
   CityBusinessId,
   CityUpgradeId,
-  FacilityTierId,
   GameState,
+  GrowPropertyId,
   PhoneAppId,
   SaveSlot,
   SellableProduct,
@@ -49,7 +49,7 @@ interface PhoneOSProps {
   onSendP2P: (address: string, amountLTC: number, feeLTC: number, label: string) => void;
   onGenerateAddress: () => void;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
-  onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
+  onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
   onSellDirect: (
     distributorId: string,
     product: SellableProduct,
@@ -57,11 +57,11 @@ interface PhoneOSProps {
   ) => void;
   initialDistributorId?: string | null;
   initialBusinessId?: CityBusinessId | null;
-  onHireEmployee: (empId: string, siteId?: FacilityTierId) => void;
-  onSwitchSite?: (siteId: FacilityTierId) => void;
+  onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
+  onSwitchSite?: (siteId: GrowPropertyId) => void;
   onToggleAutoRestock?: () => void;
   onOpenBag?: () => void;
-  onRentTier: (tierId: FacilityTierId) => void;
+  onRentTier: (propertyId: GrowPropertyId) => void;
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;

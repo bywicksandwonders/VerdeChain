@@ -10,7 +10,13 @@ import {
   DISTRIBUTOR_SPOTS,
   FACILITY_PORTALS,
 } from '../data/cityMap';
-import { CITY_BUSINESSES, DISTRIBUTORS, FACILITY_ORDER, FACILITY_TIERS } from '../data/catalog';
+import {
+  CITY_BUSINESSES,
+  DISTRIBUTORS,
+  FACILITY_ORDER,
+  GROW_PROPERTY_ORDER,
+  getGrowPropertyDef,
+} from '../data/catalog';
 import { getVenueById } from '../data/venues';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
@@ -41,21 +47,21 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
   const toX = (v: number) => ((v - minWX) / worldW) * wPx;
   const toY = (v: number) => ((v - minWZ) / worldH) * hPx;
 
-  const focusedSiteId = state.activeSiteId || state.facilityTier;
-  const activePortal = FACILITY_PORTALS[focusedSiteId];
+  const focusedSiteId = state.activeSiteId;
+  const activePortal = focusedSiteId ? FACILITY_PORTALS[focusedSiteId] : null;
   const activeVenue = radar.zone === 'venue' ? getVenueById(state.activeVenueId) : null;
   const playerXWorld =
     radar.zone === 'city'
       ? radar.playerX
       : activeVenue
       ? activeVenue.doorX
-      : activePortal.x;
+      : activePortal?.x ?? state.cityPos.x;
   const playerZWorld =
     radar.zone === 'city'
       ? radar.playerZ
       : activeVenue
       ? activeVenue.doorZ
-      : activePortal.z;
+      : activePortal?.z ?? state.cityPos.z;
   const px = toX(playerXWorld);
   const py = toY(playerZWorld);
   const curDayFloat = state.day + state.dayProgress / 100;
@@ -249,36 +255,58 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Distinctive Diamond Grow Op Markers */}
-            {FACILITY_ORDER.map((tid) => {
-              const portal = FACILITY_PORTALS[tid];
-              const unlocked = Boolean(state.sites?.[tid]?.unlocked || tid === state.facilityTier);
-              const isFocused = tid === focusedSiteId;
+            {/* Distinctive Diamond Grow Op Markers (Street, Subway, Stacked 2F/3F) */}
+            {GROW_PROPERTY_ORDER.map((pid) => {
+              const portal = FACILITY_PORTALS[pid];
+              const unlocked = Boolean(state.sites?.[pid]?.unlocked);
+              const isFocused = pid === focusedSiteId;
               const gx = toX(portal.x);
               const gy = toY(portal.z);
+              const glyph =
+                portal.kind === 'subway'
+                  ? 'S'
+                  : portal.kind === 'stacked_2f'
+                  ? '2F'
+                  : portal.kind === 'stacked_3f'
+                  ? '3F'
+                  : 'G';
               return (
-                <g key={tid}>
+                <g key={pid}>
                   <rect
-                    x={gx - 3.8}
-                    y={gy - 3.8}
-                    width={7.6}
-                    height={7.6}
-                    rx={1.2}
+                    x={gx - 3.6}
+                    y={gy - 3.6}
+                    width={7.2}
+                    height={7.2}
+                    rx={1.1}
                     transform={`rotate(45 ${gx} ${gy})`}
-                    fill={unlocked ? '#16a34a' : '#334155'}
-                    stroke={isFocused ? '#ffffff' : unlocked ? '#86efac' : '#f59e0b'}
-                    strokeWidth={isFocused ? 1.3 : 0.9}
+                    fill={
+                      unlocked
+                        ? '#16a34a'
+                        : portal.kind === 'subway'
+                        ? '#164e63'
+                        : '#334155'
+                    }
+                    stroke={
+                      isFocused
+                        ? '#ffffff'
+                        : unlocked
+                        ? '#86efac'
+                        : portal.kind === 'subway'
+                        ? '#38bdf8'
+                        : '#f59e0b'
+                    }
+                    strokeWidth={isFocused ? 1.3 : 0.85}
                   />
                   <text
                     x={gx}
-                    y={gy + 2}
+                    y={gy + 1.8}
                     textAnchor="middle"
                     fill="#ffffff"
-                    fontSize="4.6"
+                    fontSize={glyph.length > 1 ? '3.8' : '4.5'}
                     fontFamily="monospace"
                     fontWeight="900"
                   >
-                    G
+                    {glyph}
                   </text>
                 </g>
               );
@@ -383,7 +411,9 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                 : 'City Streets'
               : radar.zone === 'venue'
               ? activeVenue?.name || 'Venue'
-              : FACILITY_TIERS[focusedSiteId].name}
+              : focusedSiteId
+              ? getGrowPropertyDef(focusedSiteId).name
+              : 'Grow Op'}
           </span>
           <span className="text-emerald-400 group-hover:text-emerald-300 flex items-center gap-0.5 shrink-0">
             <MapIcon className="w-2.5 h-2.5" />

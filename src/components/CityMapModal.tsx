@@ -23,6 +23,8 @@ import {
   DISTRIBUTORS,
   FACILITY_ORDER,
   FACILITY_TIERS,
+  GROW_PROPERTIES,
+  GROW_PROPERTY_ORDER,
 } from '../data/catalog';
 import {
   BUILDING_RENOVATION_SPOTS,
@@ -38,7 +40,7 @@ import {
 } from '../data/cityMap';
 import { getVenueById } from '../data/venues';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
-import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
+import { GameState, GrowPropertyId, MapWaypoint, RadarSnapshot } from '../types/game';
 import { BuildingModalTarget } from './BuildingUpgradeModal';
 
 interface CityMapModalProps {
@@ -115,7 +117,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const toWorldX = useCallback((px: number) => (px / svgW) * worldW + minWX, [minWX, worldW]);
   const toWorldZ = useCallback((py: number) => (py / svgH) * worldH + minWZ, [minWZ, worldH]);
 
-  const focusedSiteId = state.activeSiteId || state.facilityTier;
+  const focusedSiteId = state.activeSiteId;
+  const focusedPortal = focusedSiteId ? FACILITY_PORTALS[focusedSiteId] : null;
   const highestTierIdx = getHighestUnlockedTierIndex(state);
   const activeVenue =
     radar.zone === 'venue' && state.activeVenueId
@@ -126,13 +129,13 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       ? radar.playerX
       : activeVenue
       ? activeVenue.doorX
-      : FACILITY_PORTALS[focusedSiteId].x;
+      : focusedPortal?.x ?? state.cityPos.x;
   const playerZ =
     radar.zone === 'city'
       ? radar.playerZ
       : activeVenue
       ? activeVenue.doorZ
-      : FACILITY_PORTALS[focusedSiteId].z;
+      : focusedPortal?.z ?? state.cityPos.z;
 
   const zoom = ZOOM_LEVELS[zoomIdx] || 1;
   const vbW = svgW / zoom;
@@ -183,21 +186,23 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const pois = useMemo<MapPoi[]>(() => {
     const list: MapPoi[] = [];
 
-    for (const tid of FACILITY_ORDER) {
-      const portal = FACILITY_PORTALS[tid];
-      const tier = FACILITY_TIERS[tid];
-      const unlocked = Boolean(state.sites?.[tid]?.unlocked || tid === state.facilityTier);
-      const isActive = tid === focusedSiteId;
+    for (const pid of GROW_PROPERTY_ORDER) {
+      const portal = FACILITY_PORTALS[pid];
+      const prop = GROW_PROPERTIES[pid];
+      const unlocked = Boolean(state.sites?.[pid]?.unlocked);
+      const isActive = pid === focusedSiteId;
       list.push({
-        key: `op:${tid}`,
+        key: `op:${pid}`,
         category: 'ops',
-        title: tier.name,
-        subtitle: `Grow Site · ${tier.maxGrowSlots} bays · ${tier.maxEmployees} crew`,
+        title: prop.name,
+        subtitle: `${prop.kindLabel} · ${prop.maxGrowSlots} bays · ${prop.maxEmployees} crew · ${prop.baseStealth}% stealth`,
         status: isActive
           ? 'Focused Site'
           : unlocked
           ? 'Unlocked Op'
-          : `Lease ${tier.depositLTC.toFixed(2)} Ł`,
+          : prop.depositLTC <= 0
+          ? 'Free Starter (0 Ł)'
+          : `Lease ${prop.depositLTC.toFixed(2)} Ł`,
         statusTone: unlocked ? 'emerald' : 'slate',
         x: portal.x,
         z: portal.z,
@@ -774,17 +779,26 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       );
                     })}
 
-                  {/* DISTINCTIVE Grow Op Compound Markers */}
+                  {/* DISTINCTIVE Grow Op Compound Markers (12 properties: street, subway, stacked) */}
                   {visiblePois
                     .filter((p) => p.category === 'ops')
                     .map((poi) => {
-                      const tid = poi.key.replace('op:', '');
+                      const pid = poi.key.replace('op:', '') as GrowPropertyId;
+                      const prop = GROW_PROPERTIES[pid];
                       const px = toX(poi.x);
                       const py = toY(poi.z);
                       const isSel = selectedKey === poi.key;
                       const unlocked = poi.statusTone === 'emerald';
-                      const isFocused = tid === focusedSiteId;
-                      const tierNum = FACILITY_ORDER.indexOf(tid as typeof focusedSiteId) + 1;
+                      const isFocused = pid === focusedSiteId;
+                      const tierNum = FACILITY_ORDER.indexOf(prop.tierId) + 1;
+                      const glyph =
+                        prop.kind === 'subway'
+                          ? `S${tierNum}`
+                          : prop.kind === 'stacked_2f'
+                          ? '2F'
+                          : prop.kind === 'stacked_3f'
+                          ? '3F'
+                          : `G${tierNum}`;
 
                       return (
                         <g
@@ -799,62 +813,100 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           {/* Active / Selected Outer Compound Halo */}
                           {(isFocused || isSel) && (
                             <rect
-                              x={px - 14}
-                              y={py - 14}
-                              width={28}
-                              height={28}
-                              rx={4}
+                              x={px - 12}
+                              y={py - 12}
+                              width={24}
+                              height={24}
+                              rx={3.5}
                               transform={`rotate(45 ${px} ${py})`}
                               fill="none"
                               stroke={isSel ? '#ffffff' : '#4ade80'}
-                              strokeWidth={2}
+                              strokeWidth={1.8}
                             />
                           )}
                           {/* Rotated Diamond Compound Badge */}
                           <rect
-                            x={px - 10}
-                            y={py - 10}
-                            width={20}
-                            height={20}
-                            rx={3}
+                            x={px - 8.5}
+                            y={py - 8.5}
+                            width={17}
+                            height={17}
+                            rx={2.5}
                             transform={`rotate(45 ${px} ${py})`}
-                            fill={unlocked ? '#16a34a' : '#1e293b'}
-                            stroke={unlocked ? '#86efac' : '#f59e0b'}
-                            strokeWidth={2}
+                            fill={
+                              unlocked
+                                ? '#16a34a'
+                                : prop.kind === 'subway'
+                                ? '#0f2d3d'
+                                : '#1e293b'
+                            }
+                            stroke={
+                              unlocked
+                                ? '#86efac'
+                                : prop.kind === 'subway'
+                                ? '#38bdf8'
+                                : '#f59e0b'
+                            }
+                            strokeWidth={1.7}
                             strokeDasharray={unlocked ? undefined : '3 2'}
                           />
                           <text
                             x={px}
-                            y={py + 3.2}
+                            y={py + 2.8}
                             textAnchor="middle"
-                            fill={unlocked ? '#ffffff' : '#fcd34d'}
-                            fontSize="8.5"
+                            fill={
+                              unlocked
+                                ? '#ffffff'
+                                : prop.kind === 'subway'
+                                ? '#7dd3fc'
+                                : '#fcd34d'
+                            }
+                            fontSize="7.4"
                             fontFamily="monospace"
                             fontWeight="900"
                           >
-                            G{tierNum}
+                            {glyph}
                           </text>
-                          {/* High-Contrast GROW Tag */}
+                          {/* Compact Status Tag */}
                           <rect
-                            x={px - 18}
-                            y={py + 13}
-                            width={36}
-                            height={10.5}
-                            rx={2.5}
-                            fill="#052e16"
-                            stroke={unlocked ? '#22c55e' : '#f59e0b'}
-                            strokeWidth={0.9}
+                            x={px - 15}
+                            y={py + 11}
+                            width={30}
+                            height={9.5}
+                            rx={2}
+                            fill={unlocked ? '#052e16' : '#0f172a'}
+                            stroke={
+                              unlocked
+                                ? '#22c55e'
+                                : prop.kind === 'subway'
+                                ? '#38bdf8'
+                                : '#f59e0b'
+                            }
+                            strokeWidth={0.85}
                           />
                           <text
                             x={px}
-                            y={py + 20.5}
+                            y={py + 17.8}
                             textAnchor="middle"
-                            fill={unlocked ? '#86efac' : '#fde68a'}
-                            fontSize="7"
+                            fill={
+                              unlocked
+                                ? '#86efac'
+                                : prop.kind === 'subway'
+                                ? '#bae6fd'
+                                : '#fde68a'
+                            }
+                            fontSize="6.2"
                             fontFamily="monospace"
                             fontWeight="800"
                           >
-                            {isFocused ? 'ACTIVE OP' : unlocked ? 'GROW OP' : 'LEASE OP'}
+                            {isFocused
+                              ? 'ACTIVE'
+                              : unlocked
+                              ? 'OWNED'
+                              : prop.kind === 'subway'
+                              ? 'SUBWAY'
+                              : prop.kind === 'stacked_2f' || prop.kind === 'stacked_3f'
+                              ? 'STACKED'
+                              : 'LEASE'}
                           </text>
                         </g>
                       );
@@ -1251,7 +1303,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   </span>
                   <span className="flex items-center gap-1.5 text-emerald-300">
                     <span className="w-2.5 h-2.5 rotate-45 bg-emerald-500 border border-emerald-200 inline-block" />
-                    G1–4 Grow Ops
+                    G / S / 2F–3F Ops
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />

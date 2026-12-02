@@ -101,8 +101,43 @@ export interface ProcessingBatch {
   quality: number;
 }
 
+export type PropertyKind = 'street' | 'subway' | 'stacked_2f' | 'stacked_3f';
+
+export type GrowPropertyId =
+  | 'prop_oak_basement'
+  | 'prop_canal_subway'
+  | 'prop_foundry_cellar'
+  | 'prop_vespera_lockup'
+  | 'prop_midtown_biz_2f'
+  | 'prop_foundry_loft_2f'
+  | 'prop_eastside_warehouse'
+  | 'prop_metro_depot'
+  | 'prop_boiler_annex'
+  | 'prop_apex_bunker'
+  | 'prop_subrail_vault'
+  | 'prop_skyline_penthouse';
+
+export interface GrowPropertyDef {
+  id: GrowPropertyId;
+  tierId: FacilityTierId;
+  name: string;
+  subtitle: string;
+  kind: PropertyKind;
+  kindLabel: string;
+  districtLabel: string;
+  depositLTC: number;
+  rentPerDayLTC: number;
+  maxGrowSlots: number;
+  maxEmployees: number;
+  baseStealth: number;
+  roomWidth: number;
+  roomDepth: number;
+  description: string;
+}
+
 export interface FacilitySiteState {
-  siteId: FacilityTierId;
+  siteId: GrowPropertyId;
+  tierId: FacilityTierId;
   unlocked: boolean;
   growSlots: GrowSlot[];
   upgrades: FacilityUpgrades;
@@ -383,6 +418,8 @@ export type FacialHairStyle = 'none' | 'stubble' | 'goatee' | 'full_beard';
 
 export type GlassesStyle = 'none' | 'aviators' | 'shades' | 'round';
 
+export type AccessoryStyle = 'none' | 'backpack' | 'satchel' | 'headphones' | 'coffee';
+
 export interface CharacterAppearance {
   skinTone: string;
   hairOrHat: HairOrHatStyle;
@@ -391,6 +428,7 @@ export interface CharacterAppearance {
   facialHair: FacialHairStyle;
   glasses: GlassesStyle;
   outfitColor: string;
+  accessory?: AccessoryStyle;
 }
 
 export interface SupplyPreferences {
@@ -461,6 +499,11 @@ export interface CitizenProfile {
   skinTone: string;
   hairColor: string;
   hasHat: boolean;
+  hairOrHat?: HairOrHatStyle;
+  eyeStyle?: EyeStyle;
+  facialHair?: FacialHairStyle;
+  glasses?: GlassesStyle;
+  accessory?: AccessoryStyle;
 }
 
 export interface CitizenTransaction {
@@ -486,13 +529,14 @@ export interface GameState {
   paused: boolean;
   activeZone: WorldZone;
   cityPos: { x: number; z: number };
+  cityY?: number;
   interiorPos: { x: number; z: number };
   activeVenueId: string | null;
   venuePos: { x: number; z: number };
   venuePerkUsedDay: Record<string, number>;
   facilityTier: FacilityTierId;
-  activeSiteId: FacilityTierId;
-  sites: Record<FacilityTierId, FacilitySiteState>;
+  activeSiteId: GrowPropertyId | null;
+  sites: Record<string, FacilitySiteState>;
   lastRentPaidDay: number;
   heat: number;
   selectedTool: GrowTool;

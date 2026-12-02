@@ -12,7 +12,7 @@ import {
   Vault,
   X,
 } from 'lucide-react';
-import { BASE_PRICES_LTC, FACILITY_TIERS } from '../data/catalog';
+import { BASE_PRICES_LTC, getGrowPropertyDef } from '../data/catalog';
 import {
   BAG_MAX_SLOTS,
   BAG_STACK_CAPS,
@@ -77,7 +77,9 @@ export const BagModal: React.FC<BagModalProps> = ({
   const bag = state.bag || [];
   const summary = getBagStockSummary(bag);
   const inGrowhouse = state.activeZone === 'interior';
-  const activeSiteName = FACILITY_TIERS[state.activeSiteId || state.facilityTier].name;
+  const activeSiteName = state.activeSiteId
+    ? getGrowPropertyDef(state.activeSiteId).name
+    : 'Growhouse Vault';
 
   const getVaultQty = (prod: SellableProduct) => {
     if (prod === 'driedFlower') return state.inventory.driedFlowerGrams;
