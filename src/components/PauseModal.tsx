@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import { BookOpen, FolderOpen, LogOut, Play, Settings, UserCog, X } from 'lucide-react';
+import { getClockInfo } from '../state/timeSystem';
 import { GameSettings } from '../state/settingsManager';
 import { CharacterAppearance, GameState, SaveSlot } from '../types/game';
 import { SaveManagerApp } from './apps/SaveManagerApp';
@@ -59,6 +60,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onImportSave,
 }) => {
   const [tab, setTab] = useState<PauseTab>('main');
+  const clock = getClockInfo(state.dayProgress);
 
   const widthClass =
     tab === 'wardrobe' || tab === 'saves' || tab === 'guide' ? 'max-w-2xl' : 'max-w-md';
@@ -96,7 +98,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                     : 'Game Paused'}
                 </h2>
                 <div className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
-                  Day {state.day} · {state.balanceLTC.toFixed(4)} LTC
+                  Day {state.day} · {clock.formattedTime} ({clock.phaseLabel}) · {state.balanceLTC.toFixed(4)} LTC
                 </div>
               </div>
               <button

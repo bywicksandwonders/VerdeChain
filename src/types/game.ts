@@ -246,6 +246,9 @@ export interface OwnedBusinessState {
   boughtDay: number | null;
   totalProfitLTC: number;
   totalSpilloverLTC: number;
+  citizenVisitsToday?: number;
+  citizenRevenueTodayLTC?: number;
+  citizenRevenueTotalLTC?: number;
 }
 
 export interface CityUpgradeDef {
@@ -349,6 +352,7 @@ export interface RippleEvent {
 export interface PnLSummary {
   revenueLTC: number;
   businessRevenueLTC: number;
+  citizenRetailLTC?: number;
   seedSoilCostLTC: number;
   upgradesCostLTC: number;
   rentCostLTC: number;
@@ -400,6 +404,80 @@ export interface SupplyPreferences {
   autoRestockCooldown: number;
 }
 
+export type SellableProduct = 'driedFlower' | 'curedFlower' | 'oil' | 'edibles';
+
+export interface BagSlot {
+  id: string;
+  product: SellableProduct;
+  quantity: number;
+}
+
+export type BribeDurationDays = 1 | 3 | 7;
+
+export interface BribeTierOption {
+  days: BribeDurationDays;
+  label: string;
+  costLTC: number;
+  heatReduction: number;
+}
+
+export type DayPhase = 'dawn' | 'day' | 'dusk' | 'night';
+
+export type CitizenActivityState =
+  | 'at_home'
+  | 'walking_to_shop'
+  | 'shopping'
+  | 'walking_home';
+
+export type CitizenShiftWindow = 'early' | 'midday' | 'evening' | 'night';
+
+export type CitizenHomeId =
+  | 'b_sw_1'
+  | 'b_sw_4'
+  | 'b_nw_4'
+  | 'b_cn_3'
+  | 'newApartments';
+
+export interface CitizenProfile {
+  id: string;
+  name: string;
+  age: number;
+  occupation: string;
+  homeBuildingId: CitizenHomeId;
+  homeLabel: string;
+  bio: string;
+  shift: CitizenShiftWindow;
+  favoriteBusinesses: CityBusinessId[];
+  dailyBudgetLTC: number;
+  spentTodayLTC: number;
+  lifetimeSpentLTC: number;
+  tripsToday: number;
+  activity: CitizenActivityState;
+  targetBusinessId: CityBusinessId | null;
+  lastShopId: CityBusinessId | null;
+  lastPurchaseLabel: string | null;
+  shirtColor: string;
+  pantsColor: string;
+  skinTone: string;
+  hairColor: string;
+  hasHat: boolean;
+}
+
+export interface CitizenTransaction {
+  id: string;
+  day: number;
+  timeLabel: string;
+  citizenId: string;
+  citizenName: string;
+  homeLabel: string;
+  businessId: CityBusinessId;
+  businessName: string;
+  itemLabel: string;
+  amountLTC: number;
+  playerOwnedShop: boolean;
+  playerNetLTC: number;
+}
+
 export interface GameState {
   version: number;
   day: number;
@@ -423,6 +501,7 @@ export interface GameState {
   growSlots: GrowSlot[];
   upgrades: FacilityUpgrades;
   inventory: Inventory;
+  bag: BagSlot[];
   processingBatches: ProcessingBatch[];
   employees: HiredEmployee[];
   activeOrders: ActiveOrder[];
@@ -445,6 +524,8 @@ export interface GameState {
   districtTasks: DistrictTasksState;
   copBribes: Record<string, number>;
   supplyPreferences: SupplyPreferences;
+  citizens: CitizenProfile[];
+  citizenTransactions: CitizenTransaction[];
   raid: RaidState;
   isArrested: boolean;
   arrestReason: string;

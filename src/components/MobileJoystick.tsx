@@ -34,9 +34,17 @@ export const MobileJoystick: React.FC<MobileJoystickProps> = ({
       }
 
       const normMag = Math.min(1, dist / maxRadius);
-      const nx = normMag < 0.12 ? 0 : dx / maxRadius;
-      const nz = normMag < 0.12 ? 0 : dy / maxRadius;
-      const isSprint = normMag >= 0.86;
+      const deadzone = 0.08;
+      let nx = 0;
+      let nz = 0;
+      if (normMag >= deadzone && dist > 0) {
+        const rescaled = (normMag - deadzone) / (1 - deadzone);
+        // Progressive curve: gentle fine-control near center, full speed cleanly near rim
+        const curved = rescaled * (0.45 + 0.55 * rescaled);
+        nx = (dx / dist) * curved;
+        nz = (dy / dist) * curved;
+      }
+      const isSprint = normMag >= 0.85;
 
       setKnobOffset({ x: dx, y: dy });
       setSprinting(isSprint);

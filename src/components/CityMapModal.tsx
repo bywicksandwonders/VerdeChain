@@ -1,16 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Building2,
+  ChevronDown,
+  ChevronUp,
   Compass,
+  Crosshair,
   Landmark,
   Map as MapIcon,
-  MapPin,
   Navigation,
   Shield,
   Store,
   UserCheck,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   BUILDING_RENOVATIONS,
@@ -62,6 +66,7 @@ interface MapPoi {
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
+const ZOOM_LEVELS = [1, 1.6, 2.4] as const;
 
 export const CityMapModal: React.FC<CityMapModalProps> = ({
   open,
@@ -74,6 +79,28 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 }) => {
   const [filter, setFilter] = useState<MapFilter>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [zoomIdx, setZoomIdx] = useState<number>(0);
+  const [viewOrigin, setViewOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startClientX: number;
+    startClientY: number;
+    startOriginX: number;
+    startOriginY: number;
+    movedPx: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startClientX: 0,
+    startClientY: 0,
+    startOriginX: 0,
+    startOriginY: 0,
+    movedPx: 0,
+  });
 
   const svgW = 650;
   const svgH = 520; // Matches 100 x 80 world span (-50..50, -40..40)
@@ -83,10 +110,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const maxWZ = CITY_BOUNDS.maxZ + 2;
   const worldW = maxWX - minWX;
   const worldH = maxWZ - minWZ;
-  const toX = (v: number) => ((v - minWX) / worldW) * svgW;
-  const toY = (v: number) => ((v - minWZ) / worldH) * svgH;
-  const toWorldX = (px: number) => (px / svgW) * worldW + minWX;
-  const toWorldZ = (py: number) => (py / svgH) * worldH + minWZ;
+  const toX = useCallback((v: number) => ((v - minWX) / worldW) * svgW, [minWX, worldW]);
+  const toY = useCallback((v: number) => ((v - minWZ) / worldH) * svgH, [minWZ, worldH]);
+  const toWorldX = useCallback((px: number) => (px / svgW) * worldW + minWX, [minWX, worldW]);
+  const toWorldZ = useCallback((py: number) => (py / svgH) * worldH + minWZ, [minWZ, worldH]);
 
   const focusedSiteId = state.activeSiteId || state.facilityTier;
   const highestTierIdx = getHighestUnlockedTierIndex(state);
@@ -107,6 +134,52 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       ? activeVenue.doorZ
       : FACILITY_PORTALS[focusedSiteId].z;
 
+  const zoom = ZOOM_LEVELS[zoomIdx] || 1;
+  const vbW = svgW / zoom;
+  const vbH = svgH / zoom;
+
+  const clampOrigin = useCallback(
+    (ox: number, oy: number, w: number, h: number) => ({
+      x: Math.max(0, Math.min(svgW - w, ox)),
+      y: Math.max(0, Math.min(svgH - h, oy)),
+    }),
+    []
+  );
+
+  const centerOnSvgPoint = useCallback(
+    (cx: number, cy: number, nextZoomIdx = zoomIdx) => {
+      const z = ZOOM_LEVELS[nextZoomIdx] || 1;
+      const nextW = svgW / z;
+      const nextH = svgH / z;
+      setZoomIdx(nextZoomIdx);
+      setViewOrigin(clampOrigin(cx - nextW / 2, cy - nextH / 2, nextW, nextH));
+    },
+    [clampOrigin, zoomIdx]
+  );
+
+  const centerOnPlayer = useCallback(
+    (nextZoomIdx = zoomIdx) => {
+      centerOnSvgPoint(toX(playerX), toY(playerZ), nextZoomIdx);
+    },
+    [centerOnSvgPoint, playerX, playerZ, toX, toY, zoomIdx]
+  );
+
+  // On narrow/mobile screens default to 1.6x centered on player when opening
+  useEffect(() => {
+    if (!open) return;
+    setMobileSheetOpen(false);
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+    const defaultZoomIdx = isNarrow ? 1 : 0;
+    const z = ZOOM_LEVELS[defaultZoomIdx];
+    const nextW = svgW / z;
+    const nextH = svgH / z;
+    setZoomIdx(defaultZoomIdx);
+    setViewOrigin(
+      clampOrigin(toX(playerX) - nextW / 2, toY(playerZ) - nextH / 2, nextW, nextH)
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   const pois = useMemo<MapPoi[]>(() => {
     const list: MapPoi[] = [];
 
@@ -114,12 +187,17 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       const portal = FACILITY_PORTALS[tid];
       const tier = FACILITY_TIERS[tid];
       const unlocked = Boolean(state.sites?.[tid]?.unlocked || tid === state.facilityTier);
+      const isActive = tid === focusedSiteId;
       list.push({
         key: `op:${tid}`,
         category: 'ops',
         title: tier.name,
         subtitle: `Grow Site · ${tier.maxGrowSlots} bays · ${tier.maxEmployees} crew`,
-        status: unlocked ? 'Active Site' : `Lease ${tier.depositLTC.toFixed(2)} Ł`,
+        status: isActive
+          ? 'Focused Site'
+          : unlocked
+          ? 'Unlocked Op'
+          : `Lease ${tier.depositLTC.toFixed(2)} Ł`,
         statusTone: unlocked ? 'emerald' : 'slate',
         x: portal.x,
         z: portal.z,
@@ -155,8 +233,15 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
         key: `civic:${lot.upgradeId}`,
         category: 'civic',
         title: built ? def.name : lot.slumName,
-        subtitle: built ? `Lv.${lvl}/3 · ${def.levelPerks[Math.min(2, lvl - 1)]}` : `Rebuild into ${def.name}`,
-        status: lvl >= 3 ? 'Max Lv.3' : built ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)` : `Fund ${nextCost.toFixed(2)} Ł`,
+        subtitle: built
+          ? `Lv.${lvl}/3 · ${def.levelPerks[Math.min(2, lvl - 1)]}`
+          : `Rebuild into ${def.name}`,
+        status:
+          lvl >= 3
+            ? 'Max Lv.3'
+            : built
+            ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)`
+            : `Fund ${nextCost.toFixed(2)} Ł`,
         statusTone: built ? 'emerald' : 'amber',
         x: spot?.x ?? lot.x,
         z: spot?.z ?? lot.z,
@@ -174,7 +259,12 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
         category: 'buildings',
         title: def.name,
         subtitle: def.subtitle,
-        status: lvl >= 3 ? 'Renovated Lv.3' : lvl > 0 ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)` : `Renovate ${nextCost.toFixed(2)} Ł`,
+        status:
+          lvl >= 3
+            ? 'Renovated Lv.3'
+            : lvl > 0
+            ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)`
+            : `Renovate ${nextCost.toFixed(2)} Ł`,
         statusTone: lvl > 0 ? 'emerald' : 'slate',
         x: spot.x,
         z: spot.z,
@@ -201,7 +291,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
     }
 
     return list;
-  }, [state, highestTierIdx]);
+  }, [state, highestTierIdx, focusedSiteId]);
 
   const visiblePois = useMemo(
     () => (filter === 'all' ? pois : pois.filter((p) => p.category === filter)),
@@ -218,12 +308,56 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
     ? Math.hypot(waypoint.x - playerX, waypoint.z - playerZ)
     : 0;
 
+  const clampedOrigin = clampOrigin(viewOrigin.x, viewOrigin.y, vbW, vbH);
+
+  const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startOriginX: clampedOrigin.x,
+      startOriginY: clampedOrigin.y,
+      movedPx: 0,
+    };
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const dx = e.clientX - drag.startClientX;
+    const dy = e.clientY - drag.startClientY;
+    drag.movedPx = Math.max(drag.movedPx, Math.hypot(dx, dy));
+    if (drag.movedPx > 4 && zoom > 1) {
+      const nextX = drag.startOriginX - (dx / Math.max(1, rect.width)) * vbW;
+      const nextY = drag.startOriginY - (dy / Math.max(1, rect.height)) * vbH;
+      setViewOrigin(clampOrigin(nextX, nextY, vbW, vbH));
+    }
+  };
+
+  const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    drag.active = false;
+    drag.pointerId = null;
+  };
+
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (dragRef.current.movedPx > 7) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickPxX = ((e.clientX - rect.left) / rect.width) * svgW;
-    const clickPxY = ((e.clientY - rect.top) / rect.height) * svgH;
-    const wx = Math.max(CITY_BOUNDS.minX + 1, Math.min(CITY_BOUNDS.maxX - 1, +toWorldX(clickPxX).toFixed(1)));
-    const wz = Math.max(CITY_BOUNDS.minZ + 1, Math.min(CITY_BOUNDS.maxZ - 1, +toWorldZ(clickPxY).toFixed(1)));
+    const clickPxX = clampedOrigin.x + ((e.clientX - rect.left) / rect.width) * vbW;
+    const clickPxY = clampedOrigin.y + ((e.clientY - rect.top) / rect.height) * vbH;
+    const wx = Math.max(
+      CITY_BOUNDS.minX + 1,
+      Math.min(CITY_BOUNDS.maxX - 1, +toWorldX(clickPxX).toFixed(1))
+    );
+    const wz = Math.max(
+      CITY_BOUNDS.minZ + 1,
+      Math.min(CITY_BOUNDS.maxZ - 1, +toWorldZ(clickPxY).toFixed(1))
+    );
     setSelectedKey(null);
     onSetWaypoint({
       x: wx,
@@ -231,6 +365,29 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       label: `GPS Pin (${wx.toFixed(0)}, ${wz.toFixed(0)})`,
       color: '#f59e0b',
     });
+  };
+
+  const handleStepZoom = (dir: 1 | -1) => {
+    const nextIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, zoomIdx + dir));
+    if (nextIdx === zoomIdx) return;
+    const centerSvgX = clampedOrigin.x + vbW / 2;
+    const centerSvgY = clampedOrigin.y + vbH / 2;
+    centerOnSvgPoint(centerSvgX, centerSvgY, nextIdx);
+  };
+
+  const handleWheelZoom = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (Math.abs(e.deltaY) < 4) return;
+    handleStepZoom(e.deltaY < 0 ? 1 : -1);
+  };
+
+  const selectPoiAndFocus = (poi: MapPoi, fromDirectory = false) => {
+    setSelectedKey(poi.key);
+    if (zoom > 1) {
+      centerOnSvgPoint(toX(poi.x), toY(poi.z), zoomIdx);
+    }
+    if (fromDirectory) {
+      setMobileSheetOpen(false);
+    }
   };
 
   return (
@@ -242,7 +399,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-3 sm:p-5"
+          className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-1.5 sm:p-4"
         >
           <motion.div
             key="dds-city-map-panel"
@@ -250,33 +407,33 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 10 }}
             transition={{ duration: 0.18, ease: PS1_EASE }}
-            className="w-full max-w-5xl h-[94dvh] sm:h-[90vh] max-h-[820px] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-5xl h-[96dvh] sm:h-[90vh] max-h-[840px] rounded-xl border border-slate-700 bg-[#0d1118] shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Header Bar */}
-            <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-slate-800 bg-[#131822] flex items-center justify-between gap-2 sm:gap-3 flex-wrap shrink-0">
+            <div className="px-3 sm:px-4 py-2 sm:py-3 border-b border-slate-800 bg-[#131822] flex items-center justify-between gap-2 flex-wrap shrink-0">
               <div className="min-w-0 flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded bg-emerald-950/80 border border-emerald-700/70 flex items-center justify-center shrink-0">
                   <MapIcon className="w-4 h-4 text-emerald-400" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-display font-bold text-slate-100 truncate">
-                    VerdeChain Tactical District Map
+                    District Tactical Map
                   </h2>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    Tap any building/marker to inspect · Tap roads to pin GPS beacon
+                  <p className="text-[11px] text-slate-400 truncate hidden sm:block">
+                    Drag to pan when zoomed · Tap markers to inspect · Tap roads for GPS pin
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
-                <div className="flex items-center gap-1 bg-[#0b0e14] p-1 rounded border border-slate-800 overflow-x-auto max-w-full os-scroll">
+              <div className="flex items-center gap-1.5 w-full lg:w-auto justify-between lg:justify-end">
+                <div className="flex items-center gap-1 bg-[#0b0e14] p-1 rounded-lg border border-slate-800 overflow-x-auto max-w-full os-scroll">
                   {(
                     [
                       ['all', 'All'],
-                      ['ops', 'Grow Sites'],
-                      ['businesses', 'Shops (9)'],
-                      ['civic', 'Civic Lots (7)'],
-                      ['buildings', 'Exteriors (9)'],
+                      ['ops', 'Grow Ops'],
+                      ['businesses', 'Shops'],
+                      ['civic', 'Civic'],
+                      ['buildings', 'Buildings'],
                       ['buyers', 'Buyers'],
                     ] as const
                   ).map(([id, label]) => (
@@ -284,7 +441,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       key={id}
                       type="button"
                       onClick={() => setFilter(id)}
-                      className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      className={`min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
                         filter === id
                           ? 'bg-[#345D9D] text-white'
                           : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -298,22 +455,29 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono flex items-center gap-1 shrink-0"
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono flex items-center justify-center gap-1.5 shrink-0"
+                  aria-label="Close Map"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Close (M)</span>
+                  <X className="w-4 h-4" />
+                  <span className="hidden sm:inline">Close [M]</span>
                 </button>
               </div>
             </div>
 
-            {/* Map + Sidebar Body */}
-            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+            {/* Map Canvas + Desktop Sidebar / Mobile Collapsible Bottom Sheet */}
+            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
               {/* Interactive Tactical Grid */}
-              <div className="flex-1 min-h-[220px] bg-[#090c12] p-2 sm:p-3 flex items-center justify-center relative overflow-hidden">
+              <div className="flex-1 min-h-0 bg-[#090c12] p-1.5 sm:p-3 flex items-center justify-center relative overflow-hidden">
                 <svg
-                  viewBox={`0 0 ${svgW} ${svgH}`}
+                  ref={svgRef}
+                  viewBox={`${clampedOrigin.x} ${clampedOrigin.y} ${vbW} ${vbH}`}
+                  onPointerDown={handleSvgPointerDown}
+                  onPointerMove={handleSvgPointerMove}
+                  onPointerUp={handleSvgPointerUp}
+                  onPointerCancel={handleSvgPointerUp}
+                  onWheel={handleWheelZoom}
                   onClick={handleSvgClick}
-                  className="w-full h-full max-w-[680px] max-h-[550px] rounded-lg border border-slate-800 bg-[#121722] cursor-crosshair shadow-inner select-none"
+                  className="w-full h-full max-w-[740px] max-h-full rounded-lg border border-slate-800 bg-[#121722] cursor-crosshair shadow-inner select-none touch-none"
                 >
                   <defs>
                     <pattern
@@ -368,7 +532,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     );
                   })}
 
-                  {/* Main Avenues (2 N-S + 1 E-W Boulevard) */}
+                  {/* Main Avenues */}
                   {CITY_STREETS.nsAvenues.map((ax) => (
                     <g key={`map-ns-${ax}`}>
                       <rect
@@ -447,6 +611,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         className="cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (dragRef.current.movedPx > 7) return;
                           setSelectedKey(`civic:${lot.upgradeId}`);
                         }}
                       >
@@ -495,6 +660,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         className="cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (dragRef.current.movedPx > 7) return;
                           if (biz) setSelectedKey(`biz:${biz.id}`);
                           else if (BUILDING_RENOVATIONS.some((r) => r.buildingId === b.id)) {
                             setSelectedKey(`bldg:${b.id}`);
@@ -524,94 +690,177 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         x2={toX(waypoint.x)}
                         y2={toY(waypoint.z)}
                         stroke="#f59e0b"
-                        strokeWidth={1.8}
+                        strokeWidth={2}
                         strokeDasharray="6 5"
-                        strokeOpacity={0.85}
+                        strokeOpacity={0.9}
                       />
                       <circle
                         cx={toX(waypoint.x)}
                         cy={toY(waypoint.z)}
-                        r={10}
+                        r={11}
                         fill="none"
                         stroke="#fbbf24"
-                        strokeWidth={2}
+                        strokeWidth={2.2}
                       />
                       <circle
                         cx={toX(waypoint.x)}
                         cy={toY(waypoint.z)}
-                        r={4}
+                        r={4.5}
                         fill="#f59e0b"
                         stroke="#111827"
-                        strokeWidth={1.2}
+                        strokeWidth={1.3}
                       />
                     </g>
                   )}
 
-                  {/* Filtered POI Markers */}
-                  {visiblePois.map((poi) => {
-                    const px = toX(poi.x);
-                    const py = toY(poi.z);
-                    const isSel = selectedKey === poi.key;
-                    const color =
-                      poi.category === 'ops'
-                        ? poi.statusTone === 'emerald'
-                          ? '#22c55e'
-                          : '#94a3b8'
-                        : poi.category === 'businesses'
-                        ? poi.statusTone === 'emerald'
-                          ? '#10b981'
-                          : '#38bdf8'
-                        : poi.category === 'civic'
-                        ? poi.statusTone === 'emerald'
-                          ? '#2dd4bf'
-                          : '#f59e0b'
-                        : poi.category === 'buildings'
-                        ? poi.statusTone === 'emerald'
-                          ? '#34d399'
-                          : '#cbd5e1'
-                        : '#fbbf24';
+                  {/* Non-Grow-Op POI Markers (under Grow Ops for priority visibility) */}
+                  {visiblePois
+                    .filter((p) => p.category !== 'ops')
+                    .map((poi) => {
+                      const px = toX(poi.x);
+                      const py = toY(poi.z);
+                      const isSel = selectedKey === poi.key;
+                      const color =
+                        poi.category === 'businesses'
+                          ? poi.statusTone === 'emerald'
+                            ? '#10b981'
+                            : '#38bdf8'
+                          : poi.category === 'civic'
+                          ? poi.statusTone === 'emerald'
+                            ? '#2dd4bf'
+                            : '#f59e0b'
+                          : poi.category === 'buildings'
+                          ? poi.statusTone === 'emerald'
+                            ? '#34d399'
+                            : '#cbd5e1'
+                          : '#fbbf24';
 
-                    return (
-                      <g
-                        key={poi.key}
-                        className="cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedKey(poi.key);
-                        }}
-                      >
-                        <circle
-                          cx={px}
-                          cy={py}
-                          r={isSel ? 8.5 : 6}
-                          fill={color}
-                          stroke={isSel ? '#ffffff' : '#090d16'}
-                          strokeWidth={isSel ? 2.4 : 1.4}
-                        />
-                        <text
-                          x={px}
-                          y={py + 2.8}
-                          textAnchor="middle"
-                          fill="#090d16"
-                          fontSize="7"
-                          fontFamily="monospace"
-                          fontWeight="800"
+                      return (
+                        <g
+                          key={poi.key}
+                          className="cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (dragRef.current.movedPx > 7) return;
+                            setSelectedKey(poi.key);
+                          }}
                         >
-                          {poi.category === 'ops'
-                            ? 'G'
-                            : poi.category === 'businesses'
-                            ? '$'
-                            : poi.category === 'civic'
-                            ? 'C'
-                            : poi.category === 'buildings'
-                            ? 'B'
-                            : 'D'}
-                        </text>
-                      </g>
-                    );
-                  })}
+                          <circle
+                            cx={px}
+                            cy={py}
+                            r={isSel ? 9 : 6.2}
+                            fill={color}
+                            stroke={isSel ? '#ffffff' : '#090d16'}
+                            strokeWidth={isSel ? 2.5 : 1.4}
+                          />
+                          <text
+                            x={px}
+                            y={py + 2.8}
+                            textAnchor="middle"
+                            fill="#090d16"
+                            fontSize="7"
+                            fontFamily="monospace"
+                            fontWeight="800"
+                          >
+                            {poi.category === 'businesses'
+                              ? '$'
+                              : poi.category === 'civic'
+                              ? 'C'
+                              : poi.category === 'buildings'
+                              ? 'B'
+                              : 'D'}
+                          </text>
+                        </g>
+                      );
+                    })}
 
-                  {/* Police Patrols (Sky Blue if Bribed, Yellow/Blue if Active) */}
+                  {/* DISTINCTIVE Grow Op Compound Markers */}
+                  {visiblePois
+                    .filter((p) => p.category === 'ops')
+                    .map((poi) => {
+                      const tid = poi.key.replace('op:', '');
+                      const px = toX(poi.x);
+                      const py = toY(poi.z);
+                      const isSel = selectedKey === poi.key;
+                      const unlocked = poi.statusTone === 'emerald';
+                      const isFocused = tid === focusedSiteId;
+                      const tierNum = FACILITY_ORDER.indexOf(tid as typeof focusedSiteId) + 1;
+
+                      return (
+                        <g
+                          key={poi.key}
+                          className="cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (dragRef.current.movedPx > 7) return;
+                            setSelectedKey(poi.key);
+                          }}
+                        >
+                          {/* Active / Selected Outer Compound Halo */}
+                          {(isFocused || isSel) && (
+                            <rect
+                              x={px - 14}
+                              y={py - 14}
+                              width={28}
+                              height={28}
+                              rx={4}
+                              transform={`rotate(45 ${px} ${py})`}
+                              fill="none"
+                              stroke={isSel ? '#ffffff' : '#4ade80'}
+                              strokeWidth={2}
+                            />
+                          )}
+                          {/* Rotated Diamond Compound Badge */}
+                          <rect
+                            x={px - 10}
+                            y={py - 10}
+                            width={20}
+                            height={20}
+                            rx={3}
+                            transform={`rotate(45 ${px} ${py})`}
+                            fill={unlocked ? '#16a34a' : '#1e293b'}
+                            stroke={unlocked ? '#86efac' : '#f59e0b'}
+                            strokeWidth={2}
+                            strokeDasharray={unlocked ? undefined : '3 2'}
+                          />
+                          <text
+                            x={px}
+                            y={py + 3.2}
+                            textAnchor="middle"
+                            fill={unlocked ? '#ffffff' : '#fcd34d'}
+                            fontSize="8.5"
+                            fontFamily="monospace"
+                            fontWeight="900"
+                          >
+                            G{tierNum}
+                          </text>
+                          {/* High-Contrast GROW Tag */}
+                          <rect
+                            x={px - 18}
+                            y={py + 13}
+                            width={36}
+                            height={10.5}
+                            rx={2.5}
+                            fill="#052e16"
+                            stroke={unlocked ? '#22c55e' : '#f59e0b'}
+                            strokeWidth={0.9}
+                          />
+                          <text
+                            x={px}
+                            y={py + 20.5}
+                            textAnchor="middle"
+                            fill={unlocked ? '#86efac' : '#fde68a'}
+                            fontSize="7"
+                            fontFamily="monospace"
+                            fontWeight="800"
+                          >
+                            {isFocused ? 'ACTIVE OP' : unlocked ? 'GROW OP' : 'LEASE OP'}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                  {/* Police Patrols */}
                   {radar.cops.map((c) => {
                     const cx = toX(c.x);
                     const cy = toY(c.z);
@@ -636,39 +885,225 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           r={5}
                           fill={isBribed ? '#0284c7' : '#ef4444'}
                           stroke="#f8fafc"
-                          strokeWidth={1.2}
+                          strokeWidth={1.3}
                         />
                       </g>
                     );
                   })}
 
-                  {/* Player + FOV Cone */}
+                  {/* HIGH-CONTRAST PLAYER BEACON + FOV CONE + YOU TAG */}
                   {(() => {
                     const px = toX(playerX);
                     const py = toY(playerZ);
                     const deg = (radar.playerYaw * 180) / Math.PI;
                     return (
-                      <g transform={`translate(${px}, ${py}) rotate(${-deg})`} pointerEvents="none">
-                        <path
-                          d="M 0 0 L -22 40 A 45 45 0 0 0 22 40 Z"
-                          fill="#34d399"
-                          fillOpacity={0.18}
+                      <g pointerEvents="none">
+                        {/* Outer Halo Ring */}
+                        <circle
+                          cx={px}
+                          cy={py}
+                          r={15}
+                          fill="#22d3ee"
+                          fillOpacity={0.14}
+                          stroke="#22d3ee"
+                          strokeWidth={1.8}
                         />
-                        <polygon
-                          points="0,8.5 -6,-6 6,-6"
-                          fill="#34d399"
-                          stroke="#022c22"
-                          strokeWidth={1.5}
+                        {/* Heading Arrow + Cone */}
+                        <g transform={`translate(${px}, ${py}) rotate(${-deg})`}>
+                          <path
+                            d="M 0 0 L -24 44 A 48 48 0 0 0 24 44 Z"
+                            fill="#22d3ee"
+                            fillOpacity={0.22}
+                          />
+                          <polygon
+                            points="0,12 -8.5,-7 0,-3 8.5,-7"
+                            fill="#22d3ee"
+                            stroke="#ffffff"
+                            strokeWidth={2}
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                        {/* YOU Chip */}
+                        <rect
+                          x={px - 14}
+                          y={py - 26}
+                          width={28}
+                          height={11.5}
+                          rx={3}
+                          fill="#083344"
+                          stroke="#22d3ee"
+                          strokeWidth={1.2}
                         />
+                        <text
+                          x={px}
+                          y={py - 18}
+                          textAnchor="middle"
+                          fill="#ecfeff"
+                          fontSize="7.5"
+                          fontFamily="monospace"
+                          fontWeight="900"
+                        >
+                          YOU
+                        </text>
                       </g>
                     );
                   })()}
                 </svg>
+
+                {/* Floating Map Zoom + Center-On-Player Controls */}
+                <div className="absolute top-3 right-3 flex flex-col gap-1.5 z-10">
+                  <button
+                    type="button"
+                    onClick={() => handleStepZoom(1)}
+                    disabled={zoomIdx >= ZOOM_LEVELS.length - 1}
+                    className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-700 bg-[#10141c]/95 hover:bg-slate-800 disabled:opacity-40 text-slate-100 flex items-center justify-center shadow-lg"
+                    title="Zoom In"
+                    aria-label="Zoom In"
+                  >
+                    <ZoomIn className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStepZoom(-1)}
+                    disabled={zoomIdx <= 0}
+                    className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-700 bg-[#10141c]/95 hover:bg-slate-800 disabled:opacity-40 text-slate-100 flex items-center justify-center shadow-lg"
+                    title="Zoom Out"
+                    aria-label="Zoom Out"
+                  >
+                    <ZoomOut className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => centerOnPlayer()}
+                    className="min-h-[44px] min-w-[44px] rounded-lg border border-cyan-600/80 bg-[#0c1b24]/95 hover:bg-cyan-950 text-cyan-300 flex items-center justify-center shadow-lg"
+                    title="Center on Player"
+                    aria-label="Center Map on You"
+                  >
+                    <Crosshair className="w-4 h-4" />
+                  </button>
+                  <div className="px-1.5 py-0.5 rounded bg-[#10141c]/95 border border-slate-800 text-[10px] font-mono tabular-nums text-center text-slate-300">
+                    {zoom.toFixed(1)}x
+                  </div>
+                </div>
               </div>
 
-              {/* Right-hand Tactical Dossier Sidebar */}
-              <div className="w-full lg:w-80 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#11151d] flex flex-col shrink-0 max-h-[38dvh] lg:max-h-none">
-                {/* Active Waypoint Bar */}
+              {/* Mobile Collapsible Bottom Drawer */}
+              <div className="lg:hidden border-t border-slate-800 bg-[#11151d] shrink-0">
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    {selectedPoi ? (
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-100 truncate">
+                          {selectedPoi.title}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {selectedPoi.status} · {selectedPoi.subtitle}
+                        </div>
+                      </div>
+                    ) : waypoint ? (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Compass className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span className="text-xs font-medium text-amber-200 truncate">
+                          {waypoint.label} ({waypointDist.toFixed(0)}m)
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-400 truncate">
+                        Tap a marker or open directory ({visiblePois.length})
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedPoi && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSetWaypoint({
+                            x: selectedPoi.x,
+                            z: selectedPoi.z,
+                            label: selectedPoi.title,
+                            color: '#f59e0b',
+                          })
+                        }
+                        className="min-h-[44px] px-3 rounded-lg bg-amber-600 text-white text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>Pin</span>
+                      </button>
+                    )}
+                    {selectedPoi?.inspectTarget && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onInspectTarget(selectedPoi.inspectTarget!);
+                        }}
+                        className="min-h-[44px] px-3 rounded-lg bg-[#345D9D] text-white text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>Open</span>
+                      </button>
+                    )}
+                    {!selectedPoi && waypoint && (
+                      <button
+                        type="button"
+                        onClick={() => onSetWaypoint(null)}
+                        className="min-h-[44px] px-2.5 rounded-lg bg-slate-800 text-slate-200 text-xs"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMobileSheetOpen((v) => !v)}
+                      className="min-h-[44px] px-3 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 text-xs font-mono flex items-center gap-1"
+                    >
+                      <span>List ({visiblePois.length})</span>
+                      {mobileSheetOpen ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronUp className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {mobileSheetOpen && (
+                  <div className="h-[38dvh] border-t border-slate-800 overflow-y-auto os-scroll p-2.5 space-y-1.5">
+                    {visiblePois.map((poi) => {
+                      const isSel = selectedKey === poi.key;
+                      return (
+                        <button
+                          key={poi.key}
+                          type="button"
+                          onClick={() => selectPoiAndFocus(poi, true)}
+                          className={`w-full min-h-[44px] text-left p-2.5 rounded-lg border flex items-center justify-between gap-2 ${
+                            isSel
+                              ? 'border-emerald-500/80 bg-[#152520]'
+                              : 'border-slate-800 bg-[#151a24]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-100 truncate">
+                              {poi.title}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {poi.subtitle}
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-mono text-emerald-300 shrink-0">
+                            {poi.status}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop Right-hand Tactical Dossier Sidebar */}
+              <div className="hidden lg:flex w-80 border-l border-slate-800 bg-[#11151d] flex-col shrink-0">
                 <div className="p-3 border-b border-slate-800 bg-[#151a24] space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                     <span className="text-amber-400 flex items-center gap-1.5 font-semibold">
@@ -699,7 +1134,6 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   )}
                 </div>
 
-                {/* Selected POI Detail */}
                 {selectedPoi && (
                   <div className="p-3 border-b border-slate-800 bg-[#171d29] space-y-2.5 shrink-0">
                     <div className="flex items-start justify-between gap-2">
@@ -727,7 +1161,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             color: '#f59e0b',
                           })
                         }
-                        className="flex-1 py-1.5 px-2.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1"
+                        className="flex-1 min-h-[38px] py-1.5 px-2.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1"
                       >
                         <Navigation className="w-3 h-3 shrink-0" />
                         <span>Set GPS Pin</span>
@@ -739,7 +1173,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             onClose();
                             onInspectTarget(selectedPoi.inspectTarget!);
                           }}
-                          className="flex-1 py-1.5 px-2.5 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-[11px] font-semibold flex items-center justify-center gap-1"
+                          className="flex-1 min-h-[38px] py-1.5 px-2.5 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-[11px] font-semibold flex items-center justify-center gap-1"
                         >
                           <Building2 className="w-3 h-3 shrink-0" />
                           <span>Upgrade</span>
@@ -749,7 +1183,6 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   </div>
                 )}
 
-                {/* Scrollable Directory */}
                 <div className="flex-1 min-h-0 overflow-y-auto os-scroll p-2.5 space-y-1.5">
                   <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">
                     Directory ({visiblePois.length})
@@ -770,7 +1203,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       <button
                         key={poi.key}
                         type="button"
-                        onClick={() => setSelectedKey(poi.key)}
+                        onClick={() => selectPoiAndFocus(poi)}
                         className={`w-full text-left p-2 rounded border transition-colors flex items-center justify-between gap-2 ${
                           isSel
                             ? 'border-emerald-500/80 bg-[#152520]'
@@ -778,7 +1211,11 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         }`}
                       >
                         <div className="min-w-0 flex items-center gap-2">
-                          <Icon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              poi.category === 'ops' ? 'text-emerald-400' : 'text-slate-400'
+                            }`}
+                          />
                           <div className="min-w-0">
                             <div className="text-[11px] font-semibold text-slate-100 truncate">
                               {poi.title}
@@ -806,19 +1243,23 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   })}
                 </div>
 
-                {/* Legend Footer */}
-                <div className="p-2.5 border-t border-slate-800 bg-[#0d1118] grid grid-cols-2 gap-1 text-[10px] font-mono text-slate-400 shrink-0">
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-emerald-400" /> G: Grow Ops
+                {/* Compact Legend Footer */}
+                <div className="p-2.5 border-t border-slate-800 bg-[#0d1118] grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-400 shrink-0">
+                  <span className="flex items-center gap-1.5 text-cyan-300">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white inline-block" />
+                    YOU (Beacon)
                   </span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-sky-400" /> $: Storefronts
+                  <span className="flex items-center gap-1.5 text-emerald-300">
+                    <span className="w-2.5 h-2.5 rotate-45 bg-emerald-500 border border-emerald-200 inline-block" />
+                    G1–4 Grow Ops
                   </span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-teal-400" /> C: Civic Lots
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
+                    $ Storefronts
                   </span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-amber-400" /> D: Buyers / GPS
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
+                    D Buyers / C Civic
                   </span>
                 </div>
               </div>

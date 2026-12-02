@@ -72,13 +72,13 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className={
         compact
-          ? 'fixed top-[58px] right-3 z-20 flex flex-col items-end gap-1 select-none'
+          ? 'fixed top-[60px] right-2.5 z-20 flex flex-col items-end gap-1 select-none'
           : 'fixed bottom-4 left-4 z-20 hidden sm:flex flex-col gap-1.5 select-none'
       }
     >
       {radar.copSuspicion > 4 && (
-        <div className="px-2.5 py-1 rounded border border-rose-700/80 bg-rose-950/90 text-[11px] font-mono tabular-nums text-rose-200 flex items-center justify-between pointer-events-none">
-          <span>Patrol Alert</span>
+        <div className="px-2.5 py-1 rounded border border-rose-700/80 bg-rose-950/90 text-[11px] font-mono tabular-nums text-rose-200 flex items-center justify-between gap-2 pointer-events-none">
+          <span>Alert</span>
           <span>{Math.round(radar.copSuspicion)}%</span>
         </div>
       )}
@@ -86,7 +86,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
       {waypoint && (
         <div
           className={`px-2 py-0.5 rounded border border-amber-600/70 bg-[#1a1409]/95 text-[10px] font-mono tabular-nums text-amber-200 flex items-center justify-between gap-1.5 pointer-events-none ${
-            compact ? 'max-w-[116px]' : 'max-w-[184px]'
+            compact ? 'max-w-[126px]' : 'max-w-[184px]'
           }`}
         >
           <span className="flex items-center gap-1 truncate">
@@ -105,7 +105,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
         }}
         title="Open Full Tactical District Map (M)"
         className={`${
-          compact ? 'w-[116px]' : 'w-[184px]'
+          compact ? 'w-[126px]' : 'w-[184px]'
         } text-left rounded-lg border border-slate-700 hover:border-emerald-500/70 bg-[#0d1118]/95 p-1 shadow-xl transition-colors group`}
       >
         <div className="relative">
@@ -115,7 +115,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
             viewBox={`0 0 ${wPx} ${hPx}`}
             className="rounded bg-[#131823] block w-full h-auto"
           >
-            {/* 6-Block Road Grid: 2 N-S avenues + 1 E-W boulevard */}
+            {/* 6-Block Road Grid */}
             {CITY_STREETS.nsAvenues.map((ax) => (
               <g key={`ns-${ax}`}>
                 <rect
@@ -159,7 +159,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               </g>
             ))}
 
-            {/* Civic Slum Lots -> Modern Civic Landmarks */}
+            {/* Civic Landmarks */}
             {CIVIC_SLUM_LOTS.map((lot) => {
               const lvl =
                 state.civicLevels?.[lot.upgradeId] ??
@@ -208,27 +208,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Facility Portals (Green = Unlocked/Active, Slate = Leasable) */}
-            {FACILITY_ORDER.map((tid) => {
-              const portal = FACILITY_PORTALS[tid];
-              const unlocked = Boolean(state.sites?.[tid]?.unlocked || tid === state.facilityTier);
-              const isFocused = tid === focusedSiteId;
-              return (
-                <rect
-                  key={tid}
-                  x={toX(portal.x) - 3}
-                  y={toY(portal.z) - 3}
-                  width={6}
-                  height={6}
-                  rx={1.1}
-                  fill={unlocked ? '#22c55e' : '#64748b'}
-                  stroke={isFocused ? '#ffffff' : '#052e16'}
-                  strokeWidth={isFocused ? 1.1 : 0.7}
-                />
-              );
-            })}
-
-            {/* Storefronts (Sky = Buyable, Emerald = Owned) */}
+            {/* Storefronts */}
             {CITY_BUSINESS_SPOTS.map((spot) => {
               const owned = (state.ownedBusinesses?.[spot.businessId]?.level ?? 0) > 0;
               const bx = toX(spot.x);
@@ -236,10 +216,10 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               return (
                 <rect
                   key={spot.businessId}
-                  x={bx - 2}
-                  y={by - 2}
-                  width={4}
-                  height={4}
+                  x={bx - 1.8}
+                  y={by - 1.8}
+                  width={3.6}
+                  height={3.6}
                   rx={0.8}
                   fill={owned ? '#10b981' : '#38bdf8'}
                   stroke="#0f172a"
@@ -248,7 +228,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Direct-Sale Street Buyers (Gold circles for unlocked buyers) */}
+            {/* Direct-Sale Street Buyers */}
             {DISTRIBUTOR_SPOTS.map((spot) => {
               const dist = DISTRIBUTORS.find((d) => d.id === spot.distributorId);
               if (!dist || FACILITY_ORDER.indexOf(dist.tierRequired) > highestTierIdx) {
@@ -269,6 +249,41 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
+            {/* Distinctive Diamond Grow Op Markers */}
+            {FACILITY_ORDER.map((tid) => {
+              const portal = FACILITY_PORTALS[tid];
+              const unlocked = Boolean(state.sites?.[tid]?.unlocked || tid === state.facilityTier);
+              const isFocused = tid === focusedSiteId;
+              const gx = toX(portal.x);
+              const gy = toY(portal.z);
+              return (
+                <g key={tid}>
+                  <rect
+                    x={gx - 3.8}
+                    y={gy - 3.8}
+                    width={7.6}
+                    height={7.6}
+                    rx={1.2}
+                    transform={`rotate(45 ${gx} ${gy})`}
+                    fill={unlocked ? '#16a34a' : '#334155'}
+                    stroke={isFocused ? '#ffffff' : unlocked ? '#86efac' : '#f59e0b'}
+                    strokeWidth={isFocused ? 1.3 : 0.9}
+                  />
+                  <text
+                    x={gx}
+                    y={gy + 2}
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize="4.6"
+                    fontFamily="monospace"
+                    fontWeight="900"
+                  >
+                    G
+                  </text>
+                </g>
+              );
+            })}
+
             {/* GPS Waypoint Dashed Route & Pin */}
             {waypoint && (
               <g>
@@ -278,9 +293,9 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                   x2={toX(waypoint.x)}
                   y2={toY(waypoint.z)}
                   stroke="#f59e0b"
-                  strokeWidth={1.1}
+                  strokeWidth={1.2}
                   strokeDasharray="3 2.5"
-                  strokeOpacity={0.8}
+                  strokeOpacity={0.85}
                 />
                 <polygon
                   points={`${toX(waypoint.x)},${toY(waypoint.z) - 4} ${toX(waypoint.x) + 4},${toY(waypoint.z)} ${toX(waypoint.x)},${toY(waypoint.z) + 4} ${toX(waypoint.x) - 4},${toY(waypoint.z)}`}
@@ -291,7 +306,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               </g>
             )}
 
-            {/* Police Patrols (Sky Blue when Bribed, Yellow/Red when Active) */}
+            {/* Police Patrols */}
             {radar.cops.map((c, idx) => {
               const cx = toX(c.x);
               const cy = toY(c.z);
@@ -322,22 +337,34 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Player Marker + Live FOV Wedge */}
+            {/* Unmistakable Cyan Player Beacon + FOV Wedge */}
             {(() => {
               const deg = (radar.playerYaw * 180) / Math.PI;
               return (
-                <g transform={`translate(${px}, ${py}) rotate(${-deg})`}>
-                  <path
-                    d="M 0 0 L -8 15 A 17 17 0 0 0 8 15 Z"
-                    fill="#34d399"
-                    fillOpacity={0.22}
+                <g>
+                  <circle
+                    cx={px}
+                    cy={py}
+                    r={6.2}
+                    fill="#22d3ee"
+                    fillOpacity={0.18}
+                    stroke="#22d3ee"
+                    strokeWidth={1}
                   />
-                  <polygon
-                    points="0,4.6 -3.1,-3.4 3.1,-3.4"
-                    fill="#34d399"
-                    stroke="#022c22"
-                    strokeWidth={0.9}
-                  />
+                  <g transform={`translate(${px}, ${py}) rotate(${-deg})`}>
+                    <path
+                      d="M 0 0 L -8.5 16 A 18 18 0 0 0 8.5 16 Z"
+                      fill="#22d3ee"
+                      fillOpacity={0.28}
+                    />
+                    <polygon
+                      points="0,5.2 -3.6,-3.6 0,-1.4 3.6,-3.6"
+                      fill="#22d3ee"
+                      stroke="#ffffff"
+                      strokeWidth={1}
+                      strokeLinejoin="round"
+                    />
+                  </g>
                 </g>
               );
             })()}

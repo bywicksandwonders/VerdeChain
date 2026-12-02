@@ -7,19 +7,25 @@ import {
   FACILITY_TIERS,
   STRAINS,
 } from '../../data/catalog';
-import { getHighestUnlockedTierIndex, getUnlockedSites } from '../../state/gameReducer';
-import { FacilityTierId, GameState } from '../../types/game';
+import {
+  BAG_MAX_SLOTS,
+  getBagStockSummary,
+  getHighestUnlockedTierIndex,
+  getUnlockedSites,
+} from '../../state/gameReducer';
+import { getDistributorShiftInfo } from '../../state/timeSystem';
+import { FacilityTierId, GameState, SellableProduct } from '../../types/game';
 import {
   ArrowUpRight,
+  Backpack,
   CheckCircle2,
+  Clock,
   Coins,
   Lock,
   MessageSquare,
   ShoppingBag,
   Users,
 } from 'lucide-react';
-
-type SellableProduct = 'driedFlower' | 'curedFlower' | 'oil' | 'edibles';
 
 interface CommsAppProps {
   state: GameState;
@@ -33,6 +39,7 @@ interface CommsAppProps {
   onSwitchSite?: (siteId: FacilityTierId) => void;
   onToggleAutoRestock?: () => void;
   onOpenLeases?: () => void;
+  onOpenBag?: () => void;
 }
 
 export const CommsApp: React.FC<CommsAppProps> = ({
@@ -43,6 +50,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   onSwitchSite,
   onToggleAutoRestock,
   onOpenLeases,
+  onOpenBag,
 }) => {
   const [tab, setTab] = useState<'distributors' | 'crew'>('distributors');
   const [selectedDistId, setSelectedDistId] = useState<string>(
@@ -64,11 +72,15 @@ export const CommsApp: React.FC<CommsAppProps> = ({
 
   const activeDist = DISTRIBUTORS.find((d) => d.id === selectedDistId) || DISTRIBUTORS[0];
   const distUnlocked = FACILITY_ORDER.indexOf(activeDist.tierRequired) <= highestTierIdx;
+  const shiftInfo = getDistributorShiftInfo(activeDist.id, state.dayProgress);
   const thread = state.messages[activeDist.id] || [];
 
   const totalCrewEmpire = unlockedSites.reduce((sum, s) => sum + s.employees.length, 0);
+  const bagSummary = getBagStockSummary(state.bag);
 
-  const getProductQty = (prod: SellableProduct) => {
+  const getBagQty = (prod: SellableProduct) => bagSummary[prod];
+
+  const getVaultQty = (prod: SellableProduct) => {
     if (prod === 'driedFlower') return state.inventory.driedFlowerGrams;
     if (prod === 'curedFlower') return state.inventory.curedFlowerGrams;
     if (prod === 'oil') return state.inventory.oilGrams;
@@ -91,6 +103,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
         qty *
         BASE_PRICES_LTC[prod] *
         specialtyMult *
+        shiftInfo.bonusMult *
         state.streetDemandMultiplier *
         trustBonus
       ).toFixed(4)
@@ -107,7 +120,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
         <div className="min-w-0">
           <div className="text-sm font-semibold text-slate-100 truncate">Encrypted Network</div>
           <div className="text-[11px] text-slate-400 truncate">
-            Sell Any Product Anytime · Wholesale Buyers & Crew
+            Deals pull from your Carry Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS}) · Shift windows +15%
           </div>
         </div>
         <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0">
@@ -140,6 +153,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-800 bg-[#131720] overflow-x-auto os-scroll shrink-0">
             {DISTRIBUTORS.map((d) => {
               const unlocked = FACILITY_ORDER.indexOf(d.tierRequired) <= highestTierIdx;
+              const dShift = getDistributorShiftInfo(d.id, state.dayProgress);
               return (
                 <button
                   key={d.id}
@@ -153,6 +167,9 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                 >
                   {!unlocked && <Lock className="w-3 h-3 text-slate-500 shrink-0" />}
                   <span>{d.name}</span>
+                  {unlocked && dShift.isOnShift && (
+                    <span className="text-[10px] font-mono text-emerald-400">+15%</span>
+                  )}
                 </button>
               );
             })}
@@ -169,6 +186,20 @@ export const CommsApp: React.FC<CommsAppProps> = ({
               </div>
               <div className="text-[11px] text-slate-400 leading-snug">{activeDist.description}</div>
 
+              <div
+                className={`px-2.5 py-1.5 rounded border text-[11px] font-mono flex items-center justify-between gap-2 flex-wrap ${
+                  shiftInfo.isOnShift
+                    ? 'border-emerald-700/60 bg-emerald-950/35 text-emerald-300'
+                    : 'border-slate-700 bg-[#12161f] text-slate-400'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>{shiftInfo.badgeLabel}</span>
+                </span>
+                <span className="text-[10px]">{shiftInfo.windowLabel}</span>
+              </div>
+
               {!distUnlocked && (
                 <div className="p-2.5 rounded border border-amber-800/60 bg-amber-950/25 space-y-2">
                   <div className="text-[11px] font-semibold text-amber-300">
@@ -179,12 +210,6 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                     your Phone [P] or Workstation PC and pay the{' '}
                     <span className="font-mono text-amber-300">{requiredTier.depositLTC.toFixed(1)} LTC</span>{' '}
                     facility lease deposit (keeps all earlier sites running).
-                  </div>
-                  <div className="text-[11px] text-emerald-300/90 leading-snug">
-                    Tip: You can already sell {productShort[activeDist.preferredProduct].name} anytime via{' '}
-                    <span className="font-semibold">Dante &quot;Corner&quot;</span> (Tier 1). Unlocking{' '}
-                    {activeDist.name} adds{' '}
-                    <span className="font-mono">{activeDist.payoutMultiplier.toFixed(2)}x</span> wholesale payouts.
                   </div>
                   <div className="flex items-center gap-2 flex-wrap pt-0.5">
                     {onOpenLeases && (
@@ -209,29 +234,38 @@ export const CommsApp: React.FC<CommsAppProps> = ({
               )}
             </div>
 
-            {/* Direct Counter: Sell ANY Produced Product Anytime */}
+            {/* Direct Counter: Sells Carry Bag items */}
             {distUnlocked && (
               <div className="p-3 rounded border border-slate-800 bg-[#151a24] space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                     <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    Direct Drop · Sell Any Stash Now
+                    Direct Drop · Sell Carry Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS})
                   </span>
-                  <span className="text-[10px] font-mono text-slate-400">
-                    Instant P2P LTC
-                  </span>
+                  {onOpenBag && (
+                    <button
+                      type="button"
+                      onClick={onOpenBag}
+                      className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 flex items-center gap-1"
+                    >
+                      <Backpack className="w-3 h-3" />
+                      Manage Bag
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
                   {allProducts.map((prod) => {
-                    const qty = getProductQty(prod);
+                    const bagQty = getBagQty(prod);
+                    const vaultQty = getVaultQty(prod);
                     const minUnit = prod === 'edibles' ? 1 : 0.5;
-                    const canSell = qty >= minUnit;
+                    const canSell = bagQty >= minUnit;
                     const isSpecialty = prod === activeDist.preferredProduct;
-                    const quickQty = Math.min(qty, 5);
+                    const quickQty = Math.min(bagQty, 5);
                     const unitRate =
                       BASE_PRICES_LTC[prod] *
                       (isSpecialty ? activeDist.payoutMultiplier : 1.0) *
+                      shiftInfo.bonusMult *
                       state.streetDemandMultiplier;
 
                     return (
@@ -251,22 +285,26 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                             )}
                           </div>
                           <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                            In stash:{' '}
-                            <span className="text-slate-200">
-                              {qty.toFixed(prod === 'edibles' ? 0 : 1)}
+                            Bag:{' '}
+                            <span className={canSell ? 'text-emerald-300 font-semibold' : 'text-slate-300'}>
+                              {bagQty.toFixed(prod === 'edibles' ? 0 : 1)}
                               {productShort[prod].unit}
-                            </span>{' '}
-                            · {unitRate.toFixed(4)} LTC/{productShort[prod].unit}
+                            </span>
+                            {' · '}
+                            Vault: {vaultQty.toFixed(prod === 'edibles' ? 0 : 1)}
+                            {productShort[prod].unit}
+                            {' · '}
+                            {unitRate.toFixed(4)} LTC/{productShort[prod].unit}
                           </div>
                         </div>
 
                         {canSell ? (
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {qty > quickQty && (
+                            {bagQty > quickQty && (
                               <button
                                 type="button"
                                 onClick={() => onSellDirect(activeDist.id, prod, quickQty)}
-                                className="px-2 py-1 text-[11px] font-mono font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap"
+                                className="min-h-[34px] px-2.5 py-1 text-[11px] font-mono font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-100 whitespace-nowrap"
                               >
                                 Sell {quickQty}
                                 {productShort[prod].unit}
@@ -275,14 +313,14 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                             <button
                               type="button"
                               onClick={() => onSellDirect(activeDist.id, prod)}
-                              className="px-2.5 py-1 text-[11px] font-mono font-semibold rounded bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap"
+                              className="min-h-[34px] px-2.5 py-1 text-[11px] font-mono font-semibold rounded bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap"
                             >
-                              Sell All (+{calcDirectPayout(prod, qty).toFixed(3)} LTC)
+                              Sell Bag (+{calcDirectPayout(prod, bagQty).toFixed(3)} LTC)
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
-                            None in stash
+                          <span className="text-[11px] text-amber-300/80 whitespace-nowrap shrink-0">
+                            {vaultQty >= minUnit ? 'In Vault — Pack indoors' : 'None carried'}
                           </span>
                         )}
                       </div>

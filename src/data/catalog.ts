@@ -1082,7 +1082,7 @@ export const DISTRICT_TASKS: DistrictTaskDef[] = [
     perkLabel: '+0.35 LTC · -3 Base Heat',
     heatReduction: 3,
     demandBonus: 0.02,
-    waypoint: { x: -22.2, z: 6.9, label: '214 Oak Duplex Facade' },
+    waypoint: { x: -22.2, z: 7.0, label: '214 Oak Duplex Facade' },
   },
   {
     id: 'task_buy_bodega',
@@ -1093,7 +1093,7 @@ export const DISTRICT_TASKS: DistrictTaskDef[] = [
     perkLabel: '+0.55 LTC · +4% Demand',
     heatReduction: 2,
     demandBonus: 0.04,
-    waypoint: { x: -31.8, z: 6.85, label: 'West Corner Bodega' },
+    waypoint: { x: -31.8, z: 7.0, label: 'West Corner Bodega' },
   },
   {
     id: 'task_build_park',
@@ -1137,7 +1137,7 @@ export const DISTRICT_TASKS: DistrictTaskDef[] = [
     perkLabel: '+0.85 LTC · +6% Demand',
     heatReduction: 2,
     demandBonus: 0.06,
-    waypoint: { x: 0.0, z: 25.8, label: 'Starlight Twin Cinema' },
+    waypoint: { x: 0.0, z: 25.6, label: 'Starlight Twin Cinema' },
   },
   {
     id: 'task_upgrade_civic_lv2',

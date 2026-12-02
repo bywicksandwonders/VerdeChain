@@ -13,12 +13,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { getClockInfo } from '../state/timeSystem';
 import {
   CityBusinessId,
   CityUpgradeId,
   FacilityTierId,
   GameState,
   SaveSlot,
+  SellableProduct,
   StrainId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
@@ -45,12 +47,13 @@ interface ComputerOSProps {
   onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
   onSellDirect: (
     distributorId: string,
-    product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
+    product: SellableProduct,
     qty?: number
   ) => void;
   onHireEmployee: (empId: string, siteId?: FacilityTierId) => void;
   onSwitchSite?: (siteId: FacilityTierId) => void;
   onToggleAutoRestock?: () => void;
+  onOpenBag?: () => void;
   onRentTier: (tierId: FacilityTierId) => void;
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
@@ -92,6 +95,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onHireEmployee,
   onSwitchSite,
   onToggleAutoRestock,
+  onOpenBag,
   onRentTier,
   onBuyBusiness,
   onUpgradeBusiness,
@@ -104,6 +108,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onImportSave,
 }) => {
   const [app, setApp] = useState<DesktopApp>('electrum');
+  const clock = getClockInfo(state.dayProgress);
 
   const navItems: Array<{
     id: DesktopApp;
@@ -145,7 +150,9 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                 <Monitor className="w-4 h-4 text-blue-400 shrink-0" />
                 <span className="truncate">VerdeOS Workstation</span>
                 <span className="text-slate-600 shrink-0">·</span>
-                <span className="text-slate-400 shrink-0">Day {state.day}</span>
+                <span className="text-slate-400 shrink-0">
+                  Day {state.day} · {clock.formattedTime} ({clock.phaseLabel})
+                </span>
               </div>
               <button
                 type="button"
@@ -205,6 +212,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onSwitchSite={onSwitchSite}
                     onToggleAutoRestock={onToggleAutoRestock}
                     onOpenLeases={() => setApp('rentals')}
+                    onOpenBag={onOpenBag}
                   />
                 )}
                 {app === 'economy' && (

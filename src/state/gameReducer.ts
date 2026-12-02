@@ -15,8 +15,20 @@ import {
   UPGRADE_CATALOG,
 } from '../data/catalog';
 import { CITY_BOUNDS, CITY_COLLIDERS, POLICE_PATROLS, resolveCircleCollisions } from '../data/cityMap';
+import {
+  getEffectiveCitizenBudget,
+  INITIAL_CITIZENS,
+  isShiftActiveForProgress,
+  SHOP_CITIZEN_MENU,
+} from '../data/citizens';
 import { getVenueById, getVenueLevel } from '../data/venues';
 import {
+  BagSlot,
+  BribeDurationDays,
+  BribeTierOption,
+  CitizenActivityState,
+  CitizenProfile,
+  CitizenTransaction,
   CityBusinessId,
   CityUpgradeId,
   DistrictTasksState,
@@ -30,10 +42,319 @@ import {
   GrowTool,
   OwnedBusinessState,
   PlantStage,
+  SellableProduct,
   StrainId,
   SupplyPreferences,
   TxCategory,
 } from '../types/game';
+import { DAY_DURATION_SECONDS, getClockInfo, getDistributorShiftInfo } from './timeSystem';
+
+export const BAG_MAX_SLOTS = 6;
+export const BAG_STACK_CAPS: Record<SellableProduct, number> = {
+  driedFlower: 25,
+  curedFlower: 25,
+  oil: 25,
+  edibles: 15,
+};
+
+function makeBagSlotId(): string {
+  return `bag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function normalizeBag(rawBag?: BagSlot[] | null): BagSlot[] {
+  if (!Array.isArray(rawBag)) return [];
+  const validProducts = new Set<SellableProduct>(['driedFlower', 'curedFlower', 'oil', 'edibles']);
+  const out: BagSlot[] = [];
+  for (const slot of rawBag) {
+    if (!slot || !validProducts.has(slot.product)) continue;
+    const cap = BAG_STACK_CAPS[slot.product];
+    const qty =
+      slot.product === 'edibles'
+        ? Math.min(cap, Math.max(0, Math.floor(Number(slot.quantity) || 0)))
+        : Math.min(cap, Math.max(0, +(Number(slot.quantity) || 0).toFixed(1)));
+    if (qty <= 0) continue;
+    out.push({
+      id: typeof slot.id === 'string' && slot.id ? slot.id : makeBagSlotId(),
+      product: slot.product,
+      quantity: qty,
+    });
+    if (out.length >= BAG_MAX_SLOTS) break;
+  }
+  return out;
+}
+
+export function getBagStockSummary(bag?: BagSlot[] | null) {
+  const safeBag = bag || [];
+  let driedFlower = 0;
+  let curedFlower = 0;
+  let oil = 0;
+  let edibles = 0;
+  for (const s of safeBag) {
+    if (s.product === 'driedFlower') driedFlower += s.quantity;
+    else if (s.product === 'curedFlower') curedFlower += s.quantity;
+    else if (s.product === 'oil') oil += s.quantity;
+    else if (s.product === 'edibles') edibles += s.quantity;
+  }
+  driedFlower = +driedFlower.toFixed(1);
+  curedFlower = +curedFlower.toFixed(1);
+  oil = +oil.toFixed(1);
+  edibles = Math.floor(edibles);
+  const totalUnits = +(driedFlower + curedFlower + oil + edibles).toFixed(1);
+  return {
+    driedFlower,
+    curedFlower,
+    oil,
+    edibles,
+    totalUnits,
+    usedSlots: safeBag.length,
+    freeSlots: Math.max(0, BAG_MAX_SLOTS - safeBag.length),
+    hasContraband: driedFlower + curedFlower + oil + edibles >= 1,
+  };
+}
+
+function getVaultProductAmount(inv: GameState['inventory'], product: SellableProduct): number {
+  if (product === 'driedFlower') return inv.driedFlowerGrams;
+  if (product === 'curedFlower') return inv.curedFlowerGrams;
+  if (product === 'oil') return inv.oilGrams;
+  return inv.ediblesUnits;
+}
+
+function setVaultProductAmount(
+  inv: GameState['inventory'],
+  product: SellableProduct,
+  nextQty: number
+): GameState['inventory'] {
+  const next = { ...inv };
+  if (product === 'driedFlower') next.driedFlowerGrams = Math.max(0, +nextQty.toFixed(1));
+  else if (product === 'curedFlower') next.curedFlowerGrams = Math.max(0, +nextQty.toFixed(1));
+  else if (product === 'oil') next.oilGrams = Math.max(0, +nextQty.toFixed(1));
+  else next.ediblesUnits = Math.max(0, Math.floor(nextQty));
+  return next;
+}
+
+export function getAvailableBagCapacityForProduct(
+  bag: BagSlot[],
+  product: SellableProduct
+): number {
+  const cap = BAG_STACK_CAPS[product];
+  let space = 0;
+  for (const s of bag) {
+    if (s.product === product) {
+      space += Math.max(0, cap - s.quantity);
+    }
+  }
+  const emptySlots = Math.max(0, BAG_MAX_SLOTS - bag.length);
+  space += emptySlots * cap;
+  return product === 'edibles' ? Math.floor(space) : +space.toFixed(1);
+}
+
+export function packBagFromVault(
+  state: GameState,
+  product: SellableProduct,
+  requestedQty?: number
+): { state: GameState; ok: boolean; message: string } {
+  if (state.activeZone !== 'interior') {
+    return {
+      state,
+      ok: false,
+      message: 'Step inside any unlocked growhouse to load items from your Growhouse Vault.',
+    };
+  }
+  const bag = normalizeBag(state.bag);
+  const vaultAvail = getVaultProductAmount(state.inventory, product);
+  const minUnit = product === 'edibles' ? 1 : 0.5;
+  if (vaultAvail < minUnit) {
+    return {
+      state,
+      ok: false,
+      message: 'No stock of that product inside your Growhouse Vault.',
+    };
+  }
+  const capacity = getAvailableBagCapacityForProduct(bag, product);
+  if (capacity < minUnit) {
+    return {
+      state,
+      ok: false,
+      message: `Carry Bag is full (all ${BAG_MAX_SLOTS} slots packed). Return or drop a slot first.`,
+    };
+  }
+
+  const desired =
+    requestedQty !== undefined
+      ? Math.min(vaultAvail, capacity, requestedQty)
+      : Math.min(vaultAvail, capacity);
+  const moveQty = product === 'edibles' ? Math.floor(desired) : +desired.toFixed(1);
+  if (moveQty < minUnit) {
+    return { state, ok: false, message: 'Nothing fit into remaining Carry Bag capacity.' };
+  }
+
+  const cap = BAG_STACK_CAPS[product];
+  const nextBag = bag.map((s) => ({ ...s }));
+  let remaining = moveQty;
+
+  // Fill partial matching slots first
+  for (const slot of nextBag) {
+    if (remaining <= 0) break;
+    if (slot.product === product && slot.quantity < cap) {
+      const add = Math.min(remaining, cap - slot.quantity);
+      slot.quantity =
+        product === 'edibles'
+          ? Math.floor(slot.quantity + add)
+          : +(slot.quantity + add).toFixed(1);
+      remaining = product === 'edibles' ? remaining - add : +(remaining - add).toFixed(1);
+    }
+  }
+
+  // Open new slots up to BAG_MAX_SLOTS
+  while (remaining >= minUnit && nextBag.length < BAG_MAX_SLOTS) {
+    const add = Math.min(remaining, cap);
+    nextBag.push({
+      id: makeBagSlotId(),
+      product,
+      quantity: product === 'edibles' ? Math.floor(add) : +add.toFixed(1),
+    });
+    remaining = product === 'edibles' ? remaining - add : +(remaining - add).toFixed(1);
+  }
+
+  const actuallyMoved =
+    product === 'edibles'
+      ? Math.floor(moveQty - remaining)
+      : +(moveQty - remaining).toFixed(1);
+  const nextInv = setVaultProductAmount(state.inventory, product, vaultAvail - actuallyMoved);
+
+  const labels: Record<SellableProduct, string> = {
+    driedFlower: 'g Dried Flower',
+    curedFlower: 'g Cured Top-Shelf',
+    oil: 'g Rosin Oil',
+    edibles: ' Edibles',
+  };
+
+  return {
+    state: {
+      ...state,
+      inventory: nextInv,
+      bag: nextBag,
+    },
+    ok: true,
+    message: `Packed ${actuallyMoved}${labels[product]} into your Carry Bag.`,
+  };
+}
+
+export function returnBagSlotToVault(
+  state: GameState,
+  slotId: string
+): { state: GameState; ok: boolean; message: string } {
+  if (state.activeZone !== 'interior') {
+    return {
+      state,
+      ok: false,
+      message: 'Step inside any unlocked growhouse to store bag items back into the Vault.',
+    };
+  }
+  const bag = normalizeBag(state.bag);
+  const slot = bag.find((s) => s.id === slotId);
+  if (!slot) return { state, ok: false, message: 'Bag slot not found.' };
+
+  const curVault = getVaultProductAmount(state.inventory, slot.product);
+  const nextInv = setVaultProductAmount(state.inventory, slot.product, curVault + slot.quantity);
+  const nextBag = bag.filter((s) => s.id !== slotId);
+
+  return {
+    state: {
+      ...state,
+      inventory: nextInv,
+      bag: nextBag,
+    },
+    ok: true,
+    message: 'Returned slot contents safely to your Growhouse Vault.',
+  };
+}
+
+export function returnAllBagToVault(
+  state: GameState
+): { state: GameState; ok: boolean; message: string } {
+  if (state.activeZone !== 'interior') {
+    return {
+      state,
+      ok: false,
+      message: 'Step inside any unlocked growhouse to stash your Carry Bag.',
+    };
+  }
+  const bag = normalizeBag(state.bag);
+  if (bag.length === 0) {
+    return { state, ok: false, message: 'Your Carry Bag is already empty.' };
+  }
+  let nextInv = { ...state.inventory };
+  for (const s of bag) {
+    nextInv = setVaultProductAmount(
+      nextInv,
+      s.product,
+      getVaultProductAmount(nextInv, s.product) + s.quantity
+    );
+  }
+  return {
+    state: {
+      ...state,
+      inventory: nextInv,
+      bag: [],
+    },
+    ok: true,
+    message: 'Stashed entire Carry Bag into your Growhouse Vault.',
+  };
+}
+
+export function discardBagSlot(
+  state: GameState,
+  slotId: string
+): { state: GameState; ok: boolean; message: string } {
+  const bag = normalizeBag(state.bag);
+  if (!bag.some((s) => s.id === slotId)) {
+    return { state, ok: false, message: 'Slot already empty.' };
+  }
+  return {
+    state: {
+      ...state,
+      bag: bag.filter((s) => s.id !== slotId),
+    },
+    ok: true,
+    message: 'Dropped Carry Bag slot to clear weight and street heat risk.',
+  };
+}
+
+export function autoFillBagFromVault(
+  state: GameState
+): { state: GameState; ok: boolean; message: string } {
+  if (state.activeZone !== 'interior') {
+    return {
+      state,
+      ok: false,
+      message: 'Auto-pack is only available inside an unlocked growhouse.',
+    };
+  }
+  let cur = state;
+  let packedAny = false;
+  const order: SellableProduct[] = ['edibles', 'oil', 'curedFlower', 'driedFlower'];
+  for (const p of order) {
+    const res = packBagFromVault(cur, p);
+    if (res.ok) {
+      cur = res.state;
+      packedAny = true;
+    }
+  }
+  if (!packedAny) {
+    return {
+      state,
+      ok: false,
+      message: 'No finished stock in Vault or all 6 bag slots are already full.',
+    };
+  }
+  const summary = getBagStockSummary(cur.bag);
+  return {
+    state: cur,
+    ok: true,
+    message: `Packed Carry Bag (${summary.usedSlots}/${BAG_MAX_SLOTS} slots filled).`,
+  };
+}
 
 function makeTxId(): string {
   const chars = '0123456789abcdef';
@@ -87,7 +408,7 @@ export function createSiteState(
   starterPot = false
 ): FacilitySiteState {
   const tier = FACILITY_TIERS[siteId];
-  const spawnZ = (tier.roomDepth + 2) / 2 - 1.25;
+  const spawnZ = (tier.roomDepth + 2) / 2 - 1.65;
   return {
     siteId,
     unlocked,
@@ -112,15 +433,15 @@ export function createDefaultSites(
 
 export function createDefaultOwnedBusinesses(): Record<CityBusinessId, OwnedBusinessState> {
   return {
-    biz_bodega: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_laundromat: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_auto: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_diner: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_lounge: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_records: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_courier: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_pharmacy: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
-    biz_bakery: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0 },
+    biz_bodega: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_laundromat: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_auto: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_diner: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_lounge: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_records: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_courier: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_pharmacy: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_bakery: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
   };
 }
 
@@ -315,6 +636,39 @@ export function hydrateGameState(raw: GameState): GameState {
       ? 'city'
       : raw.activeZone || 'city';
 
+  const hydratedOwnedBiz = { ...defaultBiz };
+  for (const key of Object.keys(defaultBiz) as CityBusinessId[]) {
+    const existing = raw.ownedBusinesses?.[key];
+    hydratedOwnedBiz[key] = {
+      ...defaultBiz[key],
+      ...(existing || {}),
+      citizenVisitsToday: existing?.citizenVisitsToday ?? 0,
+      citizenRevenueTodayLTC: existing?.citizenRevenueTodayLTC ?? 0,
+      citizenRevenueTotalLTC: existing?.citizenRevenueTotalLTC ?? 0,
+    };
+  }
+
+  const rawCitizenMap = new Map<string, Partial<CitizenProfile>>(
+    Array.isArray(raw.citizens) ? raw.citizens.map((c) => [c.id, c]) : []
+  );
+  const hydratedCitizens: CitizenProfile[] = INITIAL_CITIZENS.map((base) => {
+    const saved = rawCitizenMap.get(base.id);
+    if (!saved) {
+      return { ...base, favoriteBusinesses: [...base.favoriteBusinesses] };
+    }
+    return {
+      ...base,
+      favoriteBusinesses: [...base.favoriteBusinesses],
+      spentTodayLTC: typeof saved.spentTodayLTC === 'number' ? saved.spentTodayLTC : 0,
+      lifetimeSpentLTC: typeof saved.lifetimeSpentLTC === 'number' ? saved.lifetimeSpentLTC : 0,
+      tripsToday: typeof saved.tripsToday === 'number' ? saved.tripsToday : 0,
+      activity: saved.activity || 'at_home',
+      targetBusinessId: saved.targetBusinessId ?? null,
+      lastShopId: saved.lastShopId ?? null,
+      lastPurchaseLabel: saved.lastPurchaseLabel ?? null,
+    };
+  });
+
   const hydrated: GameState = {
     ...raw,
     activeZone: resolvedZone,
@@ -326,11 +680,13 @@ export function hydrateGameState(raw: GameState): GameState {
     activeSiteId: activeId,
     facilityTier: activeId,
     sites: hydratedSites,
+    bag: normalizeBag(raw.bag),
     activeOrders: [],
     appearance: sanitizeAppearance(raw.appearance),
     pnl: {
       revenueLTC: raw.pnl?.revenueLTC ?? 0,
       businessRevenueLTC: raw.pnl?.businessRevenueLTC ?? 0,
+      citizenRetailLTC: raw.pnl?.citizenRetailLTC ?? 0,
       seedSoilCostLTC: raw.pnl?.seedSoilCostLTC ?? 0,
       upgradesCostLTC: raw.pnl?.upgradesCostLTC ?? 0,
       rentCostLTC: raw.pnl?.rentCostLTC ?? 0,
@@ -339,10 +695,7 @@ export function hydrateGameState(raw: GameState): GameState {
       civicInvestedLTC: raw.pnl?.civicInvestedLTC ?? 0,
       networkFeesLTC: raw.pnl?.networkFeesLTC ?? 0.0001,
     },
-    ownedBusinesses: {
-      ...defaultBiz,
-      ...(raw.ownedBusinesses || {}),
-    },
+    ownedBusinesses: hydratedOwnedBiz,
     cityUpgrades: mergedUpgrades,
     civicLevels: hydratedCivicLevels,
     buildingUpgrades: {
@@ -359,6 +712,10 @@ export function hydrateGameState(raw: GameState): GameState {
     copBribes: {
       ...(raw.copBribes || {}),
     },
+    citizens: hydratedCitizens,
+    citizenTransactions: Array.isArray(raw.citizenTransactions)
+      ? raw.citizenTransactions.slice(0, 40)
+      : [],
     supplyPreferences: {
       ...defaultPrefs,
       ...(raw.supplyPreferences || {}),
@@ -424,6 +781,7 @@ export function createInitialGameState(): GameState {
       oilGrams: 0,
       ediblesUnits: 0,
     },
+    bag: [],
     processingBatches: sites.basement.processingBatches,
     employees: sites.basement.employees,
     activeOrders: [],
@@ -515,6 +873,7 @@ export function createInitialGameState(): GameState {
     pnl: {
       revenueLTC: 0,
       businessRevenueLTC: 0,
+      citizenRetailLTC: 0,
       seedSoilCostLTC: 0,
       upgradesCostLTC: 0,
       rentCostLTC: 0,
@@ -529,6 +888,11 @@ export function createInitialGameState(): GameState {
     buildingUpgrades: createDefaultBuildingUpgrades(),
     districtTasks: createDefaultDistrictTasksState(),
     copBribes: {},
+    citizens: INITIAL_CITIZENS.map((c) => ({
+      ...c,
+      favoriteBusinesses: [...c.favoriteBusinesses],
+    })),
+    citizenTransactions: [],
     supplyPreferences: createDefaultSupplyPreferences('northern_brick'),
     raid: {
       active: false,
@@ -1018,13 +1382,12 @@ export function recordTransaction(
   const isIncoming = opts.amountLTC >= 0;
   const netDelta = isIncoming ? opts.amountLTC : opts.amountLTC - fee;
   const newBalance = Math.max(0, +(state.balanceLTC + netDelta).toFixed(5));
-  const hour = String(Math.floor((state.dayProgress / 100) * 24)).padStart(2, '0');
-  const min = String(Math.floor((state.dayProgress * 14.4) % 60)).padStart(2, '0');
+  const clockLabel = getClockInfo(state.dayProgress).formattedTime;
 
   const tx: ElectrumTx = {
     txid: makeTxId(),
     day: state.day,
-    timestamp: `Day ${state.day} · ${hour}:${min}`,
+    timestamp: `Day ${state.day} · ${clockLabel}`,
     amountLTC: +opts.amountLTC.toFixed(5),
     feeLTC: isIncoming ? 0 : fee,
     confirmations: 1,
@@ -1108,32 +1471,53 @@ export function triggerRaidIfNeeded(state: GameState, reason: string): GameState
   };
 }
 
+export function getRaidBribeOptions(state: GameState): BribeTierOption[] {
+  const base1Day = Math.max(0.06, state.raid.bribeCostLTC || 0.25);
+  return [
+    { days: 1, label: '1 Day Truce', costLTC: +base1Day.toFixed(3), heatReduction: 35 },
+    { days: 3, label: '3 Day Immunity', costLTC: +(base1Day * 2.35).toFixed(3), heatReduction: 55 },
+    { days: 7, label: '7 Day Precinct Shield', costLTC: +(base1Day * 4.5).toFixed(3), heatReduction: 80 },
+  ];
+}
+
 export function getStreetCopBribeCost(state: GameState): number {
   const tierIdx = getHighestUnlockedTierIndex(state);
-  const base = [0.12, 0.22, 0.38, 0.58][tierIdx] ?? 0.12;
+  const base = [0.1, 0.19, 0.32, 0.5][tierIdx] ?? 0.1;
   const pLvl = state.civicLevels?.policeStation ?? (state.cityUpgrades?.policeStation ? 1 : 0);
   const discount = pLvl >= 3 ? 0.35 : pLvl === 2 ? 0.52 : pLvl === 1 ? 0.72 : 1.0;
   return +(base * discount).toFixed(3);
 }
 
+export function getStreetCopBribeOptions(state: GameState): BribeTierOption[] {
+  const base1Day = getStreetCopBribeCost(state);
+  return [
+    { days: 1, label: '1 Day Pass', costLTC: +base1Day.toFixed(3), heatReduction: 12 },
+    { days: 3, label: '3 Day Lookaway', costLTC: +(base1Day * 2.35).toFixed(3), heatReduction: 20 },
+    { days: 7, label: '7 Day Backchannel', costLTC: +(base1Day * 4.5).toFixed(3), heatReduction: 30 },
+  ];
+}
+
 export function payRaidBribe(
-  state: GameState
+  state: GameState,
+  durationDays: BribeDurationDays = 1
 ): { state: GameState; ok: boolean; message: string } {
   if (!state.raid.active) {
     return { state, ok: false, message: 'No active raid to settle.' };
   }
-  const cost = state.raid.bribeCostLTC;
+  const tier =
+    getRaidBribeOptions(state).find((o) => o.days === durationDays) || getRaidBribeOptions(state)[0];
+  const cost = tier.costLTC;
   const fee = 0.0002;
   if (state.balanceLTC < cost + fee) {
     return {
       state,
       ok: false,
-      message: `Need ${(cost + fee).toFixed(4)} LTC to settle precinct bribe.`,
+      message: `Need ${(cost + fee).toFixed(4)} LTC to settle ${tier.days}-day bribe.`,
     };
   }
 
   const curDayFloat = state.day + state.dayProgress / 100;
-  const graceUntil = +(curDayFloat + 0.65).toFixed(3);
+  const graceUntil = +(curDayFloat + tier.days).toFixed(3);
   const nextBribes: Record<string, number> = { ...(state.copBribes || {}) };
   for (const cop of POLICE_PATROLS) {
     nextBribes[cop.id] = Math.max(nextBribes[cop.id] ?? 0, graceUntil);
@@ -1142,27 +1526,28 @@ export function payRaidBribe(
   let next = recordTransaction(state, {
     amountLTC: -cost,
     feeLTC: fee,
-    label: 'Off-Ledger Enforcement Bribe',
+    label: `Off-Ledger Enforcement Bribe (${tier.days}d)`,
     category: 'bribe',
     sector: 'enforcement',
   });
   next = {
     ...next,
     paused: false,
-    heat: Math.max(4, next.heat - 55),
+    heat: Math.max(4, next.heat - tier.heatReduction),
     copBribes: nextBribes,
     raid: { active: false, reason: '', bribeCostLTC: 0, heatAtRaid: 0 },
   };
   return {
     state: next,
     ok: true,
-    message: `Paid ${cost.toFixed(3)} LTC bribe. Heat cleared & patrols backed off.`,
+    message: `Paid ${cost.toFixed(3)} LTC for ${tier.days}-day immunity (-${tier.heatReduction}% Heat).`,
   };
 }
 
 export function bribeStreetCop(
   state: GameState,
-  copId: string
+  copId: string,
+  durationDays: BribeDurationDays = 1
 ): { state: GameState; ok: boolean; message: string } {
   const curDayFloat = state.day + state.dayProgress / 100;
   const existingUntil = state.copBribes?.[copId] ?? 0;
@@ -1174,35 +1559,38 @@ export function bribeStreetCop(
     };
   }
 
-  const cost = getStreetCopBribeCost(state);
+  const tier =
+    getStreetCopBribeOptions(state).find((o) => o.days === durationDays) ||
+    getStreetCopBribeOptions(state)[0];
+  const cost = tier.costLTC;
   const fee = 0.0002;
   if (state.balanceLTC < cost + fee) {
     return {
       state,
       ok: false,
-      message: `Need ${(cost + fee).toFixed(4)} LTC to slip this officer a hush payment.`,
+      message: `Need ${(cost + fee).toFixed(4)} LTC for ${tier.days}-day street hush payment.`,
     };
   }
 
   let next = recordTransaction(state, {
     amountLTC: -cost,
     feeLTC: fee,
-    label: `Street Patrol Hush Payment (${copId})`,
+    label: `Street Patrol Hush Payment (${copId} · ${tier.days}d)`,
     category: 'bribe',
     sector: 'enforcement',
   });
   next = {
     ...next,
-    heat: Math.max(4, next.heat - 18),
+    heat: Math.max(4, next.heat - tier.heatReduction),
     copBribes: {
       ...(next.copBribes || {}),
-      [copId]: +(curDayFloat + 2.0).toFixed(3),
+      [copId]: +(curDayFloat + tier.days).toFixed(3),
     },
   };
   return {
     state: next,
     ok: true,
-    message: `Slipped patrol officer ${cost.toFixed(3)} LTC — looking the other way for 2 days (-18% Heat).`,
+    message: `Paid patrol officer ${cost.toFixed(3)} LTC — looking the other way for ${tier.days} ${tier.days === 1 ? 'day' : 'days'} (-${tier.heatReduction}% Heat).`,
   };
 }
 
@@ -1211,9 +1599,9 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
 
   const dt = Math.min(rawDeltaSeconds, 0.25) * state.simSpeed;
 
-  // 1. Day clock (1 in-game day = ~45 real seconds at 1x)
+  // 1. Day clock (1 in-game day = ~90 real seconds at 1x)
   let day = state.day;
-  let dayProgress = state.dayProgress + dt * (100 / 45);
+  let dayProgress = state.dayProgress + dt * (100 / DAY_DURATION_SECONDS);
   let newDayTriggered = false;
   if (dayProgress >= 100) {
     dayProgress -= 100;
@@ -1548,6 +1936,33 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
       }
     }
 
+    // Reset citizen daily spend & per-business daily retail counters
+    if (Array.isArray(nextState.citizens)) {
+      nextState = {
+        ...nextState,
+        citizens: nextState.citizens.map((c) => ({
+          ...c,
+          spentTodayLTC: 0,
+          tripsToday: 0,
+        })),
+      };
+    }
+    const resetDailyBiz = { ...nextState.ownedBusinesses };
+    for (const def of CITY_BUSINESSES) {
+      const st = resetDailyBiz[def.id];
+      if (st) {
+        resetDailyBiz[def.id] = {
+          ...st,
+          citizenVisitsToday: 0,
+          citizenRevenueTodayLTC: 0,
+        };
+      }
+    }
+    nextState = {
+      ...nextState,
+      ownedBusinesses: resetDailyBiz,
+    };
+
     const dailyCivic = getCityCivicModifiers(nextState);
     if (dailyCivic.dailyProfitLTC > 0) {
       const updatedBiz = { ...nextState.ownedBusinesses };
@@ -1590,6 +2005,21 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
           street_demand: stSec,
         },
       };
+    }
+  }
+
+  // 6a. Off-camera citizen shopping simulation while player is indoors (grow rooms or venues)
+  if (nextState.activeZone !== 'city' && Array.isArray(nextState.citizens) && Math.random() < dt * 0.16) {
+    const eligible = nextState.citizens.filter((c) => {
+      if (!isShiftActiveForProgress(c.shift, nextState.dayProgress)) return false;
+      const budget = getEffectiveCitizenBudget(c, nextState);
+      return c.spentTodayLTC < budget * 0.96;
+    });
+    if (eligible.length > 0) {
+      const picked = eligible[Math.floor(Math.random() * eligible.length)];
+      const favBiz =
+        picked.favoriteBusinesses[Math.floor(Math.random() * picked.favoriteBusinesses.length)];
+      nextState = recordCitizenPurchase(nextState, picked.id, favBiz);
     }
   }
 
@@ -1689,7 +2119,7 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
 
 export function enterFacilitySite(state: GameState, siteId: FacilityTierId): GameState {
   const tier = FACILITY_TIERS[siteId];
-  const spawnZ = (tier.roomDepth + 2) / 2 - 1.25;
+  const spawnZ = (tier.roomDepth + 2) / 2 - 1.65;
   const site = state.sites[siteId] || createSiteState(siteId, true, false);
   const nextSites = {
     ...state.sites,
@@ -2200,7 +2630,7 @@ export function hireEmployee(
 export function sellProductDirect(
   state: GameState,
   distributorId: string,
-  product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
+  product: SellableProduct,
   requestedQty?: number
 ): { state: GameState; ok: boolean; message: string } {
   const dist = DISTRIBUTORS.find((d) => d.id === distributorId);
@@ -2216,19 +2646,21 @@ export function sellProductDirect(
     };
   }
 
-  const inv = { ...state.inventory };
-  const avail =
-    product === 'driedFlower'
-      ? inv.driedFlowerGrams
-      : product === 'curedFlower'
-      ? inv.curedFlowerGrams
-      : product === 'oil'
-      ? inv.oilGrams
-      : inv.ediblesUnits;
+  const bag = normalizeBag(state.bag);
+  const summary = getBagStockSummary(bag);
+  const avail = summary[product];
+  const vaultAvail = getVaultProductAmount(state.inventory, product);
 
   const minUnit = product === 'edibles' ? 1 : 0.5;
   if (avail < minUnit) {
-    return { state, ok: false, message: 'No finished stock of this item in your stash.' };
+    if (vaultAvail >= minUnit) {
+      return {
+        state,
+        ok: false,
+        message: 'Product is in your Growhouse Vault. Step inside a growhouse to pack your Bag [B] before dealing.',
+      };
+    }
+    return { state, ok: false, message: 'No stock of this product in your Carry Bag.' };
   }
 
   const sellQty =
@@ -2242,16 +2674,32 @@ export function sellProductDirect(
     return { state, ok: false, message: 'Select a valid quantity to sell.' };
   }
 
-  if (product === 'driedFlower') inv.driedFlowerGrams = Math.max(0, +(inv.driedFlowerGrams - sellQty).toFixed(1));
-  if (product === 'curedFlower') inv.curedFlowerGrams = Math.max(0, +(inv.curedFlowerGrams - sellQty).toFixed(1));
-  if (product === 'oil') inv.oilGrams = Math.max(0, +(inv.oilGrams - sellQty).toFixed(1));
-  if (product === 'edibles') inv.ediblesUnits = Math.max(0, Math.floor(inv.ediblesUnits - sellQty));
+  let rem = sellQty;
+  const nextBag: BagSlot[] = [];
+  for (const s of bag) {
+    if (s.product === product && rem > 0) {
+      const take = Math.min(s.quantity, rem);
+      const left = product === 'edibles' ? Math.floor(s.quantity - take) : +(s.quantity - take).toFixed(1);
+      rem = product === 'edibles' ? rem - take : +(rem - take).toFixed(1);
+      if (left > 0) nextBag.push({ ...s, quantity: left });
+    } else {
+      nextBag.push(s);
+    }
+  }
 
   const specialtyMult = product === dist.preferredProduct ? dist.payoutMultiplier : 1.0;
+  const shiftInfo = getDistributorShiftInfo(dist.id, state.dayProgress);
   const trustBonus = 1 + (state.distributorTrust[dist.id] || 0) * 0.0015;
   const payoutLTC = Math.max(
     0.001,
-    +(sellQty * BASE_PRICES_LTC[product] * specialtyMult * state.streetDemandMultiplier * trustBonus).toFixed(4)
+    +(
+      sellQty *
+      BASE_PRICES_LTC[product] *
+      specialtyMult *
+      shiftInfo.bonusMult *
+      state.streetDemandMultiplier *
+      trustBonus
+    ).toFixed(4)
   );
 
   const productNames = {
@@ -2270,7 +2718,7 @@ export function sellProductDirect(
   let next = recordTransaction(
     {
       ...state,
-      inventory: inv,
+      bag: nextBag,
       distributorTrust: trust,
       heat: Math.min(100, state.heat + heatGain),
       districtTasks: {
@@ -2280,7 +2728,9 @@ export function sellProductDirect(
     },
     {
       amountLTC: payoutLTC,
-      label: `Direct Sale to ${dist.name} (${sellQty}${productNames[product]})`,
+      label: `Direct Sale to ${dist.name} (${sellQty}${productNames[product]})${
+        shiftInfo.isOnShift ? ' [Shift +15%]' : ''
+      }`,
       category: 'sale',
       sector: 'street_demand',
     }
@@ -2294,7 +2744,9 @@ export function sellProductDirect(
       {
         id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         sender: 'You',
-        body: `Sold ${sellQty}${productNames[product]} directly for ${payoutLTC.toFixed(4)} LTC.`,
+        body: `Sold ${sellQty}${productNames[product]} directly for ${payoutLTC.toFixed(4)} LTC${
+          shiftInfo.isOnShift ? ' (Shift +15%)' : ''
+        }.`,
         day: next.day,
         isPlayer: true,
       },
@@ -2319,7 +2771,9 @@ export function sellProductDirect(
   return {
     state: next,
     ok: true,
-    message: `Sold ${sellQty}${productNames[product]} to ${dist.name} for +${payoutLTC.toFixed(4)} LTC!${taskSuffix}`,
+    message: `Sold ${sellQty}${productNames[product]} to ${dist.name} for +${payoutLTC.toFixed(4)} LTC!${
+      shiftInfo.isOnShift ? ' (Peak Shift +15%)' : ''
+    }${taskSuffix}`,
   };
 }
 
@@ -2691,7 +3145,7 @@ export function enterVenue(
       message: `Renovate or acquire ${venue.name} first to unlock interior access.`,
     };
   }
-  const spawnZ = venue.roomDepth / 2 - 1.15;
+  const spawnZ = venue.roomDepth / 2 - 1.65;
   return {
     state: {
       ...state,
@@ -2824,5 +3278,165 @@ export function claimVenuePerk(
     message: `${venue.npcName}: Stashed +${pots} pots, +${soil} soil & +${seeds} ${STRAINS[strain].name} seeds!`,
   };
 }
+
+export function recordCitizenPurchase(
+  state: GameState,
+  citizenId: string,
+  businessId: CityBusinessId
+): GameState {
+  const citizens = state.citizens || [];
+  const citizenIdx = citizens.findIndex((c) => c.id === citizenId);
+  if (citizenIdx < 0) return state;
+
+  const citizen = citizens[citizenIdx];
+  const bizDef = CITY_BUSINESSES.find((b) => b.id === businessId);
+  const menu = SHOP_CITIZEN_MENU[businessId];
+  if (!bizDef || !menu || menu.length === 0) return state;
+
+  const budget = getEffectiveCitizenBudget(citizen, state);
+  if (citizen.spentTodayLTC >= budget * 1.15) {
+    return state;
+  }
+
+  const bizState = state.ownedBusinesses?.[businessId] || {
+    level: 0,
+    boughtDay: null,
+    totalProfitLTC: 0,
+    totalSpilloverLTC: 0,
+    citizenVisitsToday: 0,
+    citizenRevenueTodayLTC: 0,
+    citizenRevenueTotalLTC: 0,
+  };
+  const bizLevel = bizState.level ?? 0;
+  const isOwned = bizLevel > 0;
+
+  const item = menu[(citizen.tripsToday + Math.floor(Math.random() * menu.length)) % menu.length];
+  const levelMult = 1 + bizLevel * 0.14;
+  const demandLift = Math.max(0.88, Math.min(1.65, state.streetDemandMultiplier || 1));
+  const rawPrice = +(item.basePriceLTC * levelMult * demandLift).toFixed(4);
+  const remainingRoom = Math.max(0.006, +(budget * 1.15 - citizen.spentTodayLTC).toFixed(4));
+  const amountLTC = +Math.min(rawPrice, remainingRoom).toFixed(4);
+  if (amountLTC < 0.005) return state;
+
+  const playerMarginLTC = isOwned ? +(amountLTC * 0.62).toFixed(4) : 0;
+  const clockLabel = getClockInfo(state.dayProgress).formattedTime;
+
+  const tx: CitizenTransaction = {
+    id: `ctx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    day: state.day,
+    timeLabel: clockLabel,
+    citizenId: citizen.id,
+    citizenName: citizen.name,
+    homeLabel: citizen.homeLabel,
+    businessId,
+    businessName: bizDef.name,
+    itemLabel: item.label,
+    amountLTC,
+    playerOwnedShop: isOwned,
+    playerNetLTC: playerMarginLTC,
+  };
+
+  const nextCitizens = [...citizens];
+  nextCitizens[citizenIdx] = {
+    ...citizen,
+    spentTodayLTC: +(citizen.spentTodayLTC + amountLTC).toFixed(4),
+    lifetimeSpentLTC: +(citizen.lifetimeSpentLTC + amountLTC).toFixed(4),
+    tripsToday: citizen.tripsToday + 1,
+    lastShopId: businessId,
+    lastPurchaseLabel: item.label,
+  };
+
+  const nextOwned = {
+    ...state.ownedBusinesses,
+    [businessId]: {
+      ...bizState,
+      totalProfitLTC: +(bizState.totalProfitLTC + playerMarginLTC).toFixed(4),
+      totalSpilloverLTC: +(bizState.totalSpilloverLTC + (amountLTC - playerMarginLTC)).toFixed(4),
+      citizenVisitsToday: (bizState.citizenVisitsToday ?? 0) + 1,
+      citizenRevenueTodayLTC: +((bizState.citizenRevenueTodayLTC ?? 0) + amountLTC).toFixed(4),
+      citizenRevenueTotalLTC: +((bizState.citizenRevenueTotalLTC ?? 0) + amountLTC).toFixed(4),
+    },
+  };
+
+  const sectors = { ...state.economySectors };
+  const streetSec = { ...sectors.street_demand };
+  streetSec.outflowLTC = +(streetSec.outflowLTC + amountLTC).toFixed(4);
+  streetSec.vitalityIndex = Math.min(100, +(streetSec.vitalityIndex + amountLTC * 1.4).toFixed(1));
+  sectors.street_demand = streetSec;
+
+  const nbSec = { ...sectors.neighborhood };
+  const nbShare = isOwned ? amountLTC - playerMarginLTC : amountLTC * 0.72;
+  nbSec.inflowLTC = +(nbSec.inflowLTC + nbShare).toFixed(4);
+  nbSec.vitalityIndex = Math.min(100, +(nbSec.vitalityIndex + nbShare * 1.8).toFixed(1));
+  sectors.neighborhood = nbSec;
+
+  let nextBalance = state.balanceLTC;
+  const nextPnl = { ...state.pnl };
+  const nextUtxos = [...state.utxos];
+  if (playerMarginLTC > 0) {
+    const opSec = { ...sectors.operation };
+    opSec.inflowLTC = +(opSec.inflowLTC + playerMarginLTC).toFixed(4);
+    opSec.vitalityIndex = Math.min(100, +(opSec.vitalityIndex + playerMarginLTC * 1.5).toFixed(1));
+    sectors.operation = opSec;
+
+    nextBalance = +(state.balanceLTC + playerMarginLTC).toFixed(5);
+    nextPnl.businessRevenueLTC = +((nextPnl.businessRevenueLTC ?? 0) + playerMarginLTC).toFixed(4);
+    nextPnl.citizenRetailLTC = +((nextPnl.citizenRetailLTC ?? 0) + playerMarginLTC).toFixed(4);
+    if (nextUtxos.length > 0) {
+      nextUtxos[0] = {
+        ...nextUtxos[0],
+        amountLTC: +(nextUtxos[0].amountLTC + playerMarginLTC).toFixed(5),
+      };
+    }
+  }
+
+  const civic = getCityCivicModifiers(state);
+  const demandFloor = +(0.88 + civic.demandBonus).toFixed(3);
+  const demandCeil = +(1.52 + civic.demandBonus).toFixed(3);
+  const nextDemand = Math.max(
+    demandFloor,
+    Math.min(demandCeil, +(state.streetDemandMultiplier + amountLTC * 0.015).toFixed(3))
+  );
+
+  return {
+    ...state,
+    balanceLTC: nextBalance,
+    utxos: nextUtxos,
+    pnl: nextPnl,
+    citizens: nextCitizens,
+    citizenTransactions: [tx, ...(state.citizenTransactions || [])].slice(0, 40),
+    ownedBusinesses: nextOwned,
+    economySectors: sectors,
+    streetDemandMultiplier: nextDemand,
+  };
+}
+
+export function syncCitizenActivities(
+  state: GameState,
+  updates: Array<{
+    id: string;
+    activity: CitizenActivityState;
+    targetBusinessId: CityBusinessId | null;
+  }>
+): GameState {
+  if (!updates.length || !Array.isArray(state.citizens)) return state;
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  let changed = false;
+  const nextCitizens = state.citizens.map((c) => {
+    const u = updateMap.get(c.id);
+    if (!u) return c;
+    if (c.activity === u.activity && c.targetBusinessId === u.targetBusinessId) {
+      return c;
+    }
+    changed = true;
+    return {
+      ...c,
+      activity: u.activity,
+      targetBusinessId: u.targetBusinessId,
+    };
+  });
+  return changed ? { ...state, citizens: nextCitizens } : state;
+}
+
 
 

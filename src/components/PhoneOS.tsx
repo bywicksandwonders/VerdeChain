@@ -2,6 +2,7 @@ import React from 'react';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Backpack,
   BookOpen,
   Building2,
   ChevronLeft,
@@ -13,6 +14,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { BAG_MAX_SLOTS, getBagStockSummary } from '../state/gameReducer';
+import { getClockInfo } from '../state/timeSystem';
 import {
   CityBusinessId,
   CityUpgradeId,
@@ -20,6 +23,7 @@ import {
   GameState,
   PhoneAppId,
   SaveSlot,
+  SellableProduct,
   StrainId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
@@ -48,7 +52,7 @@ interface PhoneOSProps {
   onBuyUpgrade: (upgradeKey: string, siteId?: FacilityTierId) => void;
   onSellDirect: (
     distributorId: string,
-    product: 'driedFlower' | 'curedFlower' | 'oil' | 'edibles',
+    product: SellableProduct,
     qty?: number
   ) => void;
   initialDistributorId?: string | null;
@@ -56,6 +60,7 @@ interface PhoneOSProps {
   onHireEmployee: (empId: string, siteId?: FacilityTierId) => void;
   onSwitchSite?: (siteId: FacilityTierId) => void;
   onToggleAutoRestock?: () => void;
+  onOpenBag?: () => void;
   onRentTier: (tierId: FacilityTierId) => void;
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
@@ -156,6 +161,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onHireEmployee,
   onSwitchSite,
   onToggleAutoRestock,
+  onOpenBag,
   onRentTier,
   onBuyBusiness,
   onUpgradeBusiness,
@@ -167,6 +173,9 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onExportSave,
   onImportSave,
 }) => {
+  const clock = getClockInfo(state.dayProgress);
+  const bagSummary = getBagStockSummary(state.bag);
+
   return (
     <AnimatePresence>
       {open && (
@@ -191,7 +200,9 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                   Home
                 </button>
               ) : (
-                <span className="truncate">Day {state.day}</span>
+                <span className="truncate">
+                  Day {state.day} · {clock.formattedCompact}
+                </span>
               )}
             </div>
             <span className="text-slate-400 shrink-0">{state.balanceLTC.toFixed(3)} LTC</span>
@@ -222,7 +233,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                       <div className="p-3.5 rounded-xl border border-slate-800 bg-[#151a24] flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-[11px] text-slate-400 truncate">
-                            Electrum-LTC Balance
+                            Electrum-LTC · {clock.phaseLabel} ({clock.formattedTime})
                           </div>
                           <div className="text-lg font-mono font-semibold tabular-nums text-blue-400 truncate">
                             {state.balanceLTC.toFixed(4)} LTC
@@ -265,16 +276,31 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-xl border border-slate-800 bg-[#151a24] text-[11px] text-slate-400 space-y-1 shrink-0">
+                    <div className="p-3 rounded-xl border border-slate-800 bg-[#151a24] text-[11px] text-slate-400 space-y-1.5 shrink-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-emerald-300">
+                          Carry Bag: {bagSummary.usedSlots}/{BAG_MAX_SLOTS} slots
+                        </span>
+                        {onOpenBag && (
+                          <button
+                            type="button"
+                            onClick={onOpenBag}
+                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-mono flex items-center gap-1"
+                          >
+                            <Backpack className="w-3 h-3 text-emerald-400" />
+                            <span>Open Bag</span>
+                          </button>
+                        )}
+                      </div>
                       <div className="flex justify-between gap-2 font-mono tabular-nums">
-                        <span className="truncate">Stash (Flower / Cured):</span>
+                        <span className="truncate">Vault (Flower / Cured):</span>
                         <span className="text-slate-200 shrink-0">
                           {state.inventory.driedFlowerGrams.toFixed(1)}g /{' '}
                           {state.inventory.curedFlowerGrams.toFixed(1)}g
                         </span>
                       </div>
                       <div className="flex justify-between gap-2 font-mono tabular-nums">
-                        <span className="truncate">Trim / Oil / Edibles:</span>
+                        <span className="truncate">Vault (Trim / Oil / Edibles):</span>
                         <span className="text-slate-200 shrink-0">
                           {state.inventory.trimGrams.toFixed(1)}g /{' '}
                           {state.inventory.oilGrams.toFixed(1)}g / {state.inventory.ediblesUnits}u
@@ -309,6 +335,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onSwitchSite={onSwitchSite}
                     onToggleAutoRestock={onToggleAutoRestock}
                     onOpenLeases={() => onSelectApp('rentals')}
+                    onOpenBag={onOpenBag}
                   />
                 )}
                 {activeApp === 'economy' && (

@@ -1,8 +1,9 @@
 import React from 'react';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, RotateCcw, ShieldAlert } from 'lucide-react';
-import { GameState, SaveSlot } from '../types/game';
+import { AlertTriangle, Clock, RotateCcw, ShieldAlert } from 'lucide-react';
+import { getRaidBribeOptions } from '../state/gameReducer';
+import { BribeDurationDays, GameState, SaveSlot } from '../types/game';
 import { SaveManagerApp } from './apps/SaveManagerApp';
 
 interface RaidModalProps {
@@ -12,7 +13,7 @@ interface RaidModalProps {
   cloudSyncing?: boolean;
   onSignInGoogle?: () => void;
   onSignOut?: () => void;
-  onPayBribe: () => void;
+  onPayBribe: (durationDays: BribeDurationDays) => void;
   onSurrender: () => void;
   onLoadSave: (slot: SaveSlot) => void;
   onDeleteSave: (slotId: string) => void;
@@ -39,7 +40,7 @@ export const RaidModal: React.FC<RaidModalProps> = ({
   onNewGame,
 }) => {
   const isVisible = state.raid.active || state.isArrested;
-  const canAffordBribe = state.balanceLTC >= state.raid.bribeCostLTC + 0.0002;
+  const bribeOptions = getRaidBribeOptions(state);
 
   return (
     <AnimatePresence>
@@ -78,7 +79,7 @@ export const RaidModal: React.FC<RaidModalProps> = ({
                 <button
                   type="button"
                   onClick={onNewGame}
-                  className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Fresh Run
@@ -118,63 +119,72 @@ export const RaidModal: React.FC<RaidModalProps> = ({
                   <h2 className="text-base font-display font-bold text-amber-200 truncate">
                     Enforcement Perimeter Breach
                   </h2>
-                  <p className="text-xs text-amber-300/85">
-                    Heat reached {state.raid.heatAtRaid}%
+                  <p className="text-xs font-mono text-amber-300/85">
+                    Heat {state.raid.heatAtRaid}% · Balance {state.balanceLTC.toFixed(4)} LTC
                   </p>
                 </div>
               </div>
 
-              <div className="p-5 space-y-4">
+              <div className="p-4 sm:p-5 space-y-3.5">
                 <p className="text-xs text-slate-300 leading-relaxed">{state.raid.reason}</p>
 
-                <div className="p-3 rounded border border-slate-800 bg-[#171c26] space-y-1.5 text-xs">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">Off-Ledger Precinct Bribe:</span>
-                    <span className="font-mono font-semibold tabular-nums text-amber-400 shrink-0">
-                      {state.raid.bribeCostLTC.toFixed(3)} LTC
-                    </span>
+                <div className="space-y-2">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                    Select Precinct Immunity Term
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-400">Your Electrum-LTC Balance:</span>
-                    <span
-                      className={`font-mono font-semibold tabular-nums shrink-0 ${
-                        canAffordBribe ? 'text-blue-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {state.balanceLTC.toFixed(4)} LTC
-                    </span>
-                  </div>
+                  {bribeOptions.map((opt) => {
+                    const canAfford = state.balanceLTC >= opt.costLTC + 0.0002;
+                    return (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onPayBribe(opt.days);
+                        }}
+                        className={`w-full min-h-[54px] p-3 rounded-lg border text-left flex items-center justify-between gap-3 transition-colors ${
+                          canAfford
+                            ? 'border-amber-700/70 bg-[#171c26] hover:bg-[#1f2634] hover:border-amber-500'
+                            : 'border-slate-800 bg-[#12161f] opacity-55 cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>{opt.label}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-emerald-300">
+                            -{opt.heatReduction}% Heat · All patrols stand down {opt.days}d
+                          </div>
+                        </div>
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div
+                            className={`text-xs font-bold ${
+                              canAfford ? 'text-amber-300' : 'text-rose-400'
+                            }`}
+                          >
+                            {opt.costLTC.toFixed(3)} LTC
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {canAfford ? 'Pay Bribe' : 'Short LTC'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    disabled={!canAffordBribe}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onPayBribe();
-                    }}
-                    className={`w-full py-2.5 px-4 rounded text-xs font-semibold transition-colors ${
-                      canAffordBribe
-                        ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                        : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    {canAffordBribe
-                      ? `Pay ${state.raid.bribeCostLTC.toFixed(3)} LTC Bribe (Clear Heat & Back Off Patrols)`
-                      : `Short ${(state.raid.bribeCostLTC + 0.0002 - state.balanceLTC).toFixed(4)} LTC — Insufficient Funds`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onSurrender();
-                    }}
-                    className="w-full py-2 px-4 rounded text-xs font-medium bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/70 text-rose-200 transition-colors"
-                  >
-                    Accept Arrest & Reload Previous Save
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSurrender();
+                  }}
+                  className="w-full min-h-[44px] py-2 px-4 rounded-lg text-xs font-medium bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/70 text-rose-200 transition-colors"
+                >
+                  Accept Arrest & Reload Previous Save
+                </button>
               </div>
             </motion.div>
           )}

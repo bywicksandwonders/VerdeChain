@@ -52,12 +52,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
         body: 'Point at any grow bay, bench, PC, doorway, buyer, civic lot, or signed storefront and press E, Click, tap directly on the object in 3D, or press the mobile ACT button.',
       },
       {
-        heading: 'Bribe Patrolling Officers Directly (E / Tap / ACT)',
-        body: 'Walk up to any patrolling police officer on the street and interact to slip them LTC hush money. Paid-off officers turn sky-blue on your map, lower city heat by 18%, and ignore you for 2 days.',
+        heading: 'Bribe Patrolling Officers Directly (1d, 3d, or 7d)',
+        body: 'Walk up to any patrolling police officer on the street and interact to choose a 1-day, 3-day, or 7-day hush deal in LTC. Paid officers turn sky-blue on your map and waive street scans for the whole term.',
       },
       {
-        heading: 'Tactical Map [M], District Tasks & Street Radar',
-        body: 'Tap the radar (or press M) to open the 6-block Tactical District Map with sectors and GPS waypoints. After your first sale, your HUD swaps to collapsible District Tasks with bonus LTC & Heat perks. Press P / Phone button for Phone and Esc / Pause for Pause.',
+        heading: 'Tactical Map [M], Carry Bag [B] & Street Radar',
+        body: 'Tap the radar or Map (M) to pan/zoom the 6-block Tactical Map and set GPS beacons. Press B (or the Bag button) to inspect your 6-slot Carry Bag vs your Growhouse Vault. Press P for Phone and Esc for Pause.',
       },
     ],
   },
@@ -112,22 +112,22 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'selling',
     shortTitle: '04 · Direct Sales',
-    title: 'Instant Direct Sales to Buyers',
+    title: 'Carry Bag [B], Buyer Shifts & Direct Sales',
     icon: Coins,
     summary:
-      'Skip waiting on contracts—sell any flower, cured jar, rosin oil, or edible directly whenever you want.',
+      'Pack finished stock from your Growhouse Vault into your 6-slot Carry Bag and hit buyers during their peak Day or Night shifts.',
     steps: [
       {
-        heading: 'Sell Anything Anytime (Direct Route)',
-        body: 'Open Phone [P] -> Encrypted -> select an unlocked buyer (Dante is unlocked from Day 1) -> use "Direct Drop · Sell Any Stash Now" to sell Dried Flower, Cured Flower, Rosin Oil, or Edibles immediately for peer-to-peer LTC.',
+        heading: 'Growhouse Vault vs 6-Slot Carry Bag [B]',
+        body: 'Finished product stays safe inside your Shared Growhouse Vault. Step inside any unlocked growhouse and open Carry Bag [B] (or Processing Bench) to pack up to 6 carry slots (25g flower/oil or 15 edibles per slot) before heading out to sell.',
       },
       {
-        heading: 'Walk Up to Street Distributors',
-        body: 'Each buyer also hangs out at a marked alley spot across the 6-block neighborhood—walk up and press E or Click to open their direct counter right away.',
+        heading: '24-Hour Day & Night Shift Multipliers (+15%)',
+        body: 'A full day runs on a 24h clock (06:00 AM start). Daytime buyers (Dante & Harbor Syndicate) pay +15% during 05:00 AM–08:00 PM; Night buyers (Vespera & Atelier) pay +15% from 08:00 PM–05:00 AM while night patrols move faster.',
       },
       {
-        heading: 'Watch Police Sightlines While Carrying',
-        body: 'Carrying packaged stash outside makes patrolling police cones turn amber/red. Keep Heat down with carbon scrubbers, storefronts, and Metro Precinct payroll upgrades.',
+        heading: 'Empty Bag = Clean Patrol Scans',
+        body: 'Patrols only detect contraband carried inside your 6-slot Carry Bag (unless Heat hits 60%+). If an officer closes in, you can drop bag slots anytime or return stock to your Vault indoors.',
       },
     ],
   },
@@ -148,8 +148,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
         body: 'Tier 1: Sub-Level Basement (4 bays, 1 crew) -> Tier 2: Backroom Lockup (8 bays, 2 crew, unlocks Vespera Club) -> Tier 3: Suburban Warehouse (12 bays, 4 crew, unlocks Harbor Syndicate) -> Tier 4: Hydroponic Bunker (16 bays, 6 crew, unlocks Atelier Net).',
       },
       {
-        heading: 'Shared Stash & Per-Site Hardware/Crew',
-        body: 'Every site keeps its own plants, drying racks, hardware upgrades, and crew running in real time, while seeds, soil, pots, and finished product flow through one shared empire stash.',
+        heading: 'Shared Vault & Per-Site Hardware/Crew',
+        body: 'Every site keeps its own plants, drying racks, hardware upgrades, and crew running in real time, while finished product flows into your Shared Growhouse Vault ready for Carry Bag loading.',
       },
     ],
   },

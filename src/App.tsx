@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { MotionConfig } from 'motion/react';
 import { LOFI_TRACKS, lofiRadio } from './audio/lofiRadio';
 import { ps1Audio } from './audio/ps1Audio';
+import { BagModal } from './components/BagModal';
 import { BuildingModalTarget, BuildingUpgradeModal } from './components/BuildingUpgradeModal';
 import { CityMapModal } from './components/CityMapModal';
 import { ComputerOS } from './components/ComputerOS';
@@ -11,6 +12,7 @@ import { PauseModal } from './components/PauseModal';
 import { PhoneOS } from './components/PhoneOS';
 import { ProcessingModal } from './components/ProcessingModal';
 import { RaidModal } from './components/RaidModal';
+import { StreetBribeModal } from './components/StreetBribeModal';
 import { StreetRadar } from './components/StreetRadar';
 import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
@@ -28,6 +30,7 @@ import {
 } from './firebase/cloudSaves';
 import { auth, googleProvider } from './firebase/firebase';
 import {
+  autoFillBagFromVault,
   bribeStreetCop,
   buyCityBusiness,
   buyCityDistrictUpgrade,
@@ -35,18 +38,24 @@ import {
   buySupplyOrder,
   claimVenuePerk,
   createInitialGameState,
+  discardBagSlot,
   enterFacilitySite,
   enterVenue,
   exitVenue,
   hangWetBudInActiveSite,
   hireEmployee,
   hydrateGameState,
+  packBagFromVault,
   payRaidBribe,
   performPotInteraction,
+  recordCitizenPurchase,
   recordTransaction,
   rentFacilityTier,
+  returnAllBagToVault,
+  returnBagSlotToVault,
   sellProductDirect,
   switchActiveSite,
+  syncCitizenActivities,
   tickGame,
   toggleCrewAutoRestock,
   toggleDistrictTasksCollapsed,
@@ -74,6 +83,7 @@ import {
 } from './state/settingsManager';
 import { WorldEngine } from './three/WorldEngine';
 import {
+  BribeDurationDays,
   CharacterAppearance,
   CityBusinessId,
   CityUpgradeId,
@@ -85,6 +95,7 @@ import {
   PhoneAppId,
   RadarSnapshot,
   SaveSlot,
+  SellableProduct,
   StrainId,
 } from './types/game';
 
@@ -105,6 +116,8 @@ export default function App() {
   const [pcOpen, setPcOpen] = useState(false);
   const [processingOpen, setProcessingOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [bribeCopTargetId, setBribeCopTargetId] = useState<string | null>(null);
   const [buildingModalTarget, setBuildingModalTarget] = useState<BuildingModalTarget | null>(null);
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
   const [hudCollapsed, setHudCollapsed] = useState(false);
@@ -289,10 +302,11 @@ export default function App() {
   );
 
   const handleBribeCop = useCallback(
-    (copId: string) => {
-      const res = bribeStreetCop(stateRef.current, copId);
+    (copId: string, durationDays: BribeDurationDays = 1) => {
+      const res = bribeStreetCop(stateRef.current, copId, durationDays);
       if (res.ok) {
         setGameState(res.state);
+        setBribeCopTargetId(null);
         engineRef.current?.resetSuspicionAfterBribe(10);
         ps1Audio.playLtcConfirm();
       } else {
@@ -302,6 +316,70 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handlePackBag = useCallback(
+    (product: SellableProduct, qty?: number) => {
+      const res = packBagFromVault(stateRef.current, product, qty);
+      if (res.ok) {
+        setGameState(res.state);
+        ps1Audio.playClick();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handleReturnBagSlot = useCallback(
+    (slotId: string) => {
+      const res = returnBagSlotToVault(stateRef.current, slotId);
+      if (res.ok) {
+        setGameState(res.state);
+        ps1Audio.playClick();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handleReturnAllBag = useCallback(() => {
+    const res = returnAllBagToVault(stateRef.current);
+    if (res.ok) {
+      setGameState(res.state);
+      ps1Audio.playClick();
+    } else {
+      ps1Audio.playError();
+    }
+    showToast(res.message);
+  }, [showToast]);
+
+  const handleDiscardBagSlot = useCallback(
+    (slotId: string) => {
+      const res = discardBagSlot(stateRef.current, slotId);
+      if (res.ok) {
+        setGameState(res.state);
+        ps1Audio.playClick();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handleAutoFillBag = useCallback(() => {
+    const res = autoFillBagFromVault(stateRef.current);
+    if (res.ok) {
+      setGameState(res.state);
+      ps1Audio.playClick();
+    } else {
+      ps1Audio.playError();
+    }
+    showToast(res.message);
+  }, [showToast]);
 
   // Mount Three.js playable GTA-style WorldEngine once
   useEffect(() => {
@@ -376,7 +454,17 @@ export default function App() {
             id: String(prompt.id),
           });
         } else if (prompt.type === 'police_cop') {
-          handleBribeCop(String(prompt.id));
+          const copId = String(prompt.id);
+          const curDayFloat = cur.day + cur.dayProgress / 100;
+          const bribedUntil = cur.copBribes?.[copId] ?? 0;
+          if (bribedUntil > curDayFloat + 0.05) {
+            const remDays = (bribedUntil - curDayFloat).toFixed(1);
+            ps1Audio.playClick();
+            showToast(`Officer already paid off (${remDays}d remaining).`);
+          } else {
+            ps1Audio.playClick();
+            setBribeCopTargetId(copId);
+          }
         } else if (prompt.type === 'enter_venue') {
           const res = enterVenue(cur, String(prompt.id));
           if (res.ok) {
@@ -436,6 +524,12 @@ export default function App() {
       },
       onPoliceBust: (reason) => {
         setGameState((prev) => triggerRaidIfNeeded(prev, reason));
+      },
+      onCitizenPurchase: (citizenId, businessId) => {
+        setGameState((prev) => recordCitizenPurchase(prev, citizenId, businessId));
+      },
+      onCitizenActivitySync: (updates) => {
+        setGameState((prev) => syncCitizenActivities(prev, updates));
       },
       onPlayerPosSync: (zone, x, z) => {
         setGameState((prev) => {
@@ -529,7 +623,7 @@ export default function App() {
     }
   }, [settings, user]);
 
-  // Lock/clear 3D controls whenever Title, Pause, Phone, PC, Processing, Map, Building Card, Raid, or Arrest is active
+  // Lock/clear 3D controls whenever Title, Pause, Phone, PC, Processing, Map, Bag, Street Bribe, Building Card, Raid, or Arrest is active
   const overlayBlocksMovement =
     screen !== 'playing' ||
     pauseOpen ||
@@ -537,6 +631,8 @@ export default function App() {
     pcOpen ||
     processingOpen ||
     mapOpen ||
+    bagOpen ||
+    bribeCopTargetId !== null ||
     Boolean(buildingModalTarget) ||
     gameState.raid.active ||
     gameState.isArrested;
@@ -546,7 +642,7 @@ export default function App() {
     engineRef.current?.setInputDisabled(overlayBlocksMovement);
   }, [screen, overlayBlocksMovement]);
 
-  // Pause simulation while on Title, Pause, or inside Phone/PC/Processing/Map/Building modals
+  // Pause simulation while on Title, Pause, or inside Phone/PC/Processing/Map/Bag/Bribe/Building modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -555,6 +651,8 @@ export default function App() {
       pcOpen ||
       processingOpen ||
       mapOpen ||
+      bagOpen ||
+      bribeCopTargetId !== null ||
       Boolean(buildingModalTarget)
     ) {
       return;
@@ -563,7 +661,17 @@ export default function App() {
       setGameState((prev) => tickGame(prev, 0.2));
     }, 200);
     return () => window.clearInterval(id);
-  }, [screen, pauseOpen, phoneOpen, pcOpen, processingOpen, mapOpen, buildingModalTarget]);
+  }, [
+    screen,
+    pauseOpen,
+    phoneOpen,
+    pcOpen,
+    processingOpen,
+    mapOpen,
+    bagOpen,
+    bribeCopTargetId,
+    buildingModalTarget,
+  ]);
 
   // Global hotkeys
   useEffect(() => {
@@ -573,8 +681,12 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
       if (e.key === 'Escape') {
-        if (buildingModalTarget) {
+        if (bribeCopTargetId !== null) {
+          setBribeCopTargetId(null);
+        } else if (buildingModalTarget) {
           setBuildingModalTarget(null);
+        } else if (bagOpen) {
+          setBagOpen(false);
         } else if (mapOpen) {
           setMapOpen(false);
         } else if (phoneOpen) {
@@ -594,6 +706,7 @@ export default function App() {
         pauseOpen ||
         pcOpen ||
         processingOpen ||
+        bribeCopTargetId !== null ||
         Boolean(buildingModalTarget) ||
         gameState.raid.active ||
         gameState.isArrested
@@ -604,11 +717,18 @@ export default function App() {
       if (e.key === 'p' || e.key === 'P') {
         ps1Audio.playClick();
         setMapOpen(false);
+        setBagOpen(false);
         setPhoneOpen((o) => !o);
       } else if (e.key === 'm' || e.key === 'M') {
         ps1Audio.playClick();
         setPhoneOpen(false);
+        setBagOpen(false);
         setMapOpen((m) => !m);
+      } else if (e.key === 'b' || e.key === 'B') {
+        ps1Audio.playClick();
+        setMapOpen(false);
+        setPhoneOpen(false);
+        setBagOpen((b) => !b);
       } else if (e.key === 'h' || e.key === 'H') {
         setHudCollapsed((c) => !c);
       } else if (e.key === 'v' || e.key === 'V') {
@@ -624,6 +744,8 @@ export default function App() {
     pcOpen,
     processingOpen,
     mapOpen,
+    bagOpen,
+    bribeCopTargetId,
     buildingModalTarget,
     gameState.raid.active,
     gameState.isArrested,
@@ -1060,6 +1182,8 @@ export default function App() {
     setPcOpen(false);
     setProcessingOpen(false);
     setMapOpen(false);
+    setBagOpen(false);
+    setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
     ps1Audio.playSave();
@@ -1095,8 +1219,8 @@ export default function App() {
   };
 
   // Raid & Bribe
-  const handlePayBribe = () => {
-    const res = payRaidBribe(stateRef.current);
+  const handlePayBribe = (durationDays: BribeDurationDays = 1) => {
+    const res = payRaidBribe(stateRef.current, durationDays);
     if (!res.ok) {
       ps1Audio.playError();
       showToast(res.message);
@@ -1133,6 +1257,8 @@ export default function App() {
     setPcOpen(false);
     setProcessingOpen(false);
     setMapOpen(false);
+    setBagOpen(false);
+    setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
     showToast('Started fresh run outside Sub-Level Basement.');
@@ -1219,16 +1345,25 @@ export default function App() {
               onOpenPhone={() => {
                 ps1Audio.playClick();
                 setMapOpen(false);
+                setBagOpen(false);
                 setPhoneOpen((o) => !o);
               }}
               onOpenMap={() => {
                 ps1Audio.playClick();
                 setPhoneOpen(false);
+                setBagOpen(false);
                 setMapOpen((m) => !m);
+              }}
+              onOpenBag={() => {
+                ps1Audio.playClick();
+                setPhoneOpen(false);
+                setMapOpen(false);
+                setBagOpen((b) => !b);
               }}
               onQuickSave={() => {
                 ps1Audio.playClick();
                 setMapOpen(false);
+                setBagOpen(false);
                 setPhoneApp('saves');
                 setPhoneOpen(true);
               }}
@@ -1282,6 +1417,11 @@ export default function App() {
         onHireEmployee={handleHireEmployee}
         onSwitchSite={handleSwitchSite}
         onToggleAutoRestock={handleToggleAutoRestock}
+        onOpenBag={() => {
+          ps1Audio.playClick();
+          setPhoneOpen(false);
+          setBagOpen(true);
+        }}
         onRentTier={handleRentTier}
         onBuyBusiness={handleBuyBusiness}
         onUpgradeBusiness={handleUpgradeBusiness}
@@ -1312,6 +1452,11 @@ export default function App() {
         onHireEmployee={handleHireEmployee}
         onSwitchSite={handleSwitchSite}
         onToggleAutoRestock={handleToggleAutoRestock}
+        onOpenBag={() => {
+          ps1Audio.playClick();
+          setPcOpen(false);
+          setBagOpen(true);
+        }}
         onRentTier={handleRentTier}
         onBuyBusiness={handleBuyBusiness}
         onUpgradeBusiness={handleUpgradeBusiness}
@@ -1335,6 +1480,12 @@ export default function App() {
         onCureFlower={handleCureFlower}
         onPressOil={handlePressOil}
         onBakeEdibles={handleBakeEdibles}
+        onAutoPackBag={handleAutoFillBag}
+        onOpenBag={() => {
+          ps1Audio.playClick();
+          setProcessingOpen(false);
+          setBagOpen(true);
+        }}
         onOpenBuyers={() => {
           ps1Audio.playClick();
           setProcessingOpen(false);
@@ -1342,6 +1493,26 @@ export default function App() {
           setPhoneApp('comms');
           setPhoneOpen(true);
         }}
+      />
+
+      {/* 6-Slot Carry Bag & Growhouse Vault Modal [B] */}
+      <BagModal
+        open={screen === 'playing' && bagOpen}
+        onClose={() => setBagOpen(false)}
+        state={gameState}
+        onPackFromVault={handlePackBag}
+        onReturnSlotToVault={handleReturnBagSlot}
+        onReturnAllToVault={handleReturnAllBag}
+        onDiscardSlot={handleDiscardBagSlot}
+        onAutoFillBag={handleAutoFillBag}
+      />
+
+      {/* Street Patrol 1d / 3d / 7d Bribe Picker */}
+      <StreetBribeModal
+        copId={screen === 'playing' ? bribeCopTargetId : null}
+        state={gameState}
+        onClose={() => setBribeCopTargetId(null)}
+        onConfirmBribe={handleBribeCop}
       />
 
       {/* Full-Screen DDS Tactical City Map [M] */}
@@ -1399,6 +1570,8 @@ export default function App() {
             setPcOpen(false);
             setProcessingOpen(false);
             setMapOpen(false);
+            setBagOpen(false);
+            setBribeCopTargetId(null);
             setBuildingModalTarget(null);
             setScreen('title');
           }}

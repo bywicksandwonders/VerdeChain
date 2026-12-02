@@ -6,6 +6,7 @@ import {
   Building,
   Building2,
   Check,
+  Clock,
   Coins,
   Flame,
   GraduationCap,
@@ -15,13 +16,16 @@ import {
   Route,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Store,
   Trees,
+  Users,
 } from 'lucide-react';
 import { BUILDING_RENOVATIONS, CITY_BUSINESSES, CITY_UPGRADES } from '../../data/catalog';
+import { getEffectiveCitizenBudget, RESIDENTIAL_HOME_LABELS } from '../../data/citizens';
 import { getCityCivicModifiers } from '../../state/gameReducer';
-import { CityBusinessId, CityUpgradeId, GameState } from '../../types/game';
+import { CitizenHomeId, CityBusinessId, CityUpgradeId, GameState } from '../../types/game';
 
 interface CivicCityAppProps {
   state: GameState;
@@ -32,7 +36,15 @@ interface CivicCityAppProps {
   onOpenEconomy?: () => void;
 }
 
-type CivicTab = 'overview' | 'civic' | 'storefronts';
+type CivicTab = 'overview' | 'civic' | 'storefronts' | 'citizens';
+type CitizenFilter = 'all' | 'outdoors' | CitizenHomeId;
+
+const SHIFT_LABELS: Record<string, string> = {
+  early: 'Morning (06–17h)',
+  midday: 'Midday (10–23h)',
+  evening: 'Evening (15–04h)',
+  night: 'Night Owl (21–10h)',
+};
 
 const UPGRADE_ICONS: Record<CityUpgradeId, React.ComponentType<{ className?: string }>> = {
   streetlights: Lightbulb,
@@ -56,6 +68,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   onOpenEconomy,
 }) => {
   const [tab, setTab] = useState<CivicTab>(initialBusinessId ? 'storefronts' : 'overview');
+  const [citizenFilter, setCitizenFilter] = useState<CitizenFilter>('all');
 
   useEffect(() => {
     if (initialBusinessId) {
@@ -89,6 +102,19 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   const civicLandmarks = CITY_UPGRADES.filter((u) => u.category === 'civic_landmark');
   const infraWorks = CITY_UPGRADES.filter((u) => u.category === 'infrastructure');
 
+  const citizens = state.citizens || [];
+  const citizenTxs = state.citizenTransactions || [];
+  const outdoorsCount = citizens.filter((c) => c.activity !== 'at_home').length;
+  const citizenSpendTodayLTC = citizens.reduce((sum, c) => sum + c.spentTodayLTC, 0);
+  const citizenLifetimeLTC = citizens.reduce((sum, c) => sum + c.lifetimeSpentLTC, 0);
+  const bizNameMap = new Map<CityBusinessId, string>(CITY_BUSINESSES.map((b) => [b.id, b.name]));
+
+  const filteredCitizens = citizens.filter((c) => {
+    if (citizenFilter === 'all') return true;
+    if (citizenFilter === 'outdoors') return c.activity !== 'at_home';
+    return c.homeBuildingId === citizenFilter;
+  });
+
   return (
     <div className="flex flex-col h-full bg-[#11151d] text-slate-100">
       {/* Header */}
@@ -99,15 +125,16 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
             <span className="truncate">Civic & City Hub</span>
           </div>
           <div className="text-[11px] text-slate-400 truncate">
-            7 Landmarks (Lv.1–3) · 9 Businesses · Economic Footprint
+            {citizens.length} Citizens · 7 Landmarks · 9 Storefronts
           </div>
         </div>
-        <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0">
+        <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded flex-wrap">
           {(
             [
-              ['overview', 'Impact Overview'],
-              ['civic', 'Civic Builds'],
-              ['storefronts', 'Storefronts'],
+              ['overview', 'Overview'],
+              ['civic', 'Civic'],
+              ['storefronts', 'Shops'],
+              ['citizens', `Citizens (${citizens.length})`],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -543,9 +570,18 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                     </div>
                   </div>
 
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400 pt-0.5 flex-wrap">
+                    <span>
+                      Today: {st.citizenVisitsToday ?? 0} shoppers ({(st.citizenRevenueTodayLTC ?? 0).toFixed(3)} Ł)
+                    </span>
+                    <span>
+                      Total Retail: {(st.citizenRevenueTotalLTC ?? 0).toFixed(3)} Ł
+                    </span>
+                  </div>
+
                   {isOwned && (
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400 pt-0.5">
-                      <span>Earned: +{st.totalProfitLTC.toFixed(3)} LTC</span>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-emerald-300/90 pt-0.5">
+                      <span>Your Net Earned: +{st.totalProfitLTC.toFixed(3)} LTC</span>
                       <span>Local Stimulated: +{st.totalSpilloverLTC.toFixed(3)} LTC</span>
                     </div>
                   )}
@@ -577,6 +613,187 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {tab === 'citizens' && (
+          <div className="space-y-3">
+            {/* Neighborhood Citizen KPIs */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2.5 rounded border border-slate-800 bg-[#171c26] min-w-0">
+                <div className="text-[10px] text-slate-400 uppercase truncate">Population</div>
+                <div className="text-xs font-mono font-semibold tabular-nums text-slate-100 mt-0.5 truncate">
+                  {citizens.length} ({outdoorsCount} out)
+                </div>
+              </div>
+              <div className="p-2.5 rounded border border-slate-800 bg-[#171c26] min-w-0">
+                <div className="text-[10px] text-slate-400 uppercase truncate">Today Spend</div>
+                <div className="text-xs font-mono font-semibold tabular-nums text-emerald-400 mt-0.5 truncate">
+                  {citizenSpendTodayLTC.toFixed(3)} Ł
+                </div>
+              </div>
+              <div className="p-2.5 rounded border border-slate-800 bg-[#171c26] min-w-0">
+                <div className="text-[10px] text-slate-400 uppercase truncate">Total Retail</div>
+                <div className="text-xs font-mono font-semibold tabular-nums text-amber-300 mt-0.5 truncate">
+                  {citizenLifetimeLTC.toFixed(3)} Ł
+                </div>
+              </div>
+            </div>
+
+            {/* Live Shopping Feed */}
+            <div className="p-3 rounded-lg border border-slate-800 bg-[#171c26] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Live Citizen Shopping Feed</span>
+                </div>
+                <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                  {citizenTxs.length} recent
+                </span>
+              </div>
+              {citizenTxs.length === 0 ? (
+                <div className="text-[11px] text-slate-400 py-2">
+                  Citizens are heading onto the sidewalks now. Purchases appear here in real time as residents reach neighborhood storefronts.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto os-scroll pr-1">
+                  {citizenTxs.slice(0, 12).map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="px-2.5 py-1.5 rounded border border-slate-800/80 bg-[#11151d] flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-slate-100 font-medium truncate">
+                          {tx.citizenName}{' '}
+                          <span className="text-slate-400 font-normal">at {tx.businessName}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {tx.itemLabel} · Day {tx.day} {tx.timeLabel}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono tabular-nums">
+                        <div className="text-slate-200">{tx.amountLTC.toFixed(4)} Ł</div>
+                        {tx.playerOwnedShop && (
+                          <div className="text-[10px] text-emerald-400">
+                            +{tx.playerNetLTC.toFixed(4)} net
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Residence & Activity Filter */}
+            <div className="flex items-center gap-1 flex-wrap">
+              {(
+                [
+                  ['all', `All (${citizens.length})`],
+                  ['outdoors', `Outdoors (${outdoorsCount})`],
+                  ['b_sw_1', RESIDENTIAL_HOME_LABELS.b_sw_1],
+                  ['b_sw_4', RESIDENTIAL_HOME_LABELS.b_sw_4],
+                  ['b_nw_4', RESIDENTIAL_HOME_LABELS.b_nw_4],
+                  ['b_cn_3', RESIDENTIAL_HOME_LABELS.b_cn_3],
+                  ['newApartments', RESIDENTIAL_HOME_LABELS.newApartments],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setCitizenFilter(id)}
+                  className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors ${
+                    citizenFilter === id
+                      ? 'border-sky-500 bg-[#1a2942] text-white'
+                      : 'border-slate-800 bg-[#151a24] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* 24-Resident Roster */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 px-0.5">
+                <Users className="w-3.5 h-3.5 text-sky-400" />
+                <span>District Resident Roster</span>
+              </div>
+              {filteredCitizens.map((cit) => {
+                const effBudget = getEffectiveCitizenBudget(cit, state);
+                const spendPct = Math.min(100, Math.round((cit.spentTodayLTC / Math.max(0.01, effBudget)) * 100));
+                const targetShopName = cit.targetBusinessId
+                  ? bizNameMap.get(cit.targetBusinessId) || 'Local Shop'
+                  : '';
+                const activityText =
+                  cit.activity === 'shopping'
+                    ? `Shopping at ${targetShopName}`
+                    : cit.activity === 'walking_to_shop'
+                    ? `Walking to ${targetShopName}`
+                    : cit.activity === 'walking_home'
+                    ? `Walking home to ${cit.homeLabel}`
+                    : `Home at ${cit.homeLabel}`;
+                const favLabels = cit.favoriteBusinesses
+                  .map((bid) => bizNameMap.get(bid) || bid)
+                  .join(' · ');
+
+                return (
+                  <div
+                    key={cit.id}
+                    className="p-2.5 rounded-lg border border-slate-800 bg-[#171c26] space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-sm border border-white/25 shrink-0"
+                          style={{ backgroundColor: cit.shirtColor }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-100 truncate">
+                            {cit.name}{' '}
+                            <span className="text-[11px] font-normal text-slate-400">
+                              ({cit.age}) · {cit.occupation}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {cit.homeLabel} · <Clock className="inline w-2.5 h-2.5 mr-0.5" />
+                            {SHIFT_LABELS[cit.shift] || cit.shift}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono shrink-0 ${
+                          cit.activity === 'at_home' ? 'text-slate-500' : 'text-emerald-400'
+                        }`}
+                      >
+                        {cit.activity === 'at_home' ? 'At Home' : 'Out'}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] text-sky-300/90 truncate">{activityText}</div>
+                    <div className="text-[10px] text-slate-400 leading-snug">{cit.bio}</div>
+
+                    <div className="space-y-1 pt-0.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-300">
+                        <span>Today: {cit.spentTodayLTC.toFixed(3)} / {effBudget.toFixed(3)} Ł</span>
+                        <span>Lifetime: {cit.lifetimeSpentLTC.toFixed(3)} Ł ({cit.tripsToday} trips)</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded bg-slate-900 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500"
+                          style={{ width: `${spendPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-[10px] text-slate-400 truncate">
+                      Shops: <span className="text-slate-300">{favLabels}</span>
+                      {cit.lastPurchaseLabel ? ` · Last: ${cit.lastPurchaseLabel}` : ''}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
