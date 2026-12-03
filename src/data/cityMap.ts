@@ -1008,6 +1008,49 @@ const SUBWAY_PARAPET_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.flatMap((sub) => {
   return walls;
 });
 
+export interface ParkedCarSpec {
+  x: number;
+  z: number;
+  rotY: number;
+  paint: string;
+  variant: 'sedan' | 'taxi' | 'van' | 'pickup';
+}
+
+export const PARKED_CAR_SPECS: ParkedCarSpec[] = [
+  { x: -29.5, z: 3.35, rotY: Math.PI / 2, paint: '#b45309', variant: 'sedan' },
+  { x: 29.5, z: -3.35, rotY: -Math.PI / 2, paint: '#334155', variant: 'van' },
+  { x: -17.1, z: 20.5, rotY: 0, paint: '#7f1d1d', variant: 'pickup' },
+  { x: 17.1, z: -18.5, rotY: Math.PI, paint: '#1e3a8a', variant: 'sedan' },
+  { x: 6.8, z: 3.35, rotY: Math.PI / 2, paint: '#eab308', variant: 'taxi' },
+  { x: -6.8, z: -3.35, rotY: -Math.PI / 2, paint: '#4c1d95', variant: 'sedan' },
+  { x: -43.2, z: -3.35, rotY: Math.PI / 2, paint: '#0f766e', variant: 'pickup' },
+  { x: 42.5, z: 3.35, rotY: -Math.PI / 2, paint: '#dc2626', variant: 'van' },
+];
+
+export const PARKED_CAR_COLLIDERS: AABBBox[] = PARKED_CAR_SPECS.map((car) => {
+  const isEW = Math.abs(Math.sin(car.rotY)) > 0.7;
+  const hw = isEW ? 1.85 : 0.92;
+  const hd = isEW ? 0.92 : 1.85;
+  return {
+    minX: car.x - hw,
+    maxX: car.x + hw,
+    minZ: car.z - hd,
+    maxZ: car.z + hd,
+  };
+});
+
+// Greenway Park central fountain / rubble obstacle (r ~ 1.65)
+export const GREENWAY_FEATURE_COLLIDERS: AABBBox[] = [
+  { minX: -26.75, maxX: -23.25, minZ: 21.05, maxZ: 24.55 },
+];
+
+const SUBWAY_FULL_PIT_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.map((sub) => ({
+  minX: sub.x - sub.w / 2 - 0.55,
+  maxX: sub.x + sub.w / 2 + 0.55,
+  minZ: sub.z - sub.d / 2 - 0.55,
+  maxZ: sub.z + sub.d / 2 + 0.55,
+}));
+
 export const CITY_COLLIDERS: AABBBox[] = [
   ...CITY_BUILDINGS.map((b) => ({
     minX: b.x - b.w / 2 - 0.35,
@@ -1022,6 +1065,15 @@ export const CITY_COLLIDERS: AABBBox[] = [
     maxZ: l.z + l.d / 2 - 0.4,
   })),
   ...SUBWAY_PARAPET_COLLIDERS,
+  ...GREENWAY_FEATURE_COLLIDERS,
+  ...PARKED_CAR_COLLIDERS,
+];
+
+export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
+  ...CITY_COLLIDERS,
+  ...SUBWAY_FULL_PIT_COLLIDERS,
+  // Keep pedestrians on perimeter paths around Greenway Park rather than walking over dumpsters/fountain/gazebo
+  { minX: -29.4, maxX: -20.6, minZ: 19.3, maxZ: 26.3 },
 ];
 
 export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
@@ -1311,43 +1363,27 @@ export const CITY_BUSINESS_SPOTS: CityBusinessSpot[] = [
 
 export const POLICE_PATROLS: PolicePatrolRoute[] = [
   {
-    id: 'cop_main_ew',
-    speed: 2.35,
+    id: 'cop_west_patrol',
+    speed: 2.25,
     waypoints: [
-      { x: -38, z: -2.1 },
-      { x: 38, z: -2.1 },
-      { x: 38, z: 2.1 },
-      { x: -38, z: 2.1 },
+      { x: -38, z: -2.2 },
+      { x: -12.4, z: -2.2 },
+      { x: -12.4, z: 26.0 },
+      { x: -15.8, z: 26.0 },
+      { x: -15.8, z: 2.2 },
+      { x: -38, z: 2.2 },
     ],
   },
   {
-    id: 'cop_west_ns',
-    speed: 2.1,
+    id: 'cop_east_patrol',
+    speed: 2.15,
     waypoints: [
-      { x: -15.8, z: -28 },
-      { x: -15.8, z: 28 },
-      { x: -12.2, z: 28 },
-      { x: -12.2, z: -28 },
-    ],
-  },
-  {
-    id: 'cop_east_ns',
-    speed: 2.1,
-    waypoints: [
-      { x: 12.2, z: -28 },
-      { x: 12.2, z: 28 },
-      { x: 15.8, z: 28 },
-      { x: 15.8, z: -28 },
-    ],
-  },
-  {
-    id: 'cop_mid_loop',
-    speed: 1.9,
-    waypoints: [
-      { x: -16.4, z: -15.4 },
-      { x: 16.4, z: -15.4 },
-      { x: 16.4, z: 15.4 },
-      { x: -16.4, z: 15.4 },
+      { x: 12.4, z: -26.0 },
+      { x: 15.8, z: -26.0 },
+      { x: 15.8, z: -2.2 },
+      { x: 38, z: -2.2 },
+      { x: 38, z: 2.2 },
+      { x: 12.4, z: 2.2 },
     ],
   },
 ];

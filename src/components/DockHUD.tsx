@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Droplets,
   Eye,
   FastForward,
+  HeartPulse,
   Map as MapIcon,
   Navigation,
   Package,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { getGrowPropertyDef, STRAINS } from '../data/catalog';
 import { getVenueById } from '../data/venues';
+import { getEquippedWeaponDef } from '../data/weapons';
 import {
   BAG_MAX_SLOTS,
   getBagStockSummary,
@@ -73,6 +76,8 @@ interface DockHUDProps {
   isMobileMode?: boolean;
   onVirtualMove: (x: number, z: number) => void;
   onTouchSprintChange?: (sprinting: boolean) => void;
+  onFireWeapon: () => void;
+  onCycleWeapon: (direction: 1 | -1) => void;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -113,6 +118,8 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   isMobileMode = false,
   onVirtualMove,
   onTouchSprintChange,
+  onFireWeapon,
+  onCycleWeapon,
 }) => {
   const [heatDetailOpen, setHeatDetailOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
@@ -121,6 +128,15 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   const unlockedOpsCount = getUnlockedSites(state).length;
   const clock = getClockInfo(state.dayProgress);
   const bagSummary = getBagStockSummary(state.bag);
+  const playerHP = Math.max(0, Math.round(state.playerHP ?? 100));
+  const maxHP = Math.max(1, Math.round(state.maxPlayerHP ?? 100));
+  const hpPct = Math.min(100, Math.round((playerHP / maxHP) * 100));
+  const isRegeneratingHP = (state.outOfCombatSeconds ?? 15) >= 15 && playerHP > 0 && playerHP < maxHP;
+  const hpColor =
+    hpPct <= 25 ? 'bg-rose-500' : hpPct <= 55 ? 'bg-amber-400' : 'bg-emerald-400';
+  const hpTextColor =
+    hpPct <= 25 ? 'text-rose-400' : hpPct <= 55 ? 'text-amber-300' : 'text-emerald-300';
+  const equippedWeapon = getEquippedWeaponDef(state.equippedWeaponId);
 
   const heatStatus =
     state.heat < 35 ? 'Low-Key' : state.heat < 70 ? 'Elevated' : 'Critical';
@@ -229,6 +245,41 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             >
               Heat {Math.round(state.heat)}% ({heatStatus})
             </button>
+          </div>
+
+          <div className="h-7 w-px bg-slate-800 shrink-0" />
+
+          <div className="font-mono tabular-nums shrink-0 min-w-[84px] sm:min-w-[104px]">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <span className={`flex items-center gap-1 font-semibold ${hpTextColor}`}>
+                <HeartPulse className={`w-3 h-3 shrink-0 ${isRegeneratingHP ? 'animate-pulse text-emerald-400' : ''}`} />
+                <span>{playerHP}</span>
+                {isRegeneratingHP && (
+                  <span className="text-[9px] text-emerald-400">+</span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleWeapon(1);
+                }}
+                className={`text-[10px] truncate max-w-[78px] px-1 rounded transition-colors ${
+                  equippedWeapon
+                    ? 'text-amber-300 bg-amber-950/50 hover:bg-amber-900/60'
+                    : 'text-slate-400 bg-slate-800/80 hover:bg-slate-800'
+                }`}
+                title="Cycle Holstered / Sidearms (Scroll Wheel or Q)"
+              >
+                {equippedWeapon ? equippedWeapon.name : 'Holstered'}
+              </button>
+            </div>
+            <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden mt-1">
+              <div
+                className={`h-full transition-all duration-150 ${hpColor}`}
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
           </div>
 
           {!isMobileMode && (
@@ -358,6 +409,12 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             <span className="text-slate-600">·</span>
             <span className="text-emerald-400">E</span>
             <span>Act</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-amber-300">Scroll</span>
+            <span>Arm</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-rose-400">Click</span>
+            <span>Fire</span>
             <span className="text-slate-600">·</span>
             <span className="text-emerald-400">B</span>
             <span>Bag</span>
@@ -749,6 +806,37 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               </div>
             )}
 
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleWeapon(1);
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl border border-slate-700 bg-[#10141c]/95 active:bg-slate-800 text-slate-200 font-mono text-[11px] shadow-xl flex items-center gap-1 whitespace-nowrap"
+                title="Switch Holstered / Sidearm"
+              >
+                <Repeat className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>{equippedWeapon ? equippedWeapon.name.split(' ')[0] : 'Holster'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onFireWeapon();
+                }}
+                className={`min-h-[48px] px-4 py-2 rounded-xl border font-mono font-bold text-xs shadow-2xl flex items-center gap-1.5 whitespace-nowrap transition-transform ${
+                  equippedWeapon
+                    ? 'border-rose-400/70 bg-rose-600/95 active:bg-rose-500 active:scale-[0.97] text-white'
+                    : 'border-slate-700 bg-slate-800/90 text-slate-400'
+                }`}
+                aria-label={equippedWeapon ? `Fire ${equippedWeapon.name}` : 'Draw sidearm first'}
+              >
+                <Crosshair className="w-4 h-4 shrink-0" />
+                <span>{equippedWeapon ? 'SHOOT' : 'UNARMED'}</span>
+              </button>
+            </div>
+
             <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-2xl">
               <button
                 type="button"
@@ -1025,6 +1113,34 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                     </select>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onCycleWeapon(1);
+                        }}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 hover:bg-slate-700 text-amber-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                        title="Cycle Holstered / Sidearms (Scroll Wheel or Q)"
+                      >
+                        <Repeat className="w-2.5 h-2.5 shrink-0" />
+                        {equippedWeapon ? equippedWeapon.name.split(' ')[0] : 'Holster'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onFireWeapon();
+                        }}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold flex items-center gap-0.5 whitespace-nowrap shrink-0 ${
+                          equippedWeapon
+                            ? 'bg-rose-700 hover:bg-rose-600 text-white'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                        title={equippedWeapon ? `Fire ${equippedWeapon.name} (Click / F)` : 'Scroll to Draw Sidearm'}
+                      >
+                        <Crosshair className="w-2.5 h-2.5 shrink-0" />
+                        {equippedWeapon ? 'Fire' : 'Unarmed'}
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {

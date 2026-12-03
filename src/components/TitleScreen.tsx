@@ -84,7 +84,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               VerdeChain
             </h1>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Build an underground cultivation network across a walkable city. Grow, trim, press oil, evade street patrols, and circulate Litecoin without a bank.
+              Return home to rebuild your neglected 6-block district. Cultivate craft cannabis, circulate Litecoin without banks, evade police alerts, and stay armed against Hollow Veil hitmen.
             </p>
           </div>
 
@@ -223,21 +223,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <div className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
                   <div className="p-3 rounded-lg border border-slate-800 bg-[#151a24]">
                     <div className="font-semibold text-emerald-400 mb-0.5">
-                      1. Choose Your Starter Op & Scale Multi-Level
+                      1. Rebuild Your Hometown & Scale Multi-Level
                     </div>
-                    Start with 1.50 LTC and pick your first grow site—ground basement, abandoned subway, or Foundry cellar—then climb exterior stairs to lease stacked lofts, metro depots, and 3F penthouses.
+                    Start with 1.50 LTC, lease a starter grow site (marked with pot-leaf icons on the map), then reopen local storefronts and fund civic landmarks to bring these six blocks back to life.
                   </div>
                   <div className="p-3 rounded-lg border border-slate-800 bg-[#151a24]">
                     <div className="font-semibold text-amber-400 mb-0.5">
-                      2. Run Street Drops & Dodge Patrol Cones
+                      2. Stay Armed vs. Hollow Veil Hitmen & Patrol Alerts
                     </div>
-                    Watch your radar. Patrolling cops spot packaged contraband in their yellow vision cone. Stay low-key in alleys or pay LTC bribes if caught.
+                    Police spot Carry Bag stock inside a proximity radius and flash a red <span className="text-rose-400 font-bold">!</span> over their heads. Meanwhile, The Hollow Veil cult sends hitmen as you rebuild—press <span className="font-mono text-white">[F]</span> or tap <span className="font-mono text-white">SHOOT</span> to drop them.
                   </div>
                   <div className="p-3 rounded-lg border border-slate-800 bg-[#151a24]">
                     <div className="font-semibold text-blue-400 mb-0.5">
                       3. Pure Litecoin Economy (Electrum-LTC)
                     </div>
-                    Order gear, pay rent/wages, and settle drops in LTC with zero banks. Trace how every spent LTC circulates across local businesses in ChainFlow.
+                    Order gear, upgrade sidearms in Supply Drop, pay bribes, and settle drops in LTC with zero banks. Follow Chapters &amp; Lore Dispatches inside Encrypted Network.
                   </div>
                 </div>
               </div>

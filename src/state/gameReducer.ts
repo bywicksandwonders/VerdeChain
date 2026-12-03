@@ -25,6 +25,8 @@ import {
   SHOP_CITIZEN_MENU,
 } from '../data/citizens';
 import { getVenueById, getVenueLevel } from '../data/venues';
+import { MEDKIT_COST_LTC, MEDKIT_HEAL_AMOUNT, WEAPONS, WEAPON_ORDER } from '../data/weapons';
+import { createDefaultStoryState, syncStoryProgress } from '../data/story';
 import {
   BagSlot,
   BribeDurationDays,
@@ -50,6 +52,7 @@ import {
   StrainId,
   SupplyPreferences,
   TxCategory,
+  WeaponId,
 } from '../types/game';
 import { DAY_DURATION_SECONDS, getClockInfo, getDistributorShiftInfo } from './timeSystem';
 
@@ -725,6 +728,43 @@ export function hydrateGameState(raw: GameState): GameState {
     ? hydratedSites[activeId].tierId || GROW_PROPERTIES[activeId].tierId
     : 'basement';
 
+  const validWeaponSet = new Set<WeaponId>(WEAPON_ORDER);
+  const ownedWeapons: WeaponId[] = Array.isArray(raw.ownedWeapons)
+    ? Array.from(
+        new Set<WeaponId>([
+          'compact_9mm',
+          ...raw.ownedWeapons.filter((w): w is WeaponId => validWeaponSet.has(w)),
+        ])
+      )
+    : ['compact_9mm'];
+  const equippedWeaponId: WeaponId | null =
+    raw.equippedWeaponId === null
+      ? null
+      : raw.equippedWeaponId && ownedWeapons.includes(raw.equippedWeaponId)
+      ? raw.equippedWeaponId
+      : 'compact_9mm';
+  const maxPlayerHP =
+    typeof raw.maxPlayerHP === 'number' && raw.maxPlayerHP >= 50 ? raw.maxPlayerHP : 100;
+  const playerHP =
+    typeof raw.playerHP === 'number' && raw.playerHP > 0
+      ? Math.min(maxPlayerHP, +raw.playerHP.toFixed(2))
+      : maxPlayerHP;
+  const outOfCombatSeconds =
+    typeof raw.outOfCombatSeconds === 'number' && raw.outOfCombatSeconds >= 0
+      ? raw.outOfCombatSeconds
+      : 15;
+  const legacySeen = (raw.day ?? 1) > 1 || (raw.pnl?.revenueLTC ?? 0) > 0;
+  const baseStory = {
+    ...createDefaultStoryState(),
+    ...(raw.story || {}),
+    introSeen: raw.story?.introSeen ?? legacySeen,
+    pendingClinicNotice: raw.story?.pendingClinicNotice ?? null,
+    lastHitmanAmbushDayFloat:
+      typeof raw.story?.lastHitmanAmbushDayFloat === 'number'
+        ? raw.story.lastHitmanAmbushDayFloat
+        : -2.0,
+  };
+
   const hydrated: GameState = {
     ...raw,
     activeZone: resolvedZone === 'interior' && !activeId ? 'city' : resolvedZone,
@@ -737,6 +777,12 @@ export function hydrateGameState(raw: GameState): GameState {
     activeSiteId: activeId,
     facilityTier: activeTierId,
     sites: hydratedSites,
+    playerHP,
+    maxPlayerHP,
+    outOfCombatSeconds,
+    ownedWeapons,
+    equippedWeaponId,
+    story: baseStory,
     bag: normalizeBag(raw.bag),
     activeOrders: [],
     appearance: sanitizeAppearance(raw.appearance),
@@ -784,7 +830,14 @@ export function hydrateGameState(raw: GameState): GameState {
     },
   };
 
-  return syncActiveSiteToRoot(hydrated);
+  const storySync = syncStoryProgress(hydrated);
+  return syncActiveSiteToRoot({
+    ...hydrated,
+    story: {
+      ...storySync.story,
+      unreadChapterId: raw.story?.unreadChapterId ?? null,
+    },
+  });
 }
 
 export function createInitialGameState(): GameState {
@@ -815,6 +868,12 @@ export function createInitialGameState(): GameState {
     sites,
     lastRentPaidDay: 1,
     heat: 4,
+    playerHP: 100,
+    maxPlayerHP: 100,
+    outOfCombatSeconds: 15,
+    equippedWeaponId: 'compact_9mm',
+    ownedWeapons: ['compact_9mm'],
+    story: createDefaultStoryState(),
     selectedTool: 'auto',
     selectedSeed: 'northern_brick',
     appearance: loadSavedAppearance(),
@@ -1657,7 +1716,15 @@ export function bribeStreetCop(
 export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
   if (state.paused || state.raid.active || state.isArrested) return state;
 
-  const dt = Math.min(rawDeltaSeconds, 0.25) * state.simSpeed;
+  const realDt = Math.min(rawDeltaSeconds, 0.25);
+  const dt = realDt * state.simSpeed;
+
+  // 0. 15-second out-of-combat smooth health regeneration
+  let outOfCombatSeconds = (state.outOfCombatSeconds ?? 15) + realDt;
+  let playerHP = state.playerHP ?? state.maxPlayerHP ?? 100;
+  if (outOfCombatSeconds >= 15 && playerHP > 0 && playerHP < state.maxPlayerHP) {
+    playerHP = Math.min(state.maxPlayerHP, +(playerHP + 7.5 * realDt).toFixed(2));
+  }
 
   // 1. Day clock (1 in-game day = ~90 real seconds at 1x)
   let day = state.day;
@@ -1956,6 +2023,8 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     ...state,
     day,
     dayProgress,
+    playerHP,
+    outOfCombatSeconds,
     sites: nextSites,
     inventory: sharedInv,
     heat,
@@ -2650,6 +2719,9 @@ export function rentFacilityTier(
     });
   }
 
+  const storySync = syncStoryProgress(next);
+  next = { ...next, story: storySync.story };
+
   const unlockedCount = getUnlockedSites(next).length;
   return {
     state: next,
@@ -2928,6 +3000,8 @@ export function buyCityBusiness(
 
   const evalRes = evaluateDistrictTasks(next);
   next = evalRes.state;
+  const storySync = syncStoryProgress(next);
+  next = { ...next, story: storySync.story };
   const taskSuffix =
     evalRes.completedNames.length > 0
       ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
@@ -2992,6 +3066,7 @@ export function upgradeCityBusiness(
   );
 
   next = evaluateDistrictTasks(next).state;
+  next = { ...next, story: syncStoryProgress(next).story };
 
   return {
     state: next,
@@ -3065,6 +3140,7 @@ export function buyCityDistrictUpgrade(
 
   const evalRes = evaluateDistrictTasks(next);
   next = evalRes.state;
+  next = { ...next, story: syncStoryProgress(next).story };
   const taskSuffix =
     evalRes.completedNames.length > 0
       ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
@@ -3129,6 +3205,7 @@ export function upgradeBuildingExterior(
 
   const evalRes = evaluateDistrictTasks(next);
   next = evalRes.state;
+  next = { ...next, story: syncStoryProgress(next).story };
   const taskSuffix =
     evalRes.completedNames.length > 0
       ? ` · Task Complete: ${evalRes.completedNames.join(', ')}!`
@@ -3539,6 +3616,243 @@ export function syncCitizenActivities(
   });
   return changed ? { ...state, citizens: nextCitizens } : state;
 }
+
+export function buyOrEquipWeapon(
+  state: GameState,
+  weaponId: WeaponId | null
+): { state: GameState; ok: boolean; message: string } {
+  const owned = Array.from(
+    new Set<WeaponId>(['compact_9mm', ...(state.ownedWeapons || [])])
+  );
+  if (weaponId === null) {
+    return {
+      state: {
+        ...state,
+        ownedWeapons: owned,
+        equippedWeaponId: null,
+      },
+      ok: true,
+      message: 'Sidearm holstered.',
+    };
+  }
+  const weapon = WEAPONS[weaponId];
+  if (!weapon) {
+    return { state, ok: false, message: 'Firearm model not found.' };
+  }
+  if (owned.includes(weaponId)) {
+    return {
+      state: {
+        ...state,
+        ownedWeapons: owned,
+        equippedWeaponId: weaponId,
+      },
+      ok: true,
+      message: `Equipped ${weapon.name}.`,
+    };
+  }
+
+  const fee = 0.0002;
+  if (state.balanceLTC < weapon.costLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${(weapon.costLTC + fee).toFixed(4)} LTC for ${weapon.name}.`,
+    };
+  }
+
+  const next = recordTransaction(state, {
+    amountLTC: -weapon.costLTC,
+    feeLTC: fee,
+    label: `Armory Drop: ${weapon.name}`,
+    category: 'supplies',
+    sector: 'operation',
+  });
+  owned.push(weaponId);
+
+  return {
+    state: {
+      ...next,
+      ownedWeapons: owned,
+      equippedWeaponId: weaponId,
+    },
+    ok: true,
+    message: `Purchased & equipped ${weapon.name} (${weapon.damage} DMG).`,
+  };
+}
+
+export function cycleEquippedWeapon(
+  state: GameState,
+  direction: 1 | -1
+): { state: GameState; label: string } {
+  const owned = Array.from(
+    new Set<WeaponId>(['compact_9mm', ...(state.ownedWeapons || [])])
+  );
+  const slots: Array<WeaponId | null> = [null, ...owned];
+  const curIdx = slots.indexOf(state.equippedWeaponId ?? null);
+  const safeIdx = curIdx >= 0 ? curIdx : 0;
+  const nextIdx = (safeIdx + direction + slots.length) % slots.length;
+  const nextWeaponId = slots[nextIdx];
+  const label = nextWeaponId ? WEAPONS[nextWeaponId].name : 'Holstered';
+  return {
+    state: {
+      ...state,
+      ownedWeapons: owned,
+      equippedWeaponId: nextWeaponId,
+    },
+    label,
+  };
+}
+
+export function buyMedkitHeal(state: GameState): { state: GameState; ok: boolean; message: string } {
+  if (state.playerHP >= state.maxPlayerHP) {
+    return { state, ok: false, message: 'Health is already at 100%.' };
+  }
+  const fee = 0.0002;
+  if (state.balanceLTC < MEDKIT_COST_LTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${(MEDKIT_COST_LTC + fee).toFixed(4)} LTC for Trauma Medkit.`,
+    };
+  }
+  const next = recordTransaction(state, {
+    amountLTC: -MEDKIT_COST_LTC,
+    feeLTC: fee,
+    label: 'Armory Drop: Trauma Medkit',
+    category: 'supplies',
+    sector: 'operation',
+  });
+  const nextHP = Math.min(next.maxPlayerHP, +(next.playerHP + MEDKIT_HEAL_AMOUNT).toFixed(2));
+  return {
+    state: {
+      ...next,
+      playerHP: nextHP,
+    },
+    ok: true,
+    message: `Applied Trauma Medkit (${Math.round(nextHP)}/${next.maxPlayerHP} HP).`,
+  };
+}
+
+export function applyPlayerCombatDamage(
+  state: GameState,
+  damage: number
+): { state: GameState; downed: boolean } {
+  if (state.paused || state.raid.active || state.isArrested || state.story?.pendingClinicNotice) {
+    return { state, downed: false };
+  }
+  const nextHP = Math.max(0, +(state.playerHP - Math.max(1, damage)).toFixed(2));
+  if (nextHP > 0) {
+    return {
+      state: {
+        ...state,
+        playerHP: nextHP,
+        outOfCombatSeconds: 0,
+      },
+      downed: false,
+    };
+  }
+
+  // 0 HP -> Clinic Rescue: restore HP, lose Carry Bag contents, move safely outside Mercy Hospital
+  const lostBagItems = (state.bag || []).reduce((sum, s) => sum + s.quantity, 0);
+  const clinicPos = resolveCircleCollisions(38.8, 18.2, 0.45, CITY_COLLIDERS, CITY_BOUNDS);
+  const nextStory = {
+    ...(state.story || createDefaultStoryState()),
+    clinicVisits: (state.story?.clinicVisits ?? 0) + 1,
+    pendingClinicNotice: {
+      lostBagItems: +lostBagItems.toFixed(1),
+      locationLabel: 'Mercy Community Clinic',
+    },
+  };
+
+  return {
+    state: {
+      ...state,
+      paused: true,
+      activeZone: 'city',
+      activeVenueId: null,
+      cityPos: clinicPos,
+      cityY: 0.08,
+      playerHP: state.maxPlayerHP,
+      outOfCombatSeconds: 15,
+      bag: [],
+      story: nextStory,
+    },
+    downed: true,
+  };
+}
+
+export function recordHitmanAmbush(state: GameState): GameState {
+  const curDayFloat = +(state.day + state.dayProgress / 100).toFixed(3);
+  return {
+    ...state,
+    story: {
+      ...(state.story || createDefaultStoryState()),
+      lastHitmanAmbushDayFloat: curDayFloat,
+    },
+  };
+}
+
+export function rewardHitmanDefeat(
+  state: GameState,
+  bountyLTC: number
+): { state: GameState; unlockedChapterTitle: string | null } {
+  let next = recordTransaction(state, {
+    amountLTC: bountyLTC,
+    feeLTC: 0,
+    label: 'Neutralized Hollow Veil Hitman (Recovered LTC)',
+    category: 'p2p_receive',
+    sector: 'operation',
+  });
+  const baseStory = next.story || createDefaultStoryState();
+  next = {
+    ...next,
+    heat: Math.max(2, +(next.heat - 3).toFixed(1)),
+    story: {
+      ...baseStory,
+      hitmenDefeated: (baseStory.hitmenDefeated ?? 0) + 1,
+    },
+  };
+  const sync = syncStoryProgress(next);
+  next = { ...next, story: sync.story };
+  return {
+    state: next,
+    unlockedChapterTitle: sync.newlyUnlockedChapter?.title || null,
+  };
+}
+
+export function dismissStoryIntro(state: GameState): GameState {
+  return {
+    ...state,
+    paused: false,
+    story: {
+      ...(state.story || createDefaultStoryState()),
+      introSeen: true,
+    },
+  };
+}
+
+export function dismissUnreadChapter(state: GameState): GameState {
+  return {
+    ...state,
+    story: {
+      ...(state.story || createDefaultStoryState()),
+      unreadChapterId: null,
+    },
+  };
+}
+
+export function dismissClinicNotice(state: GameState): GameState {
+  return {
+    ...state,
+    paused: false,
+    outOfCombatSeconds: 15,
+    story: {
+      ...(state.story || createDefaultStoryState()),
+      pendingClinicNotice: null,
+    },
+  };
+}
+
 
 
 

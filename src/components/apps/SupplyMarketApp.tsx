@@ -1,23 +1,33 @@
 import React, { useState } from 'react';
 import { getGrowPropertyDef, STRAINS, SUPPLY_ITEMS, UPGRADE_CATALOG } from '../../data/catalog';
+import {
+  MEDKIT_COST_LTC,
+  MEDKIT_HEAL_AMOUNT,
+  WEAPON_ORDER,
+  WEAPONS,
+} from '../../data/weapons';
 import { getUnlockedSites } from '../../state/gameReducer';
-import { GameState, GrowPropertyId, StrainId } from '../../types/game';
-import { Check, Package, Sprout, Sun, Wind, Wrench } from 'lucide-react';
+import { GameState, GrowPropertyId, StrainId, WeaponId } from '../../types/game';
+import { Check, Crosshair, HeartPulse, Package, Sprout, Sun, Wind, Wrench } from 'lucide-react';
 
 interface SupplyMarketAppProps {
   state: GameState;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
+  onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyMedkit?: () => void;
 }
 
-type MarketCat = 'supplies' | 'lighting' | 'climate' | 'automation' | 'processing';
+type MarketCat = 'supplies' | 'lighting' | 'climate' | 'automation' | 'processing' | 'armory';
 
 export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
   state,
   onBuySupply,
   onBuyUpgrade,
   onSwitchSite,
+  onBuyOrEquipWeapon,
+  onBuyMedkit,
 }) => {
   const [cat, setCat] = useState<MarketCat>('supplies');
   const unlockedSites = getUnlockedSites(state);
@@ -49,6 +59,8 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
           <div className="text-[11px] text-slate-400 truncate">
             {cat === 'supplies'
               ? 'Shared Empire Stash · Available at all grow sites'
+              : cat === 'armory'
+              ? 'Sidearms & Trauma Medkits · Defend against Hollow Veil hitmen'
               : targetProp
               ? `Installing into ${targetProp.name}`
               : 'Lease a starter grow op first in Leases'}
@@ -68,6 +80,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
             { id: 'climate', label: 'Air & Scent', icon: Wind },
             { id: 'automation', label: 'Auto & Room', icon: Wrench },
             { id: 'processing', label: 'Processing', icon: Package },
+            { id: 'armory', label: 'Armory', icon: Crosshair },
           ] as const
         ).map((c) => {
           const Icon = c.icon;
@@ -78,7 +91,9 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
               onClick={() => setCat(c.id)}
               className={`px-2.5 py-1.5 text-xs font-medium rounded flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 cat === c.id
-                  ? 'bg-emerald-600 text-white'
+                  ? c.id === 'armory'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-emerald-600 text-white'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
               }`}
             >
@@ -90,7 +105,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
       </div>
 
       {/* Multi-Site Target Selector on Hardware Tabs */}
-      {cat !== 'supplies' && unlockedSites.length > 1 && onSwitchSite && (
+      {cat !== 'supplies' && cat !== 'armory' && unlockedSites.length > 1 && onSwitchSite && (
         <div className="px-3 py-2 border-b border-slate-800 bg-[#0e1219] flex items-center gap-1.5 overflow-x-auto os-scroll shrink-0">
           <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 shrink-0">
             Target Site:
@@ -227,13 +242,157 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
           </>
         )}
 
-        {cat !== 'supplies' && !targetSiteId && (
+        {cat !== 'supplies' && cat !== 'armory' && !targetSiteId && (
           <div className="p-4 rounded border border-amber-700/60 bg-amber-950/25 text-xs text-amber-200 leading-relaxed">
             Lease your starter grow property first (open <span className="font-semibold text-white">Leases</span> or inspect any amber doorway on the map) before installing room lights, filters, or processing hardware.
           </div>
         )}
 
-        {cat !== 'supplies' && targetSiteId && (
+        {cat === 'armory' && (
+          <div className="space-y-3">
+            {/* Field Trauma Medkit */}
+            {(() => {
+              const hp = Math.round(state.playerHP ?? 100);
+              const maxHp = Math.round(state.maxPlayerHP ?? 100);
+              const hpPct = Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100));
+              const canHeal = hp < maxHp && state.balanceLTC >= MEDKIT_COST_LTC + 0.0003;
+              return (
+                <div className="p-3 rounded border border-rose-900/60 bg-[#18141c] space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
+                        <HeartPulse className="w-3.5 h-3.5 shrink-0" />
+                        <span>Trauma Medkit (+{MEDKIT_HEAL_AMOUNT} HP)</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                        Patches bullet and melee wounds on the spot. Keeps your Carry Bag out of Mercy Clinic extraction.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canHeal || !onBuyMedkit}
+                      onClick={() => onBuyMedkit?.()}
+                      className={`px-3 py-1.5 text-xs font-mono font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
+                        canHeal
+                          ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      {hp >= maxHp ? 'Full HP' : `${MEDKIT_COST_LTC.toFixed(2)} LTC`}
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-slate-300">
+                      <span>Current Health</span>
+                      <span>
+                        {hp}/{maxHp} HP
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-rose-500 transition-all duration-150"
+                        style={{ width: `${hpPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Sidearms & Upgrades */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-300">
+                  Street Defense Sidearms (Scroll / 1-5 to Draw, Click to Fire)
+                </div>
+                {state.equippedWeaponId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => onBuyOrEquipWeapon?.(null)}
+                    className="px-2 py-1 text-[10px] font-mono font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-300 whitespace-nowrap shrink-0"
+                  >
+                    Holster Gun
+                  </button>
+                )}
+              </div>
+              {WEAPON_ORDER.map((wid) => {
+                const w = WEAPONS[wid];
+                const owned = (state.ownedWeapons || ['compact_9mm']).includes(wid);
+                const equipped = state.equippedWeaponId === wid;
+                const affordable = state.balanceLTC >= w.costLTC + 0.0003;
+                const rps = (1 / w.cooldownSec).toFixed(1);
+
+                return (
+                  <div
+                    key={wid}
+                    className={`p-3 rounded border space-y-2 ${
+                      equipped
+                        ? 'border-emerald-600/80 bg-[#131d1b]'
+                        : 'border-slate-800 bg-[#171c26]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-sm border border-white/25 shrink-0"
+                            style={{ backgroundColor: w.colorHex }}
+                          />
+                          <span>{w.name}</span>
+                          <span className="text-[10px] font-mono text-slate-400">{w.subtitle}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                          {w.description}
+                        </div>
+                      </div>
+
+                      {equipped ? (
+                        <button
+                          type="button"
+                          onClick={() => onBuyOrEquipWeapon?.(null)}
+                          className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 flex items-center gap-1 whitespace-nowrap shrink-0"
+                          title="Click to holster"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Equipped
+                        </button>
+                      ) : owned ? (
+                        <button
+                          type="button"
+                          onClick={() => onBuyOrEquipWeapon?.(wid)}
+                          className="px-3 py-1.5 text-xs font-semibold rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white whitespace-nowrap shrink-0"
+                        >
+                          Equip
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!affordable || !onBuyOrEquipWeapon}
+                          onClick={() => onBuyOrEquipWeapon?.(wid)}
+                          className={`px-3 py-1.5 text-xs font-mono font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
+                            affordable
+                              ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {w.costLTC.toFixed(2)} LTC
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[11px] font-mono tabular-nums text-slate-400">
+                      <span className="text-rose-300">Damage {w.damage}</span>
+                      <span>·</span>
+                      <span>Rate {rps}/s</span>
+                      <span>·</span>
+                      <span>Range {w.range}m</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {cat !== 'supplies' && cat !== 'armory' && targetSiteId && (
           <div className="space-y-2.5">
             {filteredUpgrades.map((u) => {
               const owned = isOwned(u.upgradeField, u.tierValue);

@@ -37,11 +37,15 @@ const GUIDE_SECTIONS: GuideSection[] = [
     title: '1st / 3rd Person View, Look & 6-Block District',
     icon: Navigation,
     summary:
-      'Explore the expanded 6-block low-poly 3D neighborhood in first-person or third-person, read building signage, and dodge patrolling police cones.',
+      'Explore the expanded 6-block low-poly 3D neighborhood in first-person or third-person, steer past police alert circles, and defend yourself against Hollow Veil hitmen.',
     steps: [
       {
         heading: 'Walk, Sprint & Toggle 1P / 3P Camera [V]',
         body: 'Desktop: WASD / Arrow keys + Shift to sprint. Mobile: Push the bottom-left thumb stick to walk, or push it to the outer rim to auto-sprint (RUN). Press V (or tap 1P/3P) anytime to toggle First-Person vs Third-Person view.',
+      },
+      {
+        heading: 'Stay Armed & Defend the Block ([F] or SHOOT)',
+        body: 'As you rebuild your hometown, Hollow Veil cult hitmen spawn on the streets to hunt you. Aim your crosshair and press F (or tap SHOOT on mobile) to fire your equipped sidearm. Upgrade firearms and heal with Trauma Medkits in Supply Drop -> Armory. Hitting 0 HP sends you to Mercy Clinic minus your Carry Bag.',
       },
       {
         heading: 'Look & Camera Rotation (Mouse or Touch Swipe)',
@@ -52,12 +56,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
         body: 'Point at any grow bay, bench, PC, doorway, buyer, civic lot, or signed storefront and press E, Click, tap directly on the object in 3D, or press the mobile ACT button.',
       },
       {
-        heading: 'Bribe Patrolling Officers Directly (1d, 3d, or 7d)',
-        body: 'Walk up to any patrolling police officer on the street and interact to choose a 1-day, 3-day, or 7-day hush deal in LTC. Paid officers turn sky-blue on your map and waive street scans for the whole term.',
+        heading: 'Police Proximity Radius & Direct Bribes (1d, 3d, or 7d)',
+        body: 'Patrolling cops detect Carry Bag contraband inside a set proximity circle and flash a red ! above their heads. Walk up to an officer to pay a 1-day, 3-day, or 7-day LTC bribe—paid officers turn sky-blue on your map.',
       },
       {
-        heading: 'Tactical Map [M], Carry Bag [B] & Street Radar',
-        body: 'Tap the radar or Map (M) to pan/zoom the 6-block Tactical Map and set GPS beacons. Press B (or the Bag button) to inspect your 6-slot Carry Bag vs your Growhouse Vault. Press P for Phone and Esc for Pause.',
+        heading: 'Tactical Map [M], Carry Bag [B] & Purple Beacon',
+        body: 'Tap the radar or Map (M) to pan/zoom the 6-block Tactical Map. Your position is marked with a vibrant purple beacon, and all grow-op sites are marked with pot-leaf icons. Press B for Carry Bag, P for Phone, and Esc for Pause.',
       },
     ],
   },

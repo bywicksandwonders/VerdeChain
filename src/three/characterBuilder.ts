@@ -18,6 +18,8 @@ export interface CharacterRigOptions {
   pantsColor?: string;
   bootColor?: string;
   badgeColor?: string;
+  weaponColor?: string;
+  isCultHitman?: boolean;
 }
 
 function darkenHex(hex: string, factor: number): string {
@@ -36,6 +38,8 @@ export function buildCharacterRig(
     pantsColor = '#1e293b',
     bootColor = '#0f172a',
     badgeColor,
+    weaponColor,
+    isCultHitman = false,
   } = options;
   const activeAccessory: AccessoryStyle =
     options.accessory ?? appearance.accessory ?? (withBackpack ? 'backpack' : 'none');
@@ -208,6 +212,44 @@ export function buildCharacterRig(
   const rightHand = new THREE.Mesh(handGeo, skinMat);
   rightHand.position.set(0, -0.25, 0.01);
   rightArm.add(rightCuff, rightHand);
+
+  if (weaponColor) {
+    const gunFrameMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#0f172a',
+        roughness: 0.38,
+        metalness: 0.72,
+      })
+    );
+    const gunSlideMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: weaponColor,
+        roughness: 0.3,
+        metalness: 0.8,
+      })
+    );
+    const gunGroup = new THREE.Group();
+    gunGroup.position.set(0, -0.255, 0.055);
+    const grip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.036, 0.09, 0.052)),
+      gunFrameMat
+    );
+    grip.position.set(0, -0.025, 0.01);
+    grip.rotation.x = 0.2;
+    const slide = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.04, 0.045, 0.175)),
+      gunSlideMat
+    );
+    slide.position.set(0, 0.02, 0.065);
+    const muzzle = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.04, 6)),
+      gunFrameMat
+    );
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, 0.02, 0.16);
+    gunGroup.add(grip, slide, muzzle);
+    rightArm.add(gunGroup);
+  }
 
   if (activeAccessory === 'backpack') {
     const backpack = new THREE.Mesh(
@@ -587,6 +629,39 @@ export function buildCharacterRig(
     );
     buzzCap.position.set(0, 0.144, -0.004);
     headGroup.add(buzzCap);
+  }
+
+  if (isCultHitman) {
+    const hoodMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#18181b',
+        roughness: 0.88,
+        flatShading: true,
+      })
+    );
+    const veilMaskMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#9f1239',
+        roughness: 0.72,
+        flatShading: true,
+      })
+    );
+    const hoodTop = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.325, 0.14, 0.325)),
+      hoodMat
+    );
+    hoodTop.position.set(0, 0.12, -0.01);
+    const hoodBack = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.33, 0.28, 0.14)),
+      hoodMat
+    );
+    hoodBack.position.set(0, -0.02, -0.1);
+    const mask = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.28, 0.125, 0.14)),
+      veilMaskMat
+    );
+    mask.position.set(0, -0.07, 0.092);
+    headGroup.add(hoodTop, hoodBack, mask);
   }
 
   if (activeAccessory === 'headphones') {

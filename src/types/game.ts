@@ -521,6 +521,58 @@ export interface CitizenTransaction {
   playerNetLTC: number;
 }
 
+export type WeaponId = 'compact_9mm' | 'suppressed_spec9' | 'tactical_45' | 'micro_pdw';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  subtitle: string;
+  costLTC: number;
+  damage: number;
+  cooldownSec: number;
+  range: number;
+  colorHex: string;
+  tracerColor: string;
+  description: string;
+}
+
+export interface StoryChapterDef {
+  id: string;
+  roman: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  cultNote: string;
+  minRebuildScore: number;
+  minHitmenDefeated?: number;
+}
+
+export interface StoryDispatchDef {
+  id: string;
+  sender: string;
+  tag: 'Cult Intercept' | 'Hometown Ally' | 'Street Intel';
+  title: string;
+  body: string;
+  unlockChapterId: string;
+  minHitmenDefeated?: number;
+}
+
+export interface ClinicRecoveryNotice {
+  lostBagItems: number;
+  locationLabel: string;
+}
+
+export interface StoryProgressState {
+  introSeen: boolean;
+  unlockedChapterIds: string[];
+  unreadChapterId: string | null;
+  unlockedDispatchIds: string[];
+  hitmenDefeated: number;
+  clinicVisits: number;
+  pendingClinicNotice: ClinicRecoveryNotice | null;
+  lastHitmanAmbushDayFloat: number;
+}
+
 export interface GameState {
   version: number;
   day: number;
@@ -539,6 +591,12 @@ export interface GameState {
   sites: Record<string, FacilitySiteState>;
   lastRentPaidDay: number;
   heat: number;
+  playerHP: number;
+  maxPlayerHP: number;
+  outOfCombatSeconds: number;
+  equippedWeaponId: WeaponId | null;
+  ownedWeapons: WeaponId[];
+  story: StoryProgressState;
   selectedTool: GrowTool;
   selectedSeed: StrainId;
   appearance: CharacterAppearance;
@@ -618,5 +676,19 @@ export interface RadarSnapshot {
   playerZ: number;
   playerYaw: number;
   copSuspicion: number;
-  cops: Array<{ id: string; x: number; z: number; yaw: number; bribed: boolean }>;
+  cops: Array<{
+    id: string;
+    x: number;
+    z: number;
+    yaw: number;
+    bribed: boolean;
+    alerted?: boolean;
+  }>;
+  hitmen?: Array<{
+    id: string;
+    x: number;
+    z: number;
+    hp: number;
+    maxHp: number;
+  }>;
 }

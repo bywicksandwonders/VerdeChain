@@ -25,6 +25,7 @@ import {
   SaveSlot,
   SellableProduct,
   StrainId,
+  WeaponId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
 import { CivicCityApp } from './apps/CivicCityApp';
@@ -50,12 +51,15 @@ interface PhoneOSProps {
   onGenerateAddress: () => void;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
+  onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyMedkit?: () => void;
   onSellDirect: (
     distributorId: string,
     product: SellableProduct,
     qty?: number
   ) => void;
   initialDistributorId?: string | null;
+  initialCommsTab?: 'distributors' | 'crew' | 'intel';
   initialBusinessId?: CityBusinessId | null;
   onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
@@ -90,14 +94,14 @@ const APP_LIST: Array<{
   {
     id: 'market',
     name: 'Supply Drop',
-    subtitle: 'Seeds & Gear',
+    subtitle: 'Seeds, Gear & Arms',
     color: 'bg-emerald-600',
     icon: ShoppingBag,
   },
   {
     id: 'comms',
     name: 'Encrypted',
-    subtitle: 'Buyers & Crew',
+    subtitle: 'Buyers & Intel',
     color: 'bg-sky-600',
     icon: MessageSquare,
   },
@@ -155,8 +159,11 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onGenerateAddress,
   onBuySupply,
   onBuyUpgrade,
+  onBuyOrEquipWeapon,
+  onBuyMedkit,
   onSellDirect,
   initialDistributorId,
+  initialCommsTab,
   initialBusinessId,
   onHireEmployee,
   onSwitchSite,
@@ -324,12 +331,15 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onBuySupply={onBuySupply}
                     onBuyUpgrade={onBuyUpgrade}
                     onSwitchSite={onSwitchSite}
+                    onBuyOrEquipWeapon={onBuyOrEquipWeapon}
+                    onBuyMedkit={onBuyMedkit}
                   />
                 )}
                 {activeApp === 'comms' && (
                   <CommsApp
                     state={state}
                     initialDistributorId={initialDistributorId}
+                    initialTab={initialCommsTab}
                     onSellDirect={onSellDirect}
                     onHireEmployee={onHireEmployee}
                     onSwitchSite={onSwitchSite}

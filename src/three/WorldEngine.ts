@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AABBBox,
   BUILDING_RENOVATION_SPOTS,
+  CITIZEN_AVOID_COLLIDERS,
   CITY_BOUNDS,
   CITY_BUILDINGS,
   CITY_BUSINESS_SPOTS,
@@ -14,6 +15,7 @@ import {
   ELEVATED_DECK_SURFACES,
   FACILITY_PORTALS,
   getCityGroundElevation,
+  PARKED_CAR_SPECS,
   POLICE_PATROLS,
   resolveCircleCollisions,
   SUBWAY_STATIONS,
@@ -55,9 +57,12 @@ import {
   MapWaypoint,
   NearbyPrompt,
   RadarSnapshot,
+  WeaponId,
   WorldZone,
 } from '../types/game';
 import { getVenueById, getVenueLevel, VENUE_DEFS } from '../data/venues';
+import { getEquippedWeaponDef } from '../data/weapons';
+import { getCultThreatTier } from '../data/story';
 import { buildCharacterRig, CharacterRigHandles } from './characterBuilder';
 import { createPS1TexturePack, PS1TexturePack } from './textures';
 import { buildVenueInterior } from './venueBuilder';
@@ -85,8 +90,59 @@ interface CopRuntime {
   walkPhase: number;
   rig: CharacterRigHandles;
   mesh: THREE.Group;
-  coneMat: THREE.MeshBasicMaterial;
+  alertSprite: THREE.Sprite;
+  alerted: boolean;
+  alertPopTimer: number;
   bribed: boolean;
+  fireCooldown: number;
+}
+
+interface HitmanRuntime {
+  id: string;
+  group: THREE.Group;
+  rig: CharacterRigHandles;
+  hpFill: THREE.Mesh;
+  hpBg: THREE.Mesh;
+  telegraphOrb: THREE.Mesh;
+  x: number;
+  z: number;
+  yaw: number;
+  walkPhase: number;
+  speed: number;
+  hp: number;
+  maxHp: number;
+  damage: number;
+  bountyLTC: number;
+  fireCooldown: number;
+  windupTimer: number;
+  meleeCooldown: number;
+  hitFlashTimer: number;
+}
+
+interface BulletTracer {
+  line: THREE.Line;
+  life: number;
+  maxLife: number;
+}
+
+interface EnemyBolt {
+  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  damage: number;
+  life: number;
+}
+
+interface CombatParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
 }
 
 interface TrafficCarRuntime {
@@ -97,6 +153,8 @@ interface TrafficCarRuntime {
   z: number;
   yaw: number;
   speed: number;
+  currentSpeed: number;
+  taillightMat: THREE.MeshBasicMaterial;
 }
 
 interface TrafficSignalMaterials {
@@ -113,10 +171,13 @@ interface BuildingVisualRef {
   slumStyle: 'brick' | 'tin' | 'concrete';
   archStyle: CityBuilding['archStyle'];
   wallMat: THREE.MeshStandardMaterial;
+  glassMat: THREE.MeshStandardMaterial;
+  decayGroup: THREE.Group;
   repeatX: number;
   repeatY: number;
   baseColor: string;
   upgradedColor: string;
+  lastLevel: number;
 }
 
 interface CitizenRuntime {
@@ -166,6 +227,11 @@ export interface WorldCallbacks {
   ) => void;
   onOutOfReachHint?: (message: string) => void;
   onPointerLockChange?: (locked: boolean) => void;
+  onPlayerDamaged?: (damage: number) => void;
+  onHitmanDefeated?: (bountyLTC: number) => void;
+  onHitmanAmbush?: (count: number, tierLabel: string) => void;
+  onCycleWeapon?: (direction: 1 | -1) => void;
+  onWeaponHolsteredFireHint?: () => void;
 }
 
 export class WorldEngine {
@@ -188,6 +254,8 @@ export class WorldEngine {
   private playerGroup: THREE.Group;
   private playerRig!: CharacterRigHandles;
   private lastAppearanceSig = '';
+  private lastWeaponSig: WeaponId | null = 'compact_9mm';
+  private lastWheelCycleAt = 0;
   private leftLeg!: THREE.Mesh;
   private rightLeg!: THREE.Mesh;
   private leftArm!: THREE.Mesh;
@@ -277,6 +345,15 @@ export class WorldEngine {
   private copSuspicion = 0;
   private bustFired = false;
   private patrolImmunityTimer = 0;
+  private copAlertTexture: THREE.CanvasTexture | null = null;
+  private hitmen: HitmanRuntime[] = [];
+  private bulletTracers: BulletTracer[] = [];
+  private enemyBolts: EnemyBolt[] = [];
+  private combatSparks: CombatParticle[] = [];
+  private hitmanSpawnTimer = 28;
+  private fireCooldown = 0;
+  private recoilAnimTimer = 0;
+  private hitmanSeq = 0;
   private waypointGroup!: THREE.Group;
   private waypointRing!: THREE.Mesh;
   private waypointBeamMat!: THREE.MeshBasicMaterial;
@@ -474,7 +551,11 @@ export class WorldEngine {
     this.interiorGroup.add(this.growLight, this.interiorOfficeLight);
 
     this.playerGroup = new THREE.Group();
-    this.updatePlayerAppearance(sanitizeAppearance(initialState.appearance));
+    this.lastWeaponSig = initialState.equippedWeaponId ?? null;
+    this.updatePlayerAppearance(
+      sanitizeAppearance(initialState.appearance),
+      initialState.equippedWeaponId ?? null
+    );
     this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
 
     this.targetRing = new THREE.Mesh(
@@ -516,22 +597,29 @@ export class WorldEngine {
     this.tick();
   }
 
-  public updatePlayerAppearance(rawAppearance: CharacterAppearance) {
+  public updatePlayerAppearance(rawAppearance: CharacterAppearance, weaponId?: WeaponId | null) {
     const appearance = sanitizeAppearance(rawAppearance);
+    const resolvedWeapon: WeaponId | null =
+      weaponId !== undefined ? weaponId : this.lastWeaponSig;
     const sig = JSON.stringify(appearance);
-    if (sig === this.lastAppearanceSig && this.playerRig) return;
+    if (sig === this.lastAppearanceSig && resolvedWeapon === this.lastWeaponSig && this.playerRig) {
+      return;
+    }
     this.lastAppearanceSig = sig;
+    this.lastWeaponSig = resolvedWeapon;
 
     if (this.playerRig) {
       this.playerGroup.remove(this.playerRig.group);
       this.playerRig.dispose();
     }
 
+    const weaponDef = getEquippedWeaponDef(resolvedWeapon);
     const rig = buildCharacterRig(appearance, {
       withLocatorRing: true,
       withBackpack: true,
       pantsColor: '#1e293b',
       bootColor: '#0f172a',
+      weaponColor: weaponDef?.colorHex,
     });
     this.playerRig = rig;
     this.leftLeg = rig.leftLeg;
@@ -1167,30 +1255,21 @@ export class WorldEngine {
       const style = b.slumStyle || 'brick';
       const repeatX = Math.max(1, Math.round(Math.max(b.w, b.d) / 3.2));
       const repeatY = Math.max(1, Math.round(b.h / 3.2));
-      const basePack = this.getWallFinishPack(b.archStyle, style, false);
+      const basePack = this.getWallFinishPack(b.archStyle, style, 0);
       const wallMap = this.getScaledBuildingTexture(basePack.mapKey, basePack.map, repeatX, repeatY);
       const wallNorm = basePack.normalMap
         ? this.getScaledBuildingTexture(basePack.normalKey!, basePack.normalMap, repeatX, repeatY)
         : null;
 
+      // Darkened weathered tint for Lv.0 abandoned state
+      const neglectedColor = new THREE.Color(b.color).lerp(new THREE.Color('#27272a'), 0.34);
       const wallMat = new THREE.MeshStandardMaterial({
         map: wallMap,
         normalMap: wallNorm,
-        normalScale: new THREE.Vector2(style === 'tin' ? 0.9 : 0.65, style === 'tin' ? 0.9 : 0.65),
-        color: b.color,
-        roughness: style === 'tin' ? 0.65 : 0.84,
-        metalness: style === 'tin' ? 0.24 : 0.04,
-      });
-
-      this.buildingVisuals.push({
-        buildingId: b.id,
-        slumStyle: style,
-        archStyle: b.archStyle,
-        wallMat,
-        repeatX,
-        repeatY,
-        baseColor: b.color,
-        upgradedColor: b.upgradedColor || '#dbe4ef',
+        normalScale: new THREE.Vector2(style === 'tin' ? 0.95 : 0.72, style === 'tin' ? 0.95 : 0.72),
+        color: neglectedColor,
+        roughness: style === 'tin' ? 0.72 : 0.9,
+        metalness: style === 'tin' ? 0.22 : 0.03,
       });
 
       const bizMatch = CITY_BUSINESSES.find((cb) => cb.buildingId === b.id);
@@ -1324,8 +1403,28 @@ export class WorldEngine {
         }
       }
 
-      // Real Recessed 3D Windows, Ground Entryways, Archetype Accents & Readable Signboard
-      this.addBuildingCharacterAndSign(bGroup, b, trimMat, stoneTrimMat, ironMat, acMat);
+      // Real Recessed 3D Windows, Ground Entryways, Lv.0 Decay Overlays & Readable Signboard
+      const visualParts = this.addBuildingCharacterAndSign(
+        bGroup,
+        b,
+        trimMat,
+        stoneTrimMat,
+        ironMat,
+        acMat
+      );
+      this.buildingVisuals.push({
+        buildingId: b.id,
+        slumStyle: style,
+        archStyle: b.archStyle,
+        wallMat,
+        glassMat: visualParts.glassMat,
+        decayGroup: visualParts.decayGroup,
+        repeatX,
+        repeatY,
+        baseColor: b.color,
+        upgradedColor: b.upgradedColor || '#dbe4ef',
+        lastLevel: 0,
+      });
 
       this.cityGroup.add(bGroup);
       this.cityInteractables.push(bGroup);
@@ -1346,9 +1445,10 @@ export class WorldEngine {
       variant: 'sedan' | 'taxi' | 'van' | 'pickup',
       paint: string,
       lightsOn: boolean
-    ): THREE.Group => {
+    ): { car: THREE.Group; taillightMat: THREE.MeshBasicMaterial } => {
       const car = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({ color: paint, roughness: 0.42, metalness: 0.38 });
+      const carTailMat = new THREE.MeshBasicMaterial({ color: lightsOn ? '#dc2626' : '#450a0a' });
       const length = variant === 'van' ? 3.7 : 3.35;
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.56, length), bodyMat);
       chassis.position.y = 0.48;
@@ -1399,7 +1499,7 @@ export class WorldEngine {
         hl.position.set(lx, 0.52, length / 2 + 0.02);
         const tl = new THREE.Mesh(
           new THREE.BoxGeometry(0.28, 0.14, 0.06),
-          lightsOn ? taillightMat : chromeMat
+          lightsOn ? carTailMat : chromeMat
         );
         tl.position.set(lx, 0.52, -length / 2 - 0.02);
         car.add(hl, tl);
@@ -1424,30 +1524,20 @@ export class WorldEngine {
           car.add(wheel, hub);
         }
       }
-      return car;
+      return { car, taillightMat: carTailMat };
     };
 
-    const parkedCars: Array<[number, number, number, string, 'sedan' | 'taxi' | 'van' | 'pickup']> = [
-      [-29.5, 3.35, Math.PI / 2, '#b45309', 'sedan'],
-      [29.5, -3.35, -Math.PI / 2, '#334155', 'van'],
-      [-17.1, 20.5, 0, '#7f1d1d', 'pickup'],
-      [17.1, -18.5, Math.PI, '#1e3a8a', 'sedan'],
-      [6.8, 3.35, Math.PI / 2, '#eab308', 'taxi'],
-      [-6.8, -3.35, -Math.PI / 2, '#4c1d95', 'sedan'],
-      [-43.2, -3.35, Math.PI / 2, '#0f766e', 'pickup'],
-      [42.5, 3.35, -Math.PI / 2, '#dc2626', 'van'],
-    ];
-    for (const [cx, cz, crot, paint, variant] of parkedCars) {
-      const car = buildVehicleMesh(variant, paint, false);
-      car.position.set(cx, 0.02, cz);
-      car.rotation.y = crot;
+    for (const spec of PARKED_CAR_SPECS) {
+      const { car } = buildVehicleMesh(spec.variant, spec.paint, false);
+      car.position.set(spec.x, 0.02, spec.z);
+      car.rotation.y = spec.rotY;
       this.cityGroup.add(car);
     }
 
-    // 3 Slow-Cruising Ambient Traffic Cars looping avenues & boulevard
+    // 4 Signal-Obeying Right-Hand-Lane Cruising Traffic Cars
     this.trafficCars = [];
     const cruiserDefs: Array<{
-      variant: 'sedan' | 'taxi' | 'van';
+      variant: 'sedan' | 'taxi' | 'van' | 'pickup';
       paint: string;
       speed: number;
       waypoints: Array<{ x: number; z: number }>;
@@ -1455,50 +1545,70 @@ export class WorldEngine {
       {
         variant: 'taxi',
         paint: '#eab308',
-        speed: 4.8,
+        speed: 5.2,
         waypoints: [
-          { x: -12.4, z: -32 },
-          { x: -12.4, z: 32 },
+          { x: -15.6, z: -26 },
           { x: -15.6, z: 32 },
+          { x: -12.4, z: 32 },
+          { x: -12.4, z: -32 },
           { x: -15.6, z: -32 },
         ],
       },
       {
         variant: 'sedan',
         paint: '#2563eb',
-        speed: 5.2,
+        speed: 5.5,
         waypoints: [
-          { x: 15.6, z: 32 },
+          { x: 15.6, z: 24 },
           { x: 15.6, z: -32 },
           { x: 12.4, z: -32 },
           { x: 12.4, z: 32 },
+          { x: 15.6, z: 32 },
         ],
       },
       {
         variant: 'van',
         paint: '#e2e8f0',
-        speed: 4.4,
+        speed: 4.8,
         waypoints: [
-          { x: -42, z: -1.8 },
-          { x: 42, z: -1.8 },
+          { x: -34, z: 1.8 },
           { x: 42, z: 1.8 },
+          { x: 42, z: -1.8 },
+          { x: -42, z: -1.8 },
           { x: -42, z: 1.8 },
+        ],
+      },
+      {
+        variant: 'pickup',
+        paint: '#0f766e',
+        speed: 5.0,
+        waypoints: [
+          { x: 34, z: -1.8 },
+          { x: -42, z: -1.8 },
+          { x: -42, z: 1.8 },
+          { x: 42, z: 1.8 },
+          { x: 42, z: -1.8 },
         ],
       },
     ];
     for (const cDef of cruiserDefs) {
-      const mesh = buildVehicleMesh(cDef.variant, cDef.paint, true);
+      const { car, taillightMat: carTailMat } = buildVehicleMesh(cDef.variant, cDef.paint, true);
       const start = cDef.waypoints[0];
-      mesh.position.set(start.x, 0.02, start.z);
-      this.cityGroup.add(mesh);
+      const next = cDef.waypoints[1];
+      const initYaw = Math.atan2(next.x - start.x, next.z - start.z);
+      car.position.set(start.x, 0.02, start.z);
+      car.rotation.y = initYaw;
+      this.cityGroup.add(car);
       this.trafficCars.push({
-        mesh,
+        mesh: car,
         waypoints: cDef.waypoints,
         wpIndex: 1,
         x: start.x,
         z: start.z,
-        yaw: 0,
+        yaw: initYaw,
         speed: cDef.speed,
+        currentSpeed: cDef.speed,
+        taillightMat: carTailMat,
       });
     }
 
@@ -1892,23 +2002,46 @@ export class WorldEngine {
       );
       this.npcRigs.push(copRig);
 
-      const coneGeo = new THREE.CircleGeometry(5.6, 14, Math.PI / 2 - 0.55, 1.1);
-      const coneMat = new THREE.MeshBasicMaterial({
-        color: '#facc15',
-        transparent: true,
-        opacity: 0.22,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const cone = new THREE.Mesh(coneGeo, coneMat);
-      cone.rotation.x = -Math.PI / 2;
-      cone.rotation.z = Math.PI;
-      cone.position.y = 0.05;
+      if (!this.copAlertTexture) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const g = c.getContext('2d');
+        if (g) {
+          g.clearRect(0, 0, 128, 128);
+          g.beginPath();
+          g.arc(64, 64, 52, 0, Math.PI * 2);
+          g.fillStyle = '#dc2626';
+          g.fill();
+          g.lineWidth = 8;
+          g.strokeStyle = '#fee2e2';
+          g.stroke();
+          g.fillStyle = '#ffffff';
+          g.font = '900 78px monospace';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText('!', 64, 68);
+        }
+        this.copAlertTexture = new THREE.CanvasTexture(c);
+        this.copAlertTexture.colorSpace = THREE.SRGBColorSpace;
+      }
+
+      const alertSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.copAlertTexture,
+          transparent: true,
+          depthTest: false,
+        })
+      );
+      alertSprite.position.set(0, 2.02, 0);
+      alertSprite.scale.set(0.56, 0.56, 1);
+      alertSprite.renderOrder = 100;
+      alertSprite.visible = false;
 
       const hitCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.9, 8), copHitMat);
       hitCyl.position.y = 0.9;
 
-      copGroup.add(copRig.group, cone, hitCyl);
+      copGroup.add(copRig.group, alertSprite, hitCyl);
       this.cityGroup.add(copGroup);
       this.cityInteractables.push(copGroup);
 
@@ -1923,8 +2056,11 @@ export class WorldEngine {
         walkPhase: idx * 1.15,
         rig: copRig,
         mesh: copGroup,
-        coneMat,
+        alertSprite,
+        alerted: false,
+        alertPopTimer: 0,
         bribed: false,
+        fireCooldown: 0,
       });
     });
 
@@ -2193,44 +2329,33 @@ export class WorldEngine {
   private getWallFinishPack(
     archStyle: CityBuilding['archStyle'],
     slumStyle: 'brick' | 'tin' | 'concrete',
-    upgraded: boolean
+    level: number
   ): {
     mapKey: string;
     map: THREE.CanvasTexture;
     normalKey: string | null;
     normalMap: THREE.CanvasTexture | null;
   } {
-    if (!upgraded) {
-      if (archStyle === 'duplex_porch') {
-        return { mapKey: 'paintedClapboard', map: this.textures.paintedClapboard, normalKey: null, normalMap: null };
-      }
-      if (archStyle === 'brownstone_stoop') {
-        return {
-          mapKey: 'terracottaBrownstone',
-          map: this.textures.terracottaBrownstone,
-          normalKey: 'brickNormal',
-          normalMap: this.textures.brickNormal,
-        };
-      }
+    if (level <= 0) {
       if (slumStyle === 'tin') {
         return {
-          mapKey: 'slumTin',
-          map: this.textures.slumTin,
+          mapKey: 'slumGraffitiTin',
+          map: this.textures.slumGraffitiTin,
           normalKey: 'tinNormal',
           normalMap: this.textures.tinNormal,
         };
       }
       if (slumStyle === 'concrete') {
         return {
-          mapKey: 'ribbedPrecastConcrete',
-          map: this.textures.ribbedPrecastConcrete,
+          mapKey: 'slumGraffitiConcrete',
+          map: this.textures.slumGraffitiConcrete,
           normalKey: null,
           normalMap: null,
         };
       }
       return {
-        mapKey: 'slumBrick',
-        map: this.textures.slumBrick,
+        mapKey: 'slumGraffitiBrick',
+        map: this.textures.slumGraffitiBrick,
         normalKey: 'brickNormal',
         normalMap: this.textures.brickNormal,
       };
@@ -2300,9 +2425,10 @@ export class WorldEngine {
     const leafMat = new THREE.MeshStandardMaterial({ map: this.textures.leafPixel, roughness: 0.74 });
     const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.5 });
     const lanternGlassMat = new THREE.MeshBasicMaterial({ color: '#fde68a' });
+    const crownBeaconMat = new THREE.MeshBasicMaterial({ color: accentColor });
 
     if (archStyle === 'duplex_porch' || archStyle === 'brownstone_stoop') {
-      // Lv.1: Warm carriage lanterns flanking entry + clean timber/metal doorway hood
+      // Lv.1: Warm carriage lanterns flanking entry + clean doorway accent
       for (const lx of [-0.95, 0.95]) {
         const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.14), trimMat);
         bracket.position.set(lx, 2.02, 0.08);
@@ -2312,62 +2438,70 @@ export class WorldEngine {
       }
 
       if (level >= 2) {
-        // Wrought-iron Juliet balcony rail at 2nd floor + cedar window boxes
-        const balFloor = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.36), trimMat);
-        balFloor.position.set(0, 3.35, 0.18);
-        const topRail = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.05, 0.05), trimMat);
-        topRail.position.set(0, 3.92, 0.34);
+        // Lv.2: Wrought-iron Juliet balcony + cedar window flower boxes + clean horizontal sill band
+        const balFloor = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.1, 0.42), trimMat);
+        balFloor.position.set(0, 3.35, 0.22);
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.06, 0.06), brassMat);
+        topRail.position.set(0, 3.96, 0.4);
         group.add(balFloor, topRail);
-        for (let px = -0.8; px <= 0.81; px += 0.26) {
-          const picket = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.54, 0.04), trimMat);
-          picket.position.set(px, 3.64, 0.34);
+        for (let px = -0.95; px <= 0.96; px += 0.27) {
+          const picket = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.58, 0.04), trimMat);
+          picket.position.set(px, 3.66, 0.4);
           group.add(picket);
         }
-        for (const px of [-1.25, 1.25]) {
-          const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.24), woodMat);
-          box.position.set(px, 1.12, 0.14);
-          const greenery = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.18), leafMat);
-          greenery.position.set(px, 1.28, 0.14);
+        for (const px of [-1.28, 1.28]) {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.24, 0.26), woodMat);
+          box.position.set(px, 1.12, 0.15);
+          const greenery = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.2, 0.22), leafMat);
+          greenery.position.set(px, 1.3, 0.15);
           group.add(box, greenery);
         }
       }
       if (level >= 3) {
-        // Clean angled rooftop solar collector array
-        const rack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.9), trimMat);
+        // Lv.3: Clean angled rooftop solar collector array + brass cornice strip + penthouse glow trim
+        const rack = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 1.0), trimMat);
         rack.position.set(0, buildingHeight + 0.18, -0.35);
         const panel = new THREE.Mesh(
-          new THREE.BoxGeometry(2.7, 0.08, 1.05),
-          new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.55, roughness: 0.28 })
+          new THREE.BoxGeometry(3.0, 0.1, 1.15),
+          new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.6, roughness: 0.24 })
         );
-        panel.position.set(0, buildingHeight + 0.38, -0.35);
+        panel.position.set(0, buildingHeight + 0.42, -0.35);
         panel.rotation.x = 0.34;
-        group.add(rack, panel);
+        const crownStrip = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.14), crownBeaconMat);
+        crownStrip.position.set(0, buildingHeight - 0.18, 0.1);
+        group.add(rack, panel, crownStrip);
       }
       return;
     }
 
     if (archStyle === 'tenement_fire_escape' || archStyle === 'clocktower_gable' || archStyle === 'civic_columns') {
-      // Lv.1: Flanking brass sconces + recessed transom accent
+      // Lv.1: Flanking brass sconces
       for (const lx of [-1.05, 1.05]) {
-        const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.14), lanternGlassMat);
+        const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.14), lanternGlassMat);
         sconce.position.set(lx, 2.08, 0.12);
         group.add(sconce);
       }
       if (level >= 2) {
-        // Architectural stone urn planters flush against base + Juliet rail
-        for (const px of [-1.42, 1.42]) {
-          const planter = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.42), stoneMat);
+        // Lv.2: Architectural stone urn planters flush against base + brass mid-belt trim
+        const midBand = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.14, 0.16), stoneMat);
+        midBand.position.set(0, 2.95, 0.08);
+        group.add(midBand);
+        for (const px of [-1.45, 1.45]) {
+          const planter = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), stoneMat);
           planter.position.set(px, 0.26, 0.28);
-          const shrub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.38, 8), leafMat);
-          shrub.position.set(px, 0.62, 0.28);
+          const shrub = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.2, 0.44, 8), leafMat);
+          shrub.position.set(px, 0.66, 0.28);
           group.add(planter, shrub);
         }
       }
       if (level >= 3) {
-        // Brass parapet crest finials
-        for (const fx of [-1.35, 1.35]) {
-          const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.42, 8), brassMat);
-          finial.position.set(fx, buildingHeight + 0.28, 0.06);
+        // Lv.3: Brass parapet crest finials + illuminated roofline arch band
+        const roofBand = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 0.16), crownBeaconMat);
+        roofBand.position.set(0, buildingHeight - 0.15, 0.1);
+        group.add(roofBand);
+        for (const fx of [-1.45, 0, 1.45]) {
+          const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.18, 0.56, 8), brassMat);
+          finial.position.set(fx, buildingHeight + 0.34, 0.08);
           group.add(finial);
         }
       }
@@ -2376,61 +2510,71 @@ export class WorldEngine {
 
     if (archStyle === 'garage_bay' || archStyle === 'industrial_sawtooth' || archStyle === 'bunker_concrete') {
       // Lv.1: Overhead industrial gooseneck work lamps + steel rain hood
-      const steelHood = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.12, 0.68), trimMat);
+      const steelHood = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.14, 0.72), trimMat);
       steelHood.position.set(0, 2.48, 0.34);
       group.add(steelHood);
-      for (const lx of [-1.0, 1.0]) {
-        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.14, 8), lanternGlassMat);
+      for (const lx of [-1.05, 1.05]) {
+        const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.15, 8), lanternGlassMat);
         lamp.position.set(lx, 2.66, 0.24);
         group.add(lamp);
       }
 
       if (level >= 2) {
-        for (const bx of [-1.52, 1.52]) {
-          const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.78, 8), accentMat);
-          bollard.position.set(bx, 0.44, 0.38);
+        const fascia = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.24, 0.18), accentMat);
+        fascia.position.set(0, 2.75, 0.1);
+        group.add(fascia);
+        for (const bx of [-1.55, 1.55]) {
+          const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.86, 8), brassMat);
+          bollard.position.set(bx, 0.45, 0.38);
           group.add(bollard);
         }
       }
       if (level >= 3) {
-        const turbine = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 0.48, 8), brassMat);
-        turbine.position.set(0, buildingHeight + 0.42, -0.45);
-        group.add(turbine);
+        const turbine = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 0.62, 8), brassMat);
+        turbine.position.set(0, buildingHeight + 0.48, -0.45);
+        const roofNeon = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.14, 0.16), crownBeaconMat);
+        roofNeon.position.set(0, buildingHeight - 0.16, 0.1);
+        group.add(turbine, roofNeon);
       }
       return;
     }
 
-    // Storefronts, Diner, Cinema, Club, Apothecary: braced canopy, brass pilasters, neat flush planters
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.12, 0.76), accentMat);
-    canopy.position.set(0, 2.34, 0.38);
+    // Storefronts, Diner, Cinema, Club, Apothecary: braced canopy, pilasters, neat flush planters, rooftop crown
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 0.82), accentMat);
+    canopy.position.set(0, 2.34, 0.4);
     canopy.rotation.x = 0.18;
-    for (const rx of [-1.2, 1.2]) {
-      const tieRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.76, 6), trimMat);
+    for (const rx of [-1.25, 1.25]) {
+      const tieRod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 6), trimMat);
       tieRod.rotation.x = -0.82;
-      tieRod.position.set(rx, 2.54, 0.34);
+      tieRod.position.set(rx, 2.54, 0.35);
       group.add(tieRod);
     }
     group.add(canopy);
 
     if (level >= 2) {
-      // Brass/wood storefront pilasters + flush entry planters
-      for (const px of [-1.38, 1.38]) {
-        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.25, 0.12), brassMat);
-        pilaster.position.set(px, 1.18, 0.06);
-        const planter = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.36, 0.36), woodMat);
-        planter.position.set(px, 0.22, 0.26);
-        const shrub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.34, 8), leafMat);
-        shrub.position.set(px, 0.52, 0.26);
+      // Lv.2: Brass storefront pilasters + flush entry planters + illuminated canopy trim
+      const canopyGlow = new THREE.Mesh(new THREE.BoxGeometry(3.02, 0.07, 0.1), lanternGlassMat);
+      canopyGlow.position.set(0, 2.24, 0.78);
+      group.add(canopyGlow);
+      for (const px of [-1.42, 1.42]) {
+        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.35, 0.14), brassMat);
+        pilaster.position.set(px, 1.18, 0.07);
+        const planter = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.4, 0.4), woodMat);
+        planter.position.set(px, 0.22, 0.28);
+        const shrub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.4, 8), leafMat);
+        shrub.position.set(px, 0.56, 0.28);
         group.add(pilaster, planter, shrub);
       }
     }
     if (level >= 3) {
-      // Architectural parapet coping crest centered cleanly at roofline
-      const crest = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.24), stoneMat);
-      crest.position.set(0, buildingHeight + 0.28, 0.04);
-      const crestTrim = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.26), brassMat);
-      crestTrim.position.set(0, buildingHeight + 0.42, 0.04);
-      group.add(crest, crestTrim);
+      // Lv.3: Dramatic parapet coping crest + glowing architectural roofline strip
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.32, 0.28), stoneMat);
+      crest.position.set(0, buildingHeight + 0.32, 0.05);
+      const crestTrim = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.32), brassMat);
+      crestTrim.position.set(0, buildingHeight + 0.52, 0.05);
+      const skylineStrip = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.14), crownBeaconMat);
+      skylineStrip.position.set(0, buildingHeight - 0.15, 0.12);
+      group.add(crest, crestTrim, skylineStrip);
     }
   }
 
@@ -2477,7 +2621,7 @@ export class WorldEngine {
     backRail.position.set(sub.x, 1.02, backZ);
     sg.add(backWall, backCap, backRail);
 
-    // Illuminated Subway Entrance Gantry Arch & Signboard at stair head
+    // Illuminated Subway Entrance Gantry Arch, Crossbar Housing & Signboard at stair head
     const headZ = sub.descendDir === 'south' ? sub.z - hd + 0.12 : sub.z + hd - 0.12;
     for (const side of [-1, 1]) {
       const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.75, 0.24), ironMat);
@@ -2495,12 +2639,25 @@ export class WorldEngine {
     );
     headerSign.position.set(sub.x, 2.65, headZ);
     headerSign.rotation.y = sub.descendDir === 'south' ? Math.PI : 0;
-    const lampStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(sub.w * 0.72, 0.08, 0.12),
-      new THREE.MeshBasicMaterial({ color: sub.accentColor })
-    );
-    lampStrip.position.set(sub.x, 0.05, sub.z + (sub.descendDir === 'south' ? hd * 0.45 : -hd * 0.45));
-    sg.add(headerSign, lampStrip);
+
+    // Anchored steel gantry crossbar + underside LED light housing (no floating mid-air strip)
+    const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(sub.w + 0.48, 0.16, 0.3), ironMat);
+    gantryBeam.position.set(sub.x, 2.22, headZ);
+    const gantryLampMat = new THREE.MeshBasicMaterial({ color: sub.accentColor });
+    const gantryLampBar = new THREE.Mesh(new THREE.BoxGeometry(sub.w - 0.12, 0.06, 0.16), gantryLampMat);
+    gantryLampBar.position.set(sub.x, 2.11, headZ);
+
+    // Recessed stairwell wall sconces bolted directly into the tiled inner walls
+    for (const side of [-1, 1]) {
+      const sconceX = sub.x + side * (hw - 0.03);
+      const sconceZ = sub.z + (sub.descendDir === 'south' ? hd * 0.22 : -hd * 0.22);
+      const sconceFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.65), ironMat);
+      sconceFrame.position.set(sconceX, sub.floorY + 0.72, sconceZ);
+      const sconceLens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.54), gantryLampMat);
+      sconceLens.position.set(sconceX - side * 0.025, sub.floorY + 0.72, sconceZ);
+      sg.add(sconceFrame, sconceLens);
+    }
+    sg.add(headerSign, gantryBeam, gantryLampBar);
 
     // 10 Descending Stair Treads
     const stairLen = sub.d * 0.66;
@@ -2749,8 +2906,15 @@ export class WorldEngine {
           const path = findSidewalkPath(homeNodeId, shopNodeId);
           const homeNode = CITY_SIDEWALK_NODES[homeNodeId];
           if (homeNode && path.length > 0) {
-            rt.x = homeNode.x + ((i % 3) - 1) * 0.2;
-            rt.z = homeNode.z + ((i % 2) - 0.5) * 0.2;
+            const safeStart = resolveCircleCollisions(
+              homeNode.x + ((i % 3) - 1) * 0.18,
+              homeNode.z + ((i % 2) - 0.5) * 0.18,
+              0.32,
+              CITIZEN_AVOID_COLLIDERS,
+              CITY_BOUNDS
+            );
+            rt.x = safeStart.x;
+            rt.z = safeStart.z;
             rt.routeNodeIds = path;
             rt.routeIndex = path.length > 1 ? 1 : 0;
             rt.targetBusinessId = biz;
@@ -2796,14 +2960,14 @@ export class WorldEngine {
       }
 
       // Subtle lateral lane jitter per citizen so pedestrians don't stack identically
-      const laneJitter = ((i % 5) - 2) * 0.14;
+      const laneJitter = ((i % 5) - 2) * 0.12;
       const tx = wp.x + laneJitter;
-      const tz = wp.z - laneJitter * 0.6;
+      const tz = wp.z - laneJitter * 0.5;
       const dx = tx - rt.x;
       const dz = tz - rt.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 0.24) {
+      if (dist < 0.28) {
         if (rt.routeIndex < rt.routeNodeIds.length - 1) {
           rt.routeIndex += 1;
         } else if (rt.activity === 'walking_to_shop') {
@@ -2821,8 +2985,35 @@ export class WorldEngine {
         }
       } else {
         const moveStep = Math.min(dist, rt.speed * stepDt);
-        rt.x += (dx / dist) * moveStep;
-        rt.z += (dz / dist) * moveStep;
+        let nx = rt.x + (dx / dist) * moveStep;
+        let nz = rt.z + (dz / dist) * moveStep;
+
+        // Soft separation from other active street citizens
+        for (let j = 0; j < this.citizenRuntimes.length; j++) {
+          if (j === i) continue;
+          const other = this.citizenRuntimes[j];
+          if (!other.group.visible || other.activity === 'at_home') continue;
+          const ox = nx - other.x;
+          const oz = nz - other.z;
+          const oDist = Math.hypot(ox, oz);
+          if (oDist > 0.001 && oDist < 0.72) {
+            const push = Math.min(0.18, (0.72 - oDist) * 0.5);
+            nx += (ox / oDist) * push;
+            nz += (oz / oDist) * push;
+          }
+        }
+
+        // Enforce strict collision avoidance against buildings, subway pits, park fountain & parked cars
+        const resolved = resolveCircleCollisions(
+          nx,
+          nz,
+          0.32,
+          CITIZEN_AVOID_COLLIDERS,
+          CITY_BOUNDS
+        );
+        rt.x = resolved.x;
+        rt.z = resolved.z;
+
         const targetYaw = Math.atan2(dx, dz);
         let yawDiff = targetYaw - rt.yaw;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
@@ -2889,7 +3080,7 @@ export class WorldEngine {
     stoneMat: THREE.Material,
     ironMat: THREE.Material,
     acMat: THREE.Material
-  ) {
+  ): { glassMat: THREE.MeshStandardMaterial; decayGroup: THREE.Group } {
     const facing = b.signFacing || (b.z > 0 ? 'north' : 'south');
     const faceRotY =
       facing === 'north'
@@ -2906,6 +3097,7 @@ export class WorldEngine {
 
     const frontGroup = new THREE.Group();
     frontGroup.rotation.y = faceRotY;
+    const decayGroup = new THREE.Group();
 
     const accentMat = new THREE.MeshStandardMaterial({
       color: b.accentColor || '#f59e0b',
@@ -2920,17 +3112,32 @@ export class WorldEngine {
       metalness: 0.72,
       roughness: 0.3,
     });
+    const boardPlankMat = new THREE.MeshStandardMaterial({
+      map: this.textures.slumPlywood,
+      color: '#8c6943',
+      roughness: 0.94,
+    });
+    const rubbleTrashMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.92,
+      flatShading: true,
+    });
+    const brokenCrateMat = new THREE.MeshStandardMaterial({
+      map: this.textures.woodBench,
+      color: '#6b4c30',
+      roughness: 0.92,
+    });
     const glassMat = new THREE.MeshStandardMaterial({
-      map: this.textures.windowPaneDay,
-      emissiveMap: this.textures.windowPaneGlow,
-      emissive: new THREE.Color('#fde68a'),
-      emissiveIntensity: 0.45,
-      metalness: 0.25,
-      roughness: 0.2,
+      map: this.textures.windowPaneBroken,
+      emissiveMap: null,
+      emissive: new THREE.Color('#000000'),
+      emissiveIntensity: 0,
+      metalness: 0.1,
+      roughness: 0.45,
     });
     this.buildingWindowMats.push(glassMat);
 
-    // Helper: Real 3D Recessed Window Bay (casing + sill + lintel + glazed pane)
+    // Helper: Real 3D Recessed Window Bay + optional Lv.0 nailed plywood boards
     const addRecessedWindow = (
       parent: THREE.Object3D,
       wx: number,
@@ -2938,7 +3145,8 @@ export class WorldEngine {
       wz: number,
       ww: number,
       wh: number,
-      rotY = 0
+      rotY = 0,
+      boarded = false
     ) => {
       const wg = new THREE.Group();
       wg.position.set(wx, wy, wz);
@@ -2952,6 +3160,20 @@ export class WorldEngine {
       lintel.position.set(0, wh / 2 + 0.07, 0.03);
       wg.add(frame, pane, sill, lintel);
       parent.add(wg);
+
+      if (boarded) {
+        const bg = new THREE.Group();
+        bg.position.set(wx, wy, wz);
+        bg.rotation.y = rotY;
+        const p1 = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.12, 0.2, 0.05), boardPlankMat);
+        p1.position.set(0, wh * 0.18, 0.068);
+        p1.rotation.z = 0.14;
+        const p2 = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.12, 0.2, 0.05), boardPlankMat);
+        p2.position.set(0, -wh * 0.18, 0.068);
+        p2.rotation.z = -0.11;
+        bg.add(p1, p2);
+        decayGroup.add(bg);
+      }
     };
 
     // Primary readable 3D signboard on street-facing facade
@@ -2970,15 +3192,17 @@ export class WorldEngine {
     signMesh.position.set(0, signY, faceHalfDepth + 0.08);
     frontGroup.add(signMesh);
 
-    // Upper-story Real 3D Recessed Window Grid (skipping signboard overlap zone & open 3F terrace on modern_office)
+    // Upper-story Real 3D Recessed Window Grid (boarded when Lv.0)
     const winCols = faceSpan >= 10 ? 4 : faceSpan >= 6.8 ? 3 : 2;
     const colSpacing = (faceSpan - 1.5) / Math.max(1, winCols - 1);
     const maxWinY = b.archStyle === 'modern_office' ? 6.0 : b.h - 1.05;
+    let winIdx = 0;
     for (let wy = 4.25; wy <= maxWinY; wy += 2.05) {
       for (let c = 0; c < winCols; c++) {
         const wx = -((winCols - 1) * colSpacing) / 2 + c * colSpacing;
         if (Math.abs(wy - signY) < 0.85 && Math.abs(wx) < signW * 0.55) continue;
-        addRecessedWindow(frontGroup, wx, wy, faceHalfDepth + 0.02, 0.92, 1.18, 0);
+        addRecessedWindow(frontGroup, wx, wy, faceHalfDepth + 0.02, 0.92, 1.18, 0, winIdx % 2 === 0);
+        winIdx++;
       }
     }
 
@@ -2995,7 +3219,8 @@ export class WorldEngine {
             sz,
             0.88,
             1.14,
-            sideDir > 0 ? Math.PI / 2 : -Math.PI / 2
+            sideDir > 0 ? Math.PI / 2 : -Math.PI / 2,
+            sc === 0
           );
         }
       }
@@ -3012,6 +3237,18 @@ export class WorldEngine {
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.06), brassMat);
       handle.position.set(dx + doorW * 0.34, 1.05, faceHalfDepth + 0.1);
       frontGroup.add(frame, leaf, transom, handle);
+
+      // Lv.0 boarded door bar + hazard tape strip
+      const doorPlank = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.3, 0.22, 0.06), boardPlankMat);
+      doorPlank.position.set(dx, 1.28, faceHalfDepth + 0.1);
+      doorPlank.rotation.z = -0.14;
+      const hazardTape = new THREE.Mesh(
+        new THREE.BoxGeometry(doorW + 0.34, 0.08, 0.04),
+        new THREE.MeshBasicMaterial({ color: '#dc2626' })
+      );
+      hazardTape.position.set(dx, 1.72, faceHalfDepth + 0.11);
+      hazardTape.rotation.z = 0.08;
+      decayGroup.add(doorPlank, hazardTape);
     };
 
     // Distinct grounded street-level architecture by archStyle
@@ -3028,7 +3265,7 @@ export class WorldEngine {
           frontGroup.add(post);
         }
         addRecessedDoor(-0.55);
-        addRecessedWindow(frontGroup, 1.1, 1.38, faceHalfDepth + 0.02, 0.92, 1.15, 0);
+        addRecessedWindow(frontGroup, 1.1, 1.38, faceHalfDepth + 0.02, 0.92, 1.15, 0, true);
         frontGroup.add(porchDeck, porchRoof);
         break;
       }
@@ -3050,6 +3287,16 @@ export class WorldEngine {
         );
         awning.position.set(0, 2.42, faceHalfDepth + 0.42);
         awning.rotation.x = 0.22;
+        // Boarded display window planks at Lv.0
+        for (const [py, rz] of [[1.18, 0.08], [1.68, -0.07]]) {
+          const bPlank = new THREE.Mesh(
+            new THREE.BoxGeometry(Math.min(faceSpan * 0.48, 2.7), 0.24, 0.06),
+            boardPlankMat
+          );
+          bPlank.position.set(0.55, py, faceHalfDepth + 0.09);
+          bPlank.rotation.z = rz;
+          decayGroup.add(bPlank);
+        }
         frontGroup.add(bulkhead, displayWin, awning);
         break;
       }
@@ -3065,12 +3312,21 @@ export class WorldEngine {
           accentMat
         );
         header.position.set(0, 2.34, faceHalfDepth + 0.18);
+        for (const [py, rz] of [[1.02, -0.06], [1.55, 0.09]]) {
+          const bPlank = new THREE.Mesh(
+            new THREE.BoxGeometry(Math.min(faceSpan * 0.54, 3.0), 0.24, 0.06),
+            boardPlankMat
+          );
+          bPlank.position.set(0.6, py, faceHalfDepth + 0.12);
+          bPlank.rotation.z = rz;
+          decayGroup.add(bPlank);
+        }
         frontGroup.add(bayWin, header);
         break;
       }
       case 'tenement_fire_escape': {
         addRecessedDoor(-faceSpan * 0.22, 1.05, 2.15);
-        addRecessedWindow(frontGroup, faceSpan * 0.2, 1.4, faceHalfDepth + 0.02, 0.92, 1.18, 0);
+        addRecessedWindow(frontGroup, faceSpan * 0.2, 1.4, faceHalfDepth + 0.02, 0.92, 1.18, 0, true);
         for (const fy of [3.4, 5.45, 7.5]) {
           if (fy > b.h - 0.8) continue;
           const deck = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.08, 0.5), ironMat);
@@ -3123,6 +3379,10 @@ export class WorldEngine {
         const counterWin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 0.08), glassMat);
         counterWin.position.set(0.55, 1.35, faceHalfDepth + 0.05);
         addRecessedDoor(-1.45, 1.0, 2.1);
+        const dPlank = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.24, 0.06), boardPlankMat);
+        dPlank.position.set(0.55, 1.35, faceHalfDepth + 0.1);
+        dPlank.rotation.z = 0.1;
+        decayGroup.add(dPlank);
         frontGroup.add(counterWin);
         break;
       }
@@ -3143,7 +3403,7 @@ export class WorldEngine {
       }
       case 'clocktower_gable': {
         addRecessedDoor(-1.1, 1.02, 2.12);
-        addRecessedWindow(frontGroup, 0.9, 1.35, faceHalfDepth + 0.02, 1.15, 1.25, 0);
+        addRecessedWindow(frontGroup, 0.9, 1.35, faceHalfDepth + 0.02, 1.15, 1.25, 0, true);
         const pediment = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.7, 0.6), stoneMat);
         pediment.position.set(0, b.h + 0.82, faceHalfDepth - 0.3);
         const clockRing = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.14, 16), trimMat);
@@ -3175,7 +3435,7 @@ export class WorldEngine {
       }
       case 'apothecary_gable': {
         addRecessedDoor(-1.1, 1.0, 2.1);
-        addRecessedWindow(frontGroup, 0.85, 1.36, faceHalfDepth + 0.02, 1.25, 1.25, 0);
+        addRecessedWindow(frontGroup, 0.85, 1.36, faceHalfDepth + 0.02, 1.25, 1.25, 0, true);
         const awning = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 0.78), accentMat);
         awning.position.set(0, 2.38, faceHalfDepth + 0.36);
         awning.rotation.x = 0.2;
@@ -3205,7 +3465,7 @@ export class WorldEngine {
         railR.position.set(1.05, 0.82, faceHalfDepth + 0.54);
         addRecessedDoor(0, 1.04, 2.05);
         for (const wx of [-2.3, 2.3]) {
-          addRecessedWindow(frontGroup, wx, 1.48, faceHalfDepth + 0.02, 0.92, 1.22, 0);
+          addRecessedWindow(frontGroup, wx, 1.48, faceHalfDepth + 0.02, 0.92, 1.22, 0, true);
         }
         frontGroup.add(stoopBase, railL, railR);
         break;
@@ -3231,7 +3491,7 @@ export class WorldEngine {
         for (const wy of [7.6, 9.6]) {
           if (wy > b.h - 0.8) continue;
           for (const wx of [-3.4, -1.6, 0.2]) {
-            addRecessedWindow(frontGroup, wx, wy, faceHalfDepth + 0.02, 1.1, 1.24, 0);
+            addRecessedWindow(frontGroup, wx, wy, faceHalfDepth + 0.02, 1.1, 1.24, 0, true);
           }
         }
         frontGroup.add(lobbyWin, steelCanopy);
@@ -3239,15 +3499,32 @@ export class WorldEngine {
       }
     }
 
+    // Lv.0 Curbside Rubble, Broken Crate & Garbage Bags tucked neatly flush against facade base
+    const trashEdgeX = faceSpan * 0.36;
+    const bagA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), rubbleTrashMat);
+    bagA.scale.set(1.15, 0.78, 0.95);
+    bagA.position.set(trashEdgeX, 0.22, faceHalfDepth + 0.28);
+    const bagB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), rubbleTrashMat);
+    bagB.scale.set(1.0, 0.85, 1.1);
+    bagB.position.set(trashEdgeX - 0.36, 0.18, faceHalfDepth + 0.32);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.36, 0.42), brokenCrateMat);
+    crate.position.set(-faceSpan * 0.35, 0.22, faceHalfDepth + 0.26);
+    crate.rotation.set(0.14, 0.38, -0.18);
+    const plankDebris = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.06, 0.18), boardPlankMat);
+    plankDebris.position.set(-faceSpan * 0.24, 0.11, faceHalfDepth + 0.34);
+    plankDebris.rotation.y = 0.45;
+    decayGroup.add(bagA, bagB, crate, plankDebris);
+
     // Wall-mounted gutter downspout & utility meter box
     const pipeX = faceSpan * 0.45;
     const downspout = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, b.h, 6), ironMat);
     downspout.position.set(pipeX, b.h / 2, faceHalfDepth + 0.04);
     const meterBox = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 0.14), acMat);
     meterBox.position.set(-faceSpan * 0.42, 1.38, faceHalfDepth + 0.05);
-    frontGroup.add(downspout, meterBox);
+    frontGroup.add(downspout, meterBox, decayGroup);
 
     bGroup.add(frontGroup);
+    return { glassMat, decayGroup };
   }
 
   private buildSlumLotDecals(lotId: string, name: string, slumName: string, x: number, z: number, w: number, d: number, facing: number) {
@@ -3886,31 +4163,68 @@ export class WorldEngine {
       this.roadGroundMat.needsUpdate = true;
     }
 
-    // Upgrade building masonry & lit window maps when storefront OR exterior renovation is upgraded
-    const upgradedBuildingIds = new Set<string>();
+    // Upgrade building masonry, decay overlays, and window glass cleanly per stage (Lv.0 -> Lv.1 -> Lv.2 -> Lv.3)
+    const buildingLevels = new Map<string, number>();
     CITY_BUSINESSES.forEach((def) => {
-      if ((owned[def.id]?.level ?? 0) > 0) {
-        upgradedBuildingIds.add(def.buildingId);
+      const lv = owned[def.id]?.level ?? 0;
+      if (lv > (buildingLevels.get(def.buildingId) ?? 0)) {
+        buildingLevels.set(def.buildingId, lv);
       }
     });
     BUILDING_RENOVATIONS.forEach((def) => {
-      if ((bUpgrades[def.buildingId] ?? 0) > 0) {
-        upgradedBuildingIds.add(def.buildingId);
+      const lv = bUpgrades[def.buildingId] ?? 0;
+      if (lv > (buildingLevels.get(def.buildingId) ?? 0)) {
+        buildingLevels.set(def.buildingId, lv);
       }
     });
 
     for (const bv of this.buildingVisuals) {
-      const isUpgraded = upgradedBuildingIds.has(bv.buildingId);
-      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, isUpgraded);
+      const lvl = buildingLevels.get(bv.buildingId) ?? 0;
+      bv.lastLevel = lvl;
+      bv.decayGroup.visible = lvl === 0;
+
+      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, lvl);
       const targetTex = this.getScaledBuildingTexture(pack.mapKey, pack.map, bv.repeatX, bv.repeatY);
       const targetNorm = pack.normalMap
         ? this.getScaledBuildingTexture(pack.normalKey!, pack.normalMap, bv.repeatX, bv.repeatY)
         : null;
+
       if (bv.wallMat.map !== targetTex || bv.wallMat.normalMap !== targetNorm) {
         bv.wallMat.map = targetTex;
         bv.wallMat.normalMap = targetNorm;
-        bv.wallMat.color.set(isUpgraded ? bv.upgradedColor : bv.baseColor);
         bv.wallMat.needsUpdate = true;
+      }
+
+      if (lvl === 0) {
+        this.colorA.set(bv.baseColor).lerp(this.colorB.set('#27272a'), 0.34);
+        bv.wallMat.color.copy(this.colorA);
+        bv.wallMat.roughness = bv.slumStyle === 'tin' ? 0.72 : 0.9;
+        bv.wallMat.metalness = bv.slumStyle === 'tin' ? 0.22 : 0.03;
+
+        if (bv.glassMat.map !== this.textures.windowPaneBroken) {
+          bv.glassMat.map = this.textures.windowPaneBroken;
+          bv.glassMat.emissiveMap = null;
+          bv.glassMat.emissive.set('#000000');
+          bv.glassMat.emissiveIntensity = 0;
+          bv.glassMat.roughness = 0.45;
+          bv.glassMat.needsUpdate = true;
+        }
+      } else {
+        this.colorA.set(bv.upgradedColor);
+        if (lvl === 2) this.colorA.lerp(this.colorB.set('#ffffff'), 0.24);
+        if (lvl >= 3) this.colorA.lerp(this.colorB.set('#ffffff'), 0.42);
+        bv.wallMat.color.copy(this.colorA);
+        bv.wallMat.roughness = lvl >= 3 ? 0.42 : lvl === 2 ? 0.56 : 0.7;
+        bv.wallMat.metalness = lvl >= 3 ? 0.16 : lvl === 2 ? 0.08 : 0.04;
+
+        if (bv.glassMat.map !== this.textures.windowPaneDay) {
+          bv.glassMat.map = this.textures.windowPaneDay;
+          bv.glassMat.emissiveMap = this.textures.windowPaneGlow;
+          bv.glassMat.emissive.set(lvl >= 3 ? '#fef08a' : '#fde68a');
+          bv.glassMat.emissiveIntensity = this.lastWindowEmissiveLevel >= 0 ? this.lastWindowEmissiveLevel : 0.45;
+          bv.glassMat.roughness = 0.16;
+          bv.glassMat.needsUpdate = true;
+        }
       }
     }
 
@@ -5479,7 +5793,13 @@ export class WorldEngine {
       this.copSuspicion = 0;
     }
 
-    this.updatePlayerAppearance(state.appearance);
+    this.updatePlayerAppearance(state.appearance, state.equippedWeaponId);
+    if (state.story?.pendingClinicNotice || this.activeZone !== 'city') {
+      this.clearProjectilesOnly();
+      if (state.story?.pendingClinicNotice) {
+        this.clearHitmen();
+      }
+    }
     this.syncCityCivic(state);
     this.rebuildInterior(state);
     this.syncGrowBays(state);
@@ -6130,6 +6450,8 @@ export class WorldEngine {
       this.heldKeys.add(e.code);
       if (e.code === 'KeyE' && !e.repeat) {
         this.triggerCurrentPrompt();
+      } else if (e.code === 'KeyF' && !e.repeat) {
+        this.fireWeapon(false);
       }
     };
 
@@ -6301,7 +6623,7 @@ export class WorldEngine {
         }
         this.updateHoverTarget();
 
-        if (this.hoveredInteract) {
+        if (this.hoveredInteract && (isTouch || !this.latestState.equippedWeaponId)) {
           const prompt = this.buildPromptFromMeta(this.hoveredInteract);
           if (prompt) {
             if (prompt.inReach) {
@@ -6315,7 +6637,13 @@ export class WorldEngine {
           }
         }
 
-        // Clicking open viewport engages FPS Pointer Lock on desktop mouse only
+        // Desktop left-click fires equipped firearm immediately when armed
+        if (!isTouch && this.latestState.equippedWeaponId) {
+          this.fireWeapon(false, !this.isPointerLocked);
+          return;
+        }
+
+        // Clicking open viewport while holstered engages FPS Pointer Lock on desktop mouse
         if (!isTouch && !this.isPointerLocked && canvas.requestPointerLock) {
           try {
             const maybePromise = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
@@ -6337,15 +6665,21 @@ export class WorldEngine {
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (this.inputDisabled) return;
+      if (
+        this.inputDisabled ||
+        this.titleOrbit ||
+        this.latestState.paused ||
+        this.latestState.raid.active ||
+        this.latestState.isArrested
+      ) {
+        return;
+      }
       e.preventDefault();
-      this.zoomFov = THREE.MathUtils.clamp(
-        this.zoomFov + (e.deltaY > 0 ? 2 : -2),
-        52,
-        82
-      );
-      this.camera.fov = this.zoomFov;
-      this.camera.updateProjectionMatrix();
+      if (Math.abs(e.deltaY) < 2) return;
+      const now = performance.now();
+      if (now - this.lastWheelCycleAt < 90) return;
+      this.lastWheelCycleAt = now;
+      this.callbacks.onCycleWeapon?.(e.deltaY > 0 ? 1 : -1);
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -6594,29 +6928,91 @@ export class WorldEngine {
     let anySpotted = false;
 
     for (const cop of this.cops) {
-      const target = cop.waypoints[cop.wpIndex];
-      const dx = target.x - cop.x;
-      const dz = target.z - cop.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.25) {
-        cop.wpIndex = (cop.wpIndex + 1) % cop.waypoints.length;
-      } else {
-        cop.x += (dx / dist) * cop.speed * shiftSpeedMult * dt;
-        cop.z += (dz / dist) * cop.speed * shiftSpeedMult * dt;
-        cop.yaw = Math.atan2(dx, dz);
+      if (cop.fireCooldown > 0) {
+        cop.fireCooldown = Math.max(0, cop.fireCooldown - dt);
       }
 
-      cop.walkPhase += dt * 7.6 * shiftSpeedMult;
-      const swing = Math.sin(cop.walkPhase) * 0.44;
-      cop.rig.leftLeg.rotation.x = swing;
-      cop.rig.rightLeg.rotation.x = -swing;
-      cop.rig.leftArm.rotation.x = -swing * 0.65;
-      cop.rig.rightArm.rotation.x = swing * 0.65;
-      cop.rig.group.position.y = Math.abs(Math.sin(cop.walkPhase)) * 0.03;
+      // Check line-of-sight for active Hollow Veil hitmen first so cops defend the street
+      let spottedHitman: HitmanRuntime | null = null;
+      let spottedHitmanDist = 22.0;
+      for (const h of this.hitmen) {
+        if (h.hp <= 0) continue;
+        const hd = Math.hypot(h.x - cop.x, h.z - cop.z);
+        if (hd < spottedHitmanDist && this.isSegmentBlockedByBuilding(cop.x, cop.z, h.x, h.z) === null) {
+          spottedHitmanDist = hd;
+          spottedHitman = h;
+        }
+      }
 
-      cop.mesh.position.set(cop.x, 0.08, cop.z);
-      cop.mesh.rotation.y = cop.yaw;
+      if (spottedHitman) {
+        const hx = spottedHitman.x - cop.x;
+        const hz = spottedHitman.z - cop.z;
+        cop.yaw = Math.atan2(hx, hz);
+        cop.rig.leftLeg.rotation.x = THREE.MathUtils.damp(cop.rig.leftLeg.rotation.x, 0, 10, dt);
+        cop.rig.rightLeg.rotation.x = THREE.MathUtils.damp(cop.rig.rightLeg.rotation.x, 0, 10, dt);
+        cop.rig.rightArm.rotation.x = -1.35;
+        cop.mesh.position.set(cop.x, 0.08, cop.z);
+        cop.mesh.rotation.y = cop.yaw;
+
+        if (cop.fireCooldown <= 0) {
+          cop.fireCooldown = 0.85;
+          const origin = new THREE.Vector3(
+            cop.x + Math.sin(cop.yaw) * 0.35,
+            1.08,
+            cop.z + Math.cos(cop.yaw) * 0.35
+          );
+          const targetPt = new THREE.Vector3(spottedHitman.x, 1.02, spottedHitman.z);
+          this.spawnTracer(origin, targetPt, '#38bdf8');
+          this.spawnImpactSparks(targetPt.x, targetPt.y, targetPt.z, '#38bdf8', 5);
+          ps1Audio.playGunshot('compact_9mm');
+
+          spottedHitman.hp = Math.max(0, spottedHitman.hp - 34);
+          spottedHitman.hitFlashTimer = 0.12;
+          const ratio = Math.max(0.02, spottedHitman.hp / spottedHitman.maxHp);
+          spottedHitman.hpFill.scale.x = ratio;
+          spottedHitman.hpFill.position.x = -(1 - ratio) * 0.38;
+
+          if (spottedHitman.hp <= 0) {
+            this.spawnImpactSparks(spottedHitman.x, 1.0, spottedHitman.z, '#fbbf24', 10);
+            const bounty = spottedHitman.bountyLTC;
+            this.cityGroup.remove(spottedHitman.group);
+            spottedHitman.rig.dispose();
+            spottedHitman.hpFill.geometry.dispose();
+            (spottedHitman.hpFill.material as THREE.Material).dispose();
+            spottedHitman.hpBg.geometry.dispose();
+            (spottedHitman.hpBg.material as THREE.Material).dispose();
+            spottedHitman.telegraphOrb.geometry.dispose();
+            (spottedHitman.telegraphOrb.material as THREE.Material).dispose();
+            this.hitmen = this.hitmen.filter((item) => item.id !== spottedHitman!.id);
+            this.callbacks.onHitmanDefeated?.(bounty);
+          }
+        }
+      } else {
+        const target = cop.waypoints[cop.wpIndex];
+        const dx = target.x - cop.x;
+        const dz = target.z - cop.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist < 0.25) {
+          cop.wpIndex = (cop.wpIndex + 1) % cop.waypoints.length;
+        } else {
+          cop.x += (dx / dist) * cop.speed * shiftSpeedMult * dt;
+          cop.z += (dz / dist) * cop.speed * shiftSpeedMult * dt;
+          cop.yaw = Math.atan2(dx, dz);
+        }
+
+        cop.walkPhase += dt * 7.6 * shiftSpeedMult;
+        const swing = Math.sin(cop.walkPhase) * 0.44;
+        cop.rig.leftLeg.rotation.x = swing;
+        cop.rig.rightLeg.rotation.x = -swing;
+        cop.rig.leftArm.rotation.x = -swing * 0.65;
+        cop.rig.rightArm.rotation.x = swing * 0.65;
+        cop.rig.group.position.y = Math.abs(Math.sin(cop.walkPhase)) * 0.03;
+
+        cop.mesh.position.set(cop.x, 0.08, cop.z);
+        cop.mesh.rotation.y = cop.yaw;
+      }
+
       if (cop.mesh.userData?.interact) {
         cop.mesh.userData.interact.x = cop.x;
         cop.mesh.userData.interact.z = cop.z;
@@ -6627,31 +7023,35 @@ export class WorldEngine {
         (this.latestState.copBribes?.[cop.id] ?? 0) > curDayFloat;
       cop.bribed = isBribed;
 
+      const alertRadius = isNightShift ? 4.8 : 5.4;
       let copSpotted = false;
-      if (!isBribed && suspicious) {
+      if (!isBribed && suspicious && !spottedHitman) {
         const px = this.playerX - cop.x;
         const pz = this.playerZ - cop.z;
         const pDist = Math.hypot(px, pz);
-        if (pDist < 5.6) {
-          const fx = Math.sin(cop.yaw);
-          const fz = Math.cos(cop.yaw);
-          const dot = (px / (pDist || 1)) * fx + (pz / (pDist || 1)) * fz;
-          if (dot > 0.72) {
-            copSpotted = true;
-            anySpotted = true;
-          }
+        if (pDist < alertRadius) {
+          copSpotted = true;
+          anySpotted = true;
+          cop.yaw = Math.atan2(px, pz);
+          cop.mesh.rotation.y = cop.yaw;
         }
       }
 
-      if (isBribed) {
-        cop.coneMat.color.set('#38bdf8');
-        cop.coneMat.opacity = 0.14;
-      } else if (copSpotted) {
-        cop.coneMat.color.set('#ef4444');
-        cop.coneMat.opacity = 0.38;
-      } else {
-        cop.coneMat.color.set(suspicious ? '#f59e0b' : '#facc15');
-        cop.coneMat.opacity = isNightShift ? 0.27 : 0.2;
+      const showMarker = copSpotted || Boolean(spottedHitman);
+      if (showMarker && !cop.alerted) {
+        cop.alertPopTimer = 0.28;
+        ps1Audio.playAlertPop();
+      }
+      cop.alerted = showMarker;
+      cop.alertSprite.visible = showMarker;
+      if (showMarker) {
+        if (cop.alertPopTimer > 0) {
+          cop.alertPopTimer = Math.max(0, cop.alertPopTimer - dt);
+        }
+        const popBoost = cop.alertPopTimer > 0 ? 1 + (cop.alertPopTimer / 0.28) * 0.42 : 1;
+        const bob = Math.sin(this.clock.getElapsedTime() * 8) * 0.05;
+        cop.alertSprite.position.y = 2.02 + bob;
+        cop.alertSprite.scale.set(0.56 * popBoost, 0.56 * popBoost, 1);
       }
     }
 
@@ -6667,6 +7067,502 @@ export class WorldEngine {
       }
     } else {
       this.copSuspicion = Math.max(0, this.copSuspicion - dt * 45);
+    }
+  }
+
+  private clearProjectilesOnly() {
+    for (const b of this.enemyBolts) {
+      this.cityGroup.remove(b.mesh);
+      b.mesh.geometry.dispose();
+      (b.mesh.material as THREE.Material).dispose();
+    }
+    this.enemyBolts = [];
+  }
+
+  public clearHitmen() {
+    this.clearProjectilesOnly();
+    for (const h of this.hitmen) {
+      this.cityGroup.remove(h.group);
+      h.rig.dispose();
+      h.hpFill.geometry.dispose();
+      (h.hpFill.material as THREE.Material).dispose();
+      h.hpBg.geometry.dispose();
+      (h.hpBg.material as THREE.Material).dispose();
+      h.telegraphOrb.geometry.dispose();
+      (h.telegraphOrb.material as THREE.Material).dispose();
+    }
+    this.hitmen = [];
+    this.hitmanSpawnTimer = 38 + Math.random() * 44;
+  }
+
+  private isSegmentBlockedByBuilding(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number
+  ): number | null {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.05) return null;
+    const steps = Math.min(28, Math.ceil(dist / 1.1));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const sx = ax + dx * t;
+      const sz = az + dz * t;
+      for (const box of CITY_COLLIDERS_3F) {
+        if (sx >= box.minX && sx <= box.maxX && sz >= box.minZ && sz <= box.maxZ) {
+          return dist * t;
+        }
+      }
+    }
+    return null;
+  }
+
+  private spawnImpactSparks(x: number, y: number, z: number, colorHex: string, count = 6) {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const geo = new THREE.BoxGeometry(0.075, 0.075, 0.075);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      this.scene.add(mesh);
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.8 + Math.random() * 2.8;
+      this.combatSparks.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 1.4 + Math.random() * 2.2,
+        vz: Math.sin(a) * spd,
+        life: 0.28 + Math.random() * 0.14,
+      });
+    }
+  }
+
+  private spawnTracer(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    colorHex: string
+  ) {
+    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
+    const mat = new THREE.LineBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.bulletTracers.push({ line, life: 0.11, maxLife: 0.11 });
+  }
+
+  public fireWeapon(useAimAssist = false, useCursorRay = false): boolean {
+    if (
+      this.inputDisabled ||
+      this.titleOrbit ||
+      this.latestState.paused ||
+      this.latestState.raid.active ||
+      this.latestState.isArrested ||
+      this.latestState.story?.pendingClinicNotice
+    ) {
+      return false;
+    }
+    const weapon = getEquippedWeaponDef(this.latestState.equippedWeaponId);
+    if (!weapon) {
+      this.callbacks.onWeaponHolsteredFireHint?.();
+      return false;
+    }
+    if (this.fireCooldown > 0) return false;
+
+    this.fireCooldown = weapon.cooldownSec;
+    this.recoilAnimTimer = 0.16;
+    ps1Audio.playGunshot(weapon.id);
+
+    // Orient player toward camera aim immediately so shots snap cleanly
+    this.playerYaw = this.cameraYaw + Math.PI;
+    this.playerGroup.rotation.y = this.playerYaw;
+
+    const camDir = new THREE.Vector3();
+    if (useCursorRay) {
+      this.hoverRaycaster.setFromCamera(this.pointerNdc, this.camera);
+      camDir.copy(this.hoverRaycaster.ray.direction).normalize();
+    } else {
+      this.camera.getWorldDirection(camDir);
+      camDir.normalize();
+    }
+
+    const origin = new THREE.Vector3(
+      this.playerX + Math.sin(this.playerYaw + Math.PI / 2) * 0.18,
+      this.playerY + 1.18,
+      this.playerZ + Math.cos(this.playerYaw + Math.PI / 2) * 0.18
+    );
+
+    const aimDir = camDir.clone();
+    const minDot = useAimAssist ? 0.84 : useCursorRay ? 0.95 : 0.965;
+    let bestTarget: HitmanRuntime | null = null;
+    let bestDist = weapon.range;
+    let bestScore = minDot;
+
+    for (const h of this.hitmen) {
+      const toH = new THREE.Vector3(h.x - origin.x, 1.02 - origin.y, h.z - origin.z);
+      const d = toH.length();
+      if (d > weapon.range || d < 0.3) continue;
+      toH.divideScalar(d);
+      const dot = aimDir.dot(toH);
+      if (dot > bestScore) {
+        const blockedDist = this.isSegmentBlockedByBuilding(origin.x, origin.z, h.x, h.z);
+        if (blockedDist === null) {
+          bestScore = dot;
+          bestTarget = h;
+          bestDist = d;
+        }
+      }
+    }
+
+    if (bestTarget) {
+      aimDir
+        .set(bestTarget.x - origin.x, 1.05 - origin.y, bestTarget.z - origin.z)
+        .normalize();
+    }
+
+    let hitPoint = origin.clone().addScaledVector(aimDir, weapon.range);
+    const wallDist = this.isSegmentBlockedByBuilding(origin.x, origin.z, hitPoint.x, hitPoint.z);
+
+    if (bestTarget && (wallDist === null || bestDist <= wallDist)) {
+      hitPoint = new THREE.Vector3(bestTarget.x, 1.04, bestTarget.z);
+      this.spawnTracer(origin, hitPoint, weapon.tracerColor);
+      this.spawnImpactSparks(hitPoint.x, hitPoint.y, hitPoint.z, '#f43f5e', 7);
+      ps1Audio.playHitConfirm();
+
+      bestTarget.hp = Math.max(0, bestTarget.hp - weapon.damage);
+      bestTarget.hitFlashTimer = 0.14;
+      const ratio = Math.max(0.02, bestTarget.hp / bestTarget.maxHp);
+      bestTarget.hpFill.scale.x = ratio;
+      bestTarget.hpFill.position.x = -(1 - ratio) * 0.38;
+
+      if (bestTarget.hp <= 0) {
+        this.spawnImpactSparks(bestTarget.x, 1.0, bestTarget.z, '#fbbf24', 10);
+        const bounty = bestTarget.bountyLTC;
+        this.cityGroup.remove(bestTarget.group);
+        bestTarget.rig.dispose();
+        bestTarget.hpFill.geometry.dispose();
+        (bestTarget.hpFill.material as THREE.Material).dispose();
+        bestTarget.hpBg.geometry.dispose();
+        (bestTarget.hpBg.material as THREE.Material).dispose();
+        bestTarget.telegraphOrb.geometry.dispose();
+        (bestTarget.telegraphOrb.material as THREE.Material).dispose();
+        this.hitmen = this.hitmen.filter((item) => item.id !== bestTarget!.id);
+        this.callbacks.onHitmanDefeated?.(bounty);
+      }
+    } else {
+      if (wallDist !== null) {
+        hitPoint = origin.clone().addScaledVector(aimDir, wallDist);
+        this.spawnImpactSparks(hitPoint.x, hitPoint.y, hitPoint.z, '#e2e8f0', 4);
+      }
+      this.spawnTracer(origin, hitPoint, weapon.tracerColor);
+    }
+
+    return true;
+  }
+
+  private spawnHitmanSquad(count: number, hp: number, damage: number, bountyLTC: number, tierLabel: string) {
+    // Pick a clear sidewalk node 16m-32m away from player
+    const allNodes = Object.values(CITY_SIDEWALK_NODES);
+    const candidates = allNodes.filter((n) => {
+      const d = Math.hypot(n.x - this.playerX, n.z - this.playerZ);
+      return d >= 16 && d <= 34;
+    });
+    const pool = candidates.length > 0 ? candidates : allNodes;
+    const anchor = pool[Math.floor(Math.random() * pool.length)];
+
+    for (let i = 0; i < count; i++) {
+      this.hitmanSeq += 1;
+      const offsetPos = resolveCircleCollisions(
+        anchor.x + (i % 2 === 0 ? -0.9 : 0.9),
+        anchor.z + (i > 1 ? 1.1 : -0.7),
+        0.45,
+        CITY_COLLIDERS_3F,
+        CITY_BOUNDS
+      );
+
+      const group = new THREE.Group();
+      const rig = buildCharacterRig(
+        {
+          skinTone: '#d4a582',
+          hairOrHat: 'buzz',
+          hairColor: '#18181b',
+          eyeStyle: 'focused',
+          facialHair: 'none',
+          glasses: 'shades',
+          outfitColor: '#18181b',
+        },
+        {
+          withBackpack: false,
+          withLocatorRing: false,
+          pantsColor: '#09090b',
+          bootColor: '#09090b',
+          weaponColor: '#be123c',
+          isCultHitman: true,
+        }
+      );
+
+      const hpBg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.8, 0.09, 0.03),
+        new THREE.MeshBasicMaterial({ color: '#18181b' })
+      );
+      hpBg.position.set(0, 1.84, 0);
+
+      const hpFill = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.06, 0.04),
+        new THREE.MeshBasicMaterial({ color: '#e11d48' })
+      );
+      hpFill.position.set(0, 1.84, 0.01);
+
+      const telegraphOrb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 6, 6),
+        new THREE.MeshBasicMaterial({ color: '#fb7185' })
+      );
+      telegraphOrb.position.set(0.28, 0.96, 0.34);
+      telegraphOrb.visible = false;
+
+      group.add(rig.group, hpBg, hpFill, telegraphOrb);
+      group.position.set(offsetPos.x, 0.08, offsetPos.z);
+      this.cityGroup.add(group);
+
+      this.hitmen.push({
+        id: `veil_${this.hitmanSeq}`,
+        group,
+        rig,
+        hpFill,
+        hpBg,
+        telegraphOrb,
+        x: offsetPos.x,
+        z: offsetPos.z,
+        yaw: 0,
+        walkPhase: i * 0.9,
+        speed: 3.45 + Math.random() * 0.55,
+        hp,
+        maxHp: hp,
+        damage,
+        bountyLTC,
+        fireCooldown: 1.6 + i * 0.45,
+        windupTimer: 0,
+        meleeCooldown: 0,
+        hitFlashTimer: 0,
+      });
+    }
+
+    ps1Audio.playAlertPop();
+    this.callbacks.onHitmanAmbush?.(count, tierLabel);
+  }
+
+  private updateHitmen(dt: number, elapsed: number) {
+    if (
+      this.activeZone !== 'city' ||
+      this.titleOrbit ||
+      this.latestState.paused ||
+      this.latestState.raid.active ||
+      this.latestState.isArrested ||
+      !this.latestState.story?.introSeen ||
+      Boolean(this.latestState.story?.pendingClinicNotice)
+    ) {
+      return;
+    }
+
+    const threat = getCultThreatTier(this.latestState);
+    const curDayFloat = this.latestState.day + this.latestState.dayProgress / 100;
+    const lastAmbushFloat = this.latestState.story?.lastHitmanAmbushDayFloat ?? -2.0;
+    const cooldownElapsed = curDayFloat - lastAmbushFloat >= 3.0;
+
+    if (cooldownElapsed && this.hitmen.length === 0) {
+      this.hitmanSpawnTimer -= dt * this.latestState.simSpeed;
+      if (this.hitmanSpawnTimer <= 0) {
+        this.hitmanSpawnTimer = 28 + Math.random() * 52;
+        if (Math.random() < 0.65) {
+          const count =
+            threat.squadMax <= 1 ? 1 : 1 + Math.floor(Math.random() * threat.squadMax);
+          this.spawnHitmanSquad(
+            count,
+            threat.hitmanHP,
+            threat.hitmanDamage,
+            threat.bountyLTC,
+            threat.label
+          );
+        }
+      }
+    }
+
+    for (let hi = this.hitmen.length - 1; hi >= 0; hi--) {
+      const h = this.hitmen[hi];
+      if (!h) continue;
+      const dx = this.playerX - h.x;
+      const dz = this.playerZ - h.z;
+      const dist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(dx, dz);
+      h.yaw = targetYaw;
+
+      const blocked = this.isSegmentBlockedByBuilding(h.x, h.z, this.playerX, this.playerZ) !== null;
+      const inShootRange = dist <= 11.5 && dist >= 2.1 && !blocked;
+
+      if (h.hitFlashTimer > 0) {
+        h.hitFlashTimer = Math.max(0, h.hitFlashTimer - dt);
+      }
+      if (h.meleeCooldown > 0) {
+        h.meleeCooldown = Math.max(0, h.meleeCooldown - dt);
+      }
+
+      if (h.windupTimer > 0) {
+        h.windupTimer = Math.max(0, h.windupTimer - dt);
+        h.telegraphOrb.visible = true;
+        h.telegraphOrb.scale.setScalar(0.9 + Math.sin(elapsed * 26) * 0.3);
+        h.rig.rightArm.rotation.x = -1.35;
+        if (h.windupTimer === 0) {
+          h.telegraphOrb.visible = false;
+          // Fire crimson bolt toward player
+          const bx = h.x + Math.sin(h.yaw) * 0.45;
+          const by = 1.05;
+          const bz = h.z + Math.cos(h.yaw) * 0.45;
+          const tx = this.playerX - bx;
+          const ty = (this.playerY + 1.0) - by;
+          const tz = this.playerZ - bz;
+          const len = Math.max(0.01, Math.hypot(tx, ty, tz));
+          const spd = 21;
+          const boltMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.11, 6, 6),
+            new THREE.MeshBasicMaterial({ color: '#f43f5e' })
+          );
+          boltMesh.position.set(bx, by, bz);
+          this.cityGroup.add(boltMesh);
+          this.enemyBolts.push({
+            mesh: boltMesh,
+            x: bx,
+            y: by,
+            z: bz,
+            vx: (tx / len) * spd,
+            vy: (ty / len) * spd,
+            vz: (tz / len) * spd,
+            damage: h.damage,
+            life: 1.5,
+          });
+          ps1Audio.playGunshot('compact_9mm');
+          h.fireCooldown = 1.9 + Math.random() * 0.7;
+        }
+      } else if (!inShootRange && dist > 1.35) {
+        const step = h.speed * dt;
+        const nx = h.x + (dx / (dist || 1)) * step;
+        const nz = h.z + (dz / (dist || 1)) * step;
+        const resolved = resolveCircleCollisions(nx, nz, 0.44, CITY_COLLIDERS_3F, CITY_BOUNDS);
+        h.x = resolved.x;
+        h.z = resolved.z;
+
+        h.walkPhase += dt * 8.5;
+        const swing = Math.sin(h.walkPhase) * 0.46;
+        h.rig.leftLeg.rotation.x = swing;
+        h.rig.rightLeg.rotation.x = -swing;
+        h.rig.leftArm.rotation.x = -swing * 0.6;
+        h.rig.rightArm.rotation.x = -0.35 + swing * 0.25;
+      } else {
+        h.rig.leftLeg.rotation.x = THREE.MathUtils.damp(h.rig.leftLeg.rotation.x, 0, 10, dt);
+        h.rig.rightLeg.rotation.x = THREE.MathUtils.damp(h.rig.rightLeg.rotation.x, 0, 10, dt);
+        h.rig.rightArm.rotation.x = -1.1;
+
+        if (dist <= 1.5 && h.meleeCooldown <= 0) {
+          h.meleeCooldown = 1.4;
+          ps1Audio.playHitHurt();
+          this.callbacks.onPlayerDamaged?.(Math.max(8, Math.round(h.damage * 0.65)));
+          if (
+            this.latestState.paused ||
+            Boolean(this.latestState.story?.pendingClinicNotice) ||
+            this.hitmen.length === 0
+          ) {
+            return;
+          }
+        } else if (inShootRange) {
+          h.fireCooldown -= dt;
+          if (h.fireCooldown <= 0) {
+            h.windupTimer = 0.55;
+          }
+        }
+      }
+
+      const groundY = getCityGroundElevation(h.x, h.z, 0.08);
+      h.group.position.set(h.x, groundY, h.z);
+      h.group.rotation.y = h.yaw;
+      h.hpBg.lookAt(this.camera.position);
+      h.hpFill.lookAt(this.camera.position);
+    }
+  }
+
+  private updateProjectiles(dt: number) {
+    if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    if (this.recoilAnimTimer > 0) this.recoilAnimTimer = Math.max(0, this.recoilAnimTimer - dt);
+
+    for (let i = this.bulletTracers.length - 1; i >= 0; i--) {
+      const t = this.bulletTracers[i];
+      t.life -= dt;
+      const mat = t.line.material as THREE.LineBasicMaterial;
+      mat.opacity = Math.max(0, t.life / t.maxLife);
+      if (t.life <= 0) {
+        this.scene.remove(t.line);
+        t.line.geometry.dispose();
+        mat.dispose();
+        this.bulletTracers.splice(i, 1);
+      }
+    }
+
+    for (let i = this.combatSparks.length - 1; i >= 0; i--) {
+      const p = this.combatSparks[i];
+      p.life -= dt;
+      p.vy -= 9.5 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.combatSparks.splice(i, 1);
+      }
+    }
+
+    for (let i = this.enemyBolts.length - 1; i >= 0; i--) {
+      const b = this.enemyBolts[i];
+      if (!b) continue;
+      b.life -= dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+      b.mesh.position.set(b.x, b.y, b.z);
+
+      let remove = b.life <= 0 || this.activeZone !== 'city';
+      if (!remove) {
+        for (const box of CITY_COLLIDERS_3F) {
+          if (b.x >= box.minX && b.x <= box.maxX && b.z >= box.minZ && b.z <= box.maxZ) {
+            remove = true;
+            this.spawnImpactSparks(b.x, b.y, b.z, '#f43f5e', 4);
+            break;
+          }
+        }
+      }
+      if (!remove) {
+        const dp = Math.hypot(b.x - this.playerX, b.z - this.playerZ);
+        if (dp < 0.58 && Math.abs(b.y - (this.playerY + 1.0)) < 0.9) {
+          remove = true;
+          ps1Audio.playHitHurt();
+          this.spawnImpactSparks(this.playerX, this.playerY + 1.0, this.playerZ, '#ef4444', 6);
+          this.callbacks.onPlayerDamaged?.(b.damage);
+          // Guard against clearHitmen() clearing enemyBolts mid-loop on 0-HP rescue
+          if (this.enemyBolts.length === 0) {
+            return;
+          }
+        }
+      }
+
+      if (remove) {
+        this.cityGroup.remove(b.mesh);
+        b.mesh.geometry.dispose();
+        (b.mesh.material as THREE.Material).dispose();
+        const idx = this.enemyBolts.indexOf(b);
+        if (idx !== -1) this.enemyBolts.splice(idx, 1);
+      }
     }
   }
 
@@ -7198,12 +8094,12 @@ export class WorldEngine {
       if (c.position.x > 82) c.position.x = -82;
     }
 
-    // 2. Cycle crossroads traffic signals (Green -> Yellow -> Red every 9s)
-    const cycle = elapsed % 9.0;
+    // 2. Cycle crossroads traffic signals (10.0s split: NS Green/Yellow then EW Green/Yellow)
+    const cycle = elapsed % 10.0;
     const nsPhase: 'green' | 'yellow' | 'red' =
-      cycle < 3.6 ? 'green' : cycle < 4.5 ? 'yellow' : 'red';
+      cycle < 3.8 ? 'green' : cycle < 5.0 ? 'yellow' : 'red';
     const ewPhase: 'green' | 'yellow' | 'red' =
-      cycle < 4.5 ? 'red' : cycle < 8.1 ? 'green' : 'yellow';
+      cycle < 5.0 ? 'red' : cycle < 8.8 ? 'green' : 'yellow';
 
     for (const sig of this.trafficSignals) {
       sig.nsGreen.color.set(nsPhase === 'green' ? '#22c55e' : '#052e16');
@@ -7214,29 +8110,86 @@ export class WorldEngine {
       sig.ewRed.color.set(ewPhase === 'red' ? '#ef4444' : '#450a0a');
     }
 
-    // 3. Move cruising ambient traffic cars along avenues & boulevard
+    // 3. Move signal-aware right-hand-lane cruising traffic cars with spacing & smooth turning
     if (this.activeZone !== 'city' && !this.titleOrbit) return;
     if (this.latestState.paused || this.latestState.raid.active || this.latestState.isArrested) return;
 
-    for (const car of this.trafficCars) {
+    for (let ci = 0; ci < this.trafficCars.length; ci++) {
+      const car = this.trafficCars[ci];
       const target = car.waypoints[car.wpIndex];
       const dx = target.x - car.x;
       const dz = target.z - car.z;
       const dist = Math.hypot(dx, dz);
 
-      // Pause politely just outside player if very close
-      const dp = Math.hypot(this.playerX - car.x, this.playerZ - car.z);
-      const yielded = dp < 3.6 && !this.titleOrbit;
+      const ux = dist > 0.001 ? dx / dist : Math.sin(car.yaw);
+      const uz = dist > 0.001 ? dz / dist : Math.cos(car.yaw);
 
-      if (!yielded) {
-        if (dist < 0.3) {
-          car.wpIndex = (car.wpIndex + 1) % car.waypoints.length;
-        } else {
-          car.x += (dx / dist) * car.speed * dt;
-          car.z += (dz / dist) * car.speed * dt;
-          car.yaw = Math.atan2(dx, dz);
+      // Signal check at West Ave (x = -14, z = 0) & East Ave (x = 14, z = 0)
+      let mustStop = false;
+      if (Math.abs(ux) > Math.abs(uz) && Math.abs(car.z) < 3.5) {
+        const sgnX = Math.sign(ux);
+        for (const ix of [-14, 14]) {
+          const ahead = (ix - car.x) * sgnX;
+          if (ahead >= 4.4 && ahead <= 6.8 && ewPhase !== 'green') {
+            mustStop = true;
+            break;
+          }
+        }
+      } else if (Math.abs(uz) > Math.abs(ux) && (Math.abs(car.x + 14) < 3.5 || Math.abs(car.x - 14) < 3.5)) {
+        const sgnZ = Math.sign(uz);
+        const ahead = (0 - car.z) * sgnZ;
+        if (ahead >= 4.4 && ahead <= 6.8 && nsPhase !== 'green') {
+          mustStop = true;
         }
       }
+
+      // Queueing behind another vehicle in the same lane
+      if (!mustStop) {
+        for (let oi = 0; oi < this.trafficCars.length; oi++) {
+          if (oi === ci) continue;
+          const other = this.trafficCars[oi];
+          const rx = other.x - car.x;
+          const rz = other.z - car.z;
+          const fwd = rx * ux + rz * uz;
+          const lat = Math.abs(-rx * uz + rz * ux);
+          if (fwd > 0.4 && fwd < 5.8 && lat < 1.55) {
+            mustStop = true;
+            break;
+          }
+        }
+      }
+
+      // Smart pedestrian/player yield only if player is ahead in path or dangerously close
+      if (!mustStop && !this.titleOrbit && this.activeZone === 'city') {
+        const px = this.playerX - car.x;
+        const pz = this.playerZ - car.z;
+        const pFwd = px * ux + pz * uz;
+        const pLat = Math.abs(-px * uz + pz * ux);
+        const dp = Math.hypot(px, pz);
+        if ((pFwd > 0.2 && pFwd < 5.0 && pLat < 1.65) || dp < 2.2) {
+          mustStop = true;
+        }
+      }
+
+      const targetSpeed = mustStop ? 0 : car.speed;
+      car.currentSpeed = THREE.MathUtils.damp(car.currentSpeed, targetSpeed, mustStop ? 9 : 4.5, dt);
+      car.taillightMat.color.set(mustStop || car.currentSpeed < 1.2 ? '#ff3333' : '#991b1b');
+
+      if (car.currentSpeed > 0.05) {
+        if (dist < 0.45) {
+          car.wpIndex = (car.wpIndex + 1) % car.waypoints.length;
+        } else {
+          const step = Math.min(dist, car.currentSpeed * dt);
+          car.x += ux * step;
+          car.z += uz * step;
+          const targetYaw = Math.atan2(ux, uz);
+          let yawDiff = targetYaw - car.yaw;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          car.yaw += yawDiff * Math.min(1, dt * 7.5);
+        }
+      }
+
       car.mesh.position.set(car.x, 0.02, car.z);
       car.mesh.rotation.y = car.yaw;
     }
@@ -7387,12 +8340,12 @@ export class WorldEngine {
     this.cloudWarmMat.opacity = 0.22 + daylightFactor * 0.18;
     this.cloudMidMat.opacity = 0.2 + daylightFactor * 0.12;
 
-    // Modulate real 3D building window emissives smoothly for night vs daytime
+    // Modulate real 3D building window emissives smoothly for night vs daytime (keep Lv.0 dark/broken!)
     const targetWinStep = Math.round((0.12 + nightFactor * 0.92) * 20) / 20;
     if (targetWinStep !== this.lastWindowEmissiveLevel) {
       this.lastWindowEmissiveLevel = targetWinStep;
-      for (const wm of this.buildingWindowMats) {
-        wm.emissiveIntensity = targetWinStep;
+      for (const bv of this.buildingVisuals) {
+        bv.glassMat.emissiveIntensity = bv.lastLevel > 0 ? targetWinStep : 0;
       }
     }
   }
@@ -7404,6 +8357,11 @@ export class WorldEngine {
 
     this.updatePlayerMovement(dt);
     this.updateCops(dt);
+    this.updateHitmen(dt, elapsed);
+    this.updateProjectiles(dt);
+    if (this.recoilAnimTimer > 0 && this.rightArm) {
+      this.rightArm.rotation.x = -1.35;
+    }
     this.updateCitizens(dt);
     this.updateCityAmbience(dt, elapsed);
     this.updateDayNightAtmosphere(this.latestState.dayProgress);
@@ -7527,6 +8485,14 @@ export class WorldEngine {
           z: c.z,
           yaw: c.yaw,
           bribed: c.bribed,
+          alerted: c.alerted,
+        })),
+        hitmen: this.hitmen.map((h) => ({
+          id: h.id,
+          x: h.x,
+          z: h.z,
+          hp: h.hp,
+          maxHp: h.maxHp,
         })),
       });
     }
@@ -7555,6 +8521,9 @@ export class WorldEngine {
     this.citizenSharedGeos = [];
     this.citizenCreatedMats.forEach((m) => m.dispose());
     this.citizenCreatedMats = [];
+    this.clearHitmen();
+    this.copAlertTexture?.dispose();
+    this.copAlertTexture = null;
     this.clearGroup(this.cityCitizensGroup);
     this.clearGroup(this.cityGroup);
     this.clearGroup(this.interiorDynamicGroup);

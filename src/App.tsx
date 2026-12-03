@@ -12,6 +12,7 @@ import { PauseModal } from './components/PauseModal';
 import { PhoneOS } from './components/PhoneOS';
 import { ProcessingModal } from './components/ProcessingModal';
 import { RaidModal } from './components/RaidModal';
+import { StoryModals } from './components/StoryModals';
 import { StreetBribeModal } from './components/StreetBribeModal';
 import { StreetRadar } from './components/StreetRadar';
 import { TitleScreen } from './components/TitleScreen';
@@ -30,15 +31,22 @@ import {
 } from './firebase/cloudSaves';
 import { auth, googleProvider } from './firebase/firebase';
 import {
+  applyPlayerCombatDamage,
   autoFillBagFromVault,
   bribeStreetCop,
   buyCityBusiness,
   buyCityDistrictUpgrade,
   buyFacilityUpgrade,
+  buyMedkitHeal,
+  buyOrEquipWeapon,
   buySupplyOrder,
   claimVenuePerk,
   createInitialGameState,
+  cycleEquippedWeapon,
   discardBagSlot,
+  dismissClinicNotice,
+  dismissStoryIntro,
+  dismissUnreadChapter,
   enterFacilitySite,
   enterVenue,
   exitVenue,
@@ -49,10 +57,12 @@ import {
   payRaidBribe,
   performPotInteraction,
   recordCitizenPurchase,
+  recordHitmanAmbush,
   recordTransaction,
   rentFacilityTier,
   returnAllBagToVault,
   returnBagSlotToVault,
+  rewardHitmanDefeat,
   sellProductDirect,
   switchActiveSite,
   syncCitizenActivities,
@@ -65,6 +75,7 @@ import {
   upgradeBuildingExterior,
   upgradeCityBusiness,
 } from './state/gameReducer';
+import { getEquippedWeaponDef, WEAPON_ORDER } from './data/weapons';
 import { getActiveObjective } from './state/objectives';
 import {
   createManualSave,
@@ -97,6 +108,7 @@ import {
   SaveSlot,
   SellableProduct,
   StrainId,
+  WeaponId,
 } from './types/game';
 
 export default function App() {
@@ -112,6 +124,7 @@ export default function App() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [phoneApp, setPhoneApp] = useState<PhoneAppId>('home');
   const [commsDistId, setCommsDistId] = useState<string | null>(null);
+  const [commsTab, setCommsTab] = useState<'distributors' | 'crew' | 'intel'>('distributors');
   const [selectedBusinessId, setSelectedBusinessId] = useState<CityBusinessId | null>(null);
   const [pcOpen, setPcOpen] = useState(false);
   const [processingOpen, setProcessingOpen] = useState(false);
@@ -443,6 +456,7 @@ export default function App() {
           const distId = rawId.startsWith('talk_') ? rawId.slice('talk_'.length) : rawId;
           ps1Audio.playMessage();
           setCommsDistId(distId);
+          setCommsTab('distributors');
           setPhoneApp('comms');
           setPhoneOpen(true);
         } else if (prompt.type === 'city_business') {
@@ -534,6 +548,58 @@ export default function App() {
       },
       onPoliceBust: (reason) => {
         setGameState((prev) => triggerRaidIfNeeded(prev, reason));
+      },
+      onPlayerDamaged: (damage) => {
+        ps1Audio.playHitHurt();
+        const res = applyPlayerCombatDamage(stateRef.current, damage);
+        stateRef.current = res.state;
+        setGameState(res.state);
+        if (res.downed) {
+          ps1Audio.playSiren();
+          engine.exitPointerLock();
+          engine.clearInputs();
+          engine.clearHitmen();
+          engine.teleportPlayer(
+            'city',
+            res.state.cityPos.x,
+            res.state.cityPos.z,
+            Math.PI,
+            res.state.cityY ?? 0.08
+          );
+          showToast('Downed! Paramedics rushed you to Mercy Clinic.');
+        }
+      },
+      onHitmanDefeated: (bountyLTC) => {
+        const res = rewardHitmanDefeat(stateRef.current, bountyLTC);
+        stateRef.current = res.state;
+        setGameState(res.state);
+        ps1Audio.playLtcConfirm();
+        showToast(
+          res.unlockedChapterTitle
+            ? `Hitman dropped (+${bountyLTC.toFixed(2)} LTC) · Chapter unlocked: ${res.unlockedChapterTitle}`
+            : `Hollow Veil hitman dropped (+${bountyLTC.toFixed(2)} LTC · -3% Heat)`
+        );
+      },
+      onHitmanAmbush: (count, tierLabel) => {
+        const stamped = recordHitmanAmbush(stateRef.current);
+        stateRef.current = stamped;
+        setGameState(stamped);
+        ps1Audio.playAlertPop();
+        showToast(`Hollow Veil ambush (${count}x ${tierLabel}) — scroll to draw, Click or [F] to fire!`);
+      },
+      onCycleWeapon: (dir) => {
+        const { state: next } = cycleEquippedWeapon(stateRef.current, dir);
+        if (next.equippedWeaponId === stateRef.current.equippedWeaponId) return;
+        stateRef.current = next;
+        setGameState(next);
+        engine.updatePlayerAppearance(next.appearance, next.equippedWeaponId);
+        ps1Audio.playClick();
+        const w = getEquippedWeaponDef(next.equippedWeaponId);
+        showToast(w ? `Equipped: ${w.name} (${w.damage} DMG)` : 'Weapon holstered');
+      },
+      onWeaponHolsteredFireHint: () => {
+        ps1Audio.playError();
+        showToast('Weapon holstered — scroll wheel or press [Q] to draw.');
       },
       onCitizenPurchase: (citizenId, businessId) => {
         setGameState((prev) => recordCitizenPurchase(prev, citizenId, businessId));
@@ -633,10 +699,14 @@ export default function App() {
     }
   }, [settings, user]);
 
-  // Lock/clear 3D controls whenever Title, Pause, Phone, PC, Processing, Map, Bag, Street Bribe, Building Card, Raid, or Arrest is active
+  // Lock/clear 3D controls whenever Title, Pause, Story Intro, Clinic Rescue, Phone, PC, Processing, Map, Bag, Street Bribe, Building Card, Raid, or Arrest is active
+  const storyModalBlocking =
+    !gameState.story?.introSeen || Boolean(gameState.story?.pendingClinicNotice);
+
   const overlayBlocksMovement =
     screen !== 'playing' ||
     pauseOpen ||
+    storyModalBlocking ||
     phoneOpen ||
     pcOpen ||
     processingOpen ||
@@ -652,11 +722,12 @@ export default function App() {
     engineRef.current?.setInputDisabled(overlayBlocksMovement);
   }, [screen, overlayBlocksMovement]);
 
-  // Pause simulation while on Title, Pause, or inside Phone/PC/Processing/Map/Bag/Bribe/Building modals
+  // Pause simulation while on Title, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Bribe/Building modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
       pauseOpen ||
+      storyModalBlocking ||
       phoneOpen ||
       pcOpen ||
       processingOpen ||
@@ -674,6 +745,7 @@ export default function App() {
   }, [
     screen,
     pauseOpen,
+    storyModalBlocking,
     phoneOpen,
     pcOpen,
     processingOpen,
@@ -714,6 +786,7 @@ export default function App() {
 
       if (
         pauseOpen ||
+        storyModalBlocking ||
         pcOpen ||
         processingOpen ||
         bribeCopTargetId !== null ||
@@ -743,6 +816,33 @@ export default function App() {
         setHudCollapsed((c) => !c);
       } else if (e.key === 'v' || e.key === 'V') {
         handleToggleCameraMode();
+      } else if (e.key === 'q' || e.key === 'Q') {
+        const { state: next } = cycleEquippedWeapon(stateRef.current, 1);
+        if (next.equippedWeaponId !== stateRef.current.equippedWeaponId) {
+          stateRef.current = next;
+          setGameState(next);
+          engineRef.current?.updatePlayerAppearance(next.appearance, next.equippedWeaponId);
+          ps1Audio.playClick();
+          const w = getEquippedWeaponDef(next.equippedWeaponId);
+          showToast(w ? `Equipped: ${w.name} (${w.damage} DMG)` : 'Weapon holstered');
+        }
+      } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4' || e.key === '5') {
+        const targetWeapon: WeaponId | null =
+          e.key === '1'
+            ? null
+            : (WEAPON_ORDER.filter((id) => (stateRef.current.ownedWeapons || []).includes(id))[
+                Number(e.key) - 2
+              ] ?? undefined);
+        if (targetWeapon !== undefined) {
+          const res = buyOrEquipWeapon(stateRef.current, targetWeapon);
+          if (res.ok) {
+            stateRef.current = res.state;
+            setGameState(res.state);
+            engineRef.current?.updatePlayerAppearance(res.state.appearance, res.state.equippedWeaponId);
+            ps1Audio.playClick();
+            showToast(res.message);
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -750,6 +850,7 @@ export default function App() {
   }, [
     screen,
     pauseOpen,
+    storyModalBlocking,
     phoneOpen,
     pcOpen,
     processingOpen,
@@ -760,6 +861,7 @@ export default function App() {
     gameState.raid.active,
     gameState.isArrested,
     handleToggleCameraMode,
+    showToast,
   ]);
 
   const handleSelectTool = (tool: GrowTool) => {
@@ -786,7 +888,83 @@ export default function App() {
     const clean = sanitizeAppearance(next);
     saveDefaultAppearance(clean);
     setGameState((prev) => ({ ...prev, appearance: clean }));
-    engineRef.current?.updatePlayerAppearance(clean);
+    engineRef.current?.updatePlayerAppearance(clean, stateRef.current.equippedWeaponId);
+  }, []);
+
+  const handleFireWeapon = useCallback(() => {
+    engineRef.current?.fireWeapon(isMobileMode);
+  }, [isMobileMode]);
+
+  const handleCycleWeapon = useCallback(
+    (direction: 1 | -1 = 1) => {
+      const { state: next } = cycleEquippedWeapon(stateRef.current, direction);
+      if (next.equippedWeaponId === stateRef.current.equippedWeaponId) return;
+      stateRef.current = next;
+      setGameState(next);
+      engineRef.current?.updatePlayerAppearance(next.appearance, next.equippedWeaponId);
+      ps1Audio.playClick();
+      const w = getEquippedWeaponDef(next.equippedWeaponId);
+      showToast(w ? `Equipped: ${w.name} (${w.damage} DMG)` : 'Weapon holstered');
+    },
+    [showToast]
+  );
+
+  const handleBuyOrEquipWeapon = useCallback(
+    (weaponId: WeaponId | null) => {
+      const wasOwned =
+        weaponId === null ||
+        (stateRef.current.ownedWeapons || ['compact_9mm']).includes(weaponId);
+      const res = buyOrEquipWeapon(stateRef.current, weaponId);
+      if (res.ok) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        engineRef.current?.updatePlayerAppearance(res.state.appearance, res.state.equippedWeaponId);
+        if (wasOwned) ps1Audio.playClick();
+        else ps1Audio.playLtcConfirm();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handleBuyMedkit = useCallback(() => {
+    const res = buyMedkitHeal(stateRef.current);
+    if (res.ok) {
+      stateRef.current = res.state;
+      setGameState(res.state);
+      ps1Audio.playLtcConfirm();
+    } else {
+      ps1Audio.playError();
+    }
+    showToast(res.message);
+  }, [showToast]);
+
+  const handleDismissIntro = useCallback(() => {
+    ps1Audio.playClick();
+    setGameState((prev) => dismissStoryIntro(prev));
+  }, []);
+
+  const handleDismissChapter = useCallback(() => {
+    ps1Audio.playClick();
+    setGameState((prev) => dismissUnreadChapter(prev));
+  }, []);
+
+  const handleDismissClinic = useCallback(() => {
+    ps1Audio.playClick();
+    setGameState((prev) => dismissClinicNotice(prev));
+  }, []);
+
+  const handleOpenStoryIntel = useCallback(() => {
+    ps1Audio.playClick();
+    setGameState((prev) => dismissUnreadChapter(prev));
+    setMapOpen(false);
+    setBagOpen(false);
+    setPcOpen(false);
+    setCommsTab('intel');
+    setPhoneApp('comms');
+    setPhoneOpen(true);
   }, []);
 
   const handleToggleSpeed = () => {
@@ -1190,7 +1368,8 @@ export default function App() {
         ? loaded.venuePos
         : loaded.interiorPos;
     engineRef.current?.setTitleOrbit(false);
-    engineRef.current?.updatePlayerAppearance(loaded.appearance);
+    engineRef.current?.updatePlayerAppearance(loaded.appearance, loaded.equippedWeaponId);
+    engineRef.current?.clearHitmen();
     engineRef.current?.teleportPlayer(
       loaded.activeZone,
       pos.x,
@@ -1272,6 +1451,8 @@ export default function App() {
     ps1Audio.playClick();
     setGameState(fresh);
     engineRef.current?.setTitleOrbit(false);
+    engineRef.current?.updatePlayerAppearance(fresh.appearance, fresh.equippedWeaponId);
+    engineRef.current?.clearHitmen();
     engineRef.current?.teleportPlayer('city', fresh.cityPos.x, fresh.cityPos.z, undefined, fresh.cityY ?? 0.08);
     engineRef.current?.clearInputs();
     setScreen('playing');
@@ -1410,8 +1591,17 @@ export default function App() {
               pointerLocked={pointerLocked}
               onVirtualMove={(vx, vz) => engineRef.current?.setVirtualInput(vx, vz)}
               onTouchSprintChange={(sprinting) => engineRef.current?.setTouchSprint(sprinting)}
+              onFireWeapon={handleFireWeapon}
+              onCycleWeapon={handleCycleWeapon}
               isMobileMode={isMobileMode}
             />
+
+            {(gameState.playerHP ?? 100) <= 35 && (
+              <div
+                aria-hidden="true"
+                className="fixed inset-0 pointer-events-none z-10 shadow-[inset_0_0_95px_rgba(225,29,72,0.45)]"
+              />
+            )}
           </>
         )}
 
@@ -1434,8 +1624,11 @@ export default function App() {
         onGenerateAddress={handleGenerateAddress}
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
+        onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyMedkit={handleBuyMedkit}
         onSellDirect={handleSellDirect}
         initialDistributorId={commsDistId}
+        initialCommsTab={commsTab}
         initialBusinessId={selectedBusinessId}
         onHireEmployee={handleHireEmployee}
         onSwitchSite={handleSwitchSite}
@@ -1471,6 +1664,8 @@ export default function App() {
         onGenerateAddress={handleGenerateAddress}
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
+        onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyMedkit={handleBuyMedkit}
         onSellDirect={handleSellDirect}
         onHireEmployee={handleHireEmployee}
         onSwitchSite={handleSwitchSite}
@@ -1513,6 +1708,7 @@ export default function App() {
           ps1Audio.playClick();
           setProcessingOpen(false);
           setCommsDistId('dist_dante');
+          setCommsTab('distributors');
           setPhoneApp('comms');
           setPhoneOpen(true);
         }}
@@ -1615,6 +1811,16 @@ export default function App() {
           onDeleteSave={handleDeleteSave}
           onExportSave={exportSaveToJson}
           onImportSave={handleImportSave}
+        />
+
+        {/* Story Intro Briefing, Milestone Chapter Banner & Mercy Clinic Extraction */}
+        <StoryModals
+          open={screen === 'playing'}
+          state={gameState}
+          onDismissIntro={handleDismissIntro}
+          onDismissChapter={handleDismissChapter}
+          onOpenIntel={handleOpenStoryIntel}
+          onDismissClinic={handleDismissClinic}
         />
 
         {/* Raid & Arrest Reload Gate */}

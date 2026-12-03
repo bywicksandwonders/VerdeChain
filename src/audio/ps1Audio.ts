@@ -170,6 +170,40 @@ class PS1AudioEngine {
     this.playTone(580, 860, 0.22, 'sawtooth', 0.075, 0.44);
   }
 
+  playAlertPop() {
+    this.playTone(760, 1140, 0.08, 'square', 0.045, 0);
+    this.playTone(1140, 1320, 0.09, 'triangle', 0.045, 0.06);
+  }
+
+  playGunshot(weaponId?: string) {
+    if (weaponId === 'suppressed_spec9') {
+      this.playNoise(0.06, 2200, 0.065, 0, 'bandpass');
+      this.playTone(340, 140, 0.055, 'triangle', 0.05, 0);
+      return;
+    }
+    if (weaponId === 'tactical_45') {
+      this.playNoise(0.11, 880, 0.11, 0, 'lowpass');
+      this.playTone(210, 62, 0.1, 'sawtooth', 0.085, 0);
+      return;
+    }
+    if (weaponId === 'micro_pdw') {
+      this.playNoise(0.065, 1650, 0.085, 0, 'bandpass');
+      this.playTone(280, 110, 0.06, 'sawtooth', 0.065, 0);
+      return;
+    }
+    this.playNoise(0.09, 1280, 0.09, 0, 'bandpass');
+    this.playTone(250, 85, 0.08, 'triangle', 0.07, 0);
+  }
+
+  playHitConfirm() {
+    this.playTone(620, 960, 0.055, 'triangle', 0.05, 0);
+  }
+
+  playHitHurt() {
+    this.playNoise(0.1, 480, 0.09, 0, 'lowpass');
+    this.playTone(140, 58, 0.12, 'sawtooth', 0.08, 0);
+  }
+
   playError() {
     this.playTone(230, 150, 0.11, 'sawtooth', 0.055, 0);
     this.playTone(170, 110, 0.14, 'sawtooth', 0.055, 0.09);

@@ -22,6 +22,7 @@ import {
   SaveSlot,
   SellableProduct,
   StrainId,
+  WeaponId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
 import { CivicCityApp } from './apps/CivicCityApp';
@@ -45,6 +46,8 @@ interface ComputerOSProps {
   onGenerateAddress: () => void;
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
+  onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyMedkit?: () => void;
   onSellDirect: (
     distributorId: string,
     product: SellableProduct,
@@ -91,6 +94,8 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onGenerateAddress,
   onBuySupply,
   onBuyUpgrade,
+  onBuyOrEquipWeapon,
+  onBuyMedkit,
   onSellDirect,
   onHireEmployee,
   onSwitchSite,
@@ -202,6 +207,8 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onBuySupply={onBuySupply}
                     onBuyUpgrade={onBuyUpgrade}
                     onSwitchSite={onSwitchSite}
+                    onBuyOrEquipWeapon={onBuyOrEquipWeapon}
+                    onBuyMedkit={onBuyMedkit}
                   />
                 )}
                 {app === 'comms' && (

@@ -14,16 +14,24 @@ import {
   getHighestUnlockedTierIndex,
   getUnlockedSites,
 } from '../../state/gameReducer';
+import {
+  computeRebuildScore,
+  getCultThreatTier,
+  STORY_CHAPTERS,
+  STORY_DISPATCHES,
+} from '../../data/story';
 import { getDistributorShiftInfo } from '../../state/timeSystem';
 import { GameState, GrowPropertyId, SellableProduct } from '../../types/game';
 import {
   ArrowUpRight,
   Backpack,
+  BookOpen,
   CheckCircle2,
   Clock,
   Coins,
   Lock,
   MessageSquare,
+  ShieldAlert,
   ShoppingBag,
   Users,
 } from 'lucide-react';
@@ -31,6 +39,7 @@ import {
 interface CommsAppProps {
   state: GameState;
   initialDistributorId?: string | null;
+  initialTab?: 'distributors' | 'crew' | 'intel';
   onSellDirect: (
     distributorId: string,
     product: SellableProduct,
@@ -46,6 +55,7 @@ interface CommsAppProps {
 export const CommsApp: React.FC<CommsAppProps> = ({
   state,
   initialDistributorId,
+  initialTab,
   onSellDirect,
   onHireEmployee,
   onSwitchSite,
@@ -53,7 +63,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   onOpenLeases,
   onOpenBag,
 }) => {
-  const [tab, setTab] = useState<'distributors' | 'crew'>('distributors');
+  const [tab, setTab] = useState<'distributors' | 'crew' | 'intel'>(initialTab || 'distributors');
   const [selectedDistId, setSelectedDistId] = useState<string>(
     initialDistributorId || DISTRIBUTORS[0].id
   );
@@ -64,6 +74,12 @@ export const CommsApp: React.FC<CommsAppProps> = ({
       setTab('distributors');
     }
   }, [initialDistributorId]);
+
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab]);
 
   const unlockedSites = getUnlockedSites(state);
   const targetSiteId: GrowPropertyId | null =
@@ -147,6 +163,16 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           >
             <Users className="w-3 h-3 shrink-0" />
             Crew ({siteEmployees.length}/{targetProp ? targetProp.maxEmployees : 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('intel')}
+            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
+              tab === 'intel' ? 'bg-rose-600 text-white' : 'text-slate-400'
+            }`}
+          >
+            <BookOpen className="w-3 h-3 shrink-0" />
+            Story &amp; Cult
           </button>
         </div>
       </div>
@@ -550,6 +576,95 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           })}
         </div>
       )}
+
+      {tab === 'intel' && (() => {
+        const rebuildScore = computeRebuildScore(state);
+        const threat = getCultThreatTier(state);
+        const unlockedChapters = new Set(state.story?.unlockedChapterIds || ['ch_homecoming']);
+        const unlockedDispatches = new Set(state.story?.unlockedDispatchIds || ['disp_tasha_welcome']);
+        const dispatchesList = STORY_DISPATCHES.filter((d) => unlockedDispatches.has(d.id)).reverse();
+        const chaptersList = STORY_CHAPTERS.filter((c) => unlockedChapters.has(c.id)).reverse();
+
+        return (
+          <div className="flex-1 overflow-y-auto os-scroll p-3 space-y-3">
+            <div className="p-3 rounded border border-slate-800 bg-[#151a24] grid grid-cols-3 gap-2 text-center font-mono tabular-nums">
+              <div className="p-2 rounded bg-[#10141c] border border-slate-800/80">
+                <div className="text-[10px] text-slate-400">Rebuild Score</div>
+                <div className="text-sm font-bold text-emerald-400">{rebuildScore}</div>
+              </div>
+              <div className="p-2 rounded bg-[#10141c] border border-slate-800/80">
+                <div className="text-[10px] text-slate-400">Cult Threat</div>
+                <div className="text-xs font-semibold text-rose-400 truncate mt-0.5">
+                  {threat.label}
+                </div>
+              </div>
+              <div className="p-2 rounded bg-[#10141c] border border-slate-800/80">
+                <div className="text-[10px] text-slate-400">Hitmen Dropped</div>
+                <div className="text-sm font-bold text-amber-300">
+                  {state.story?.hitmenDefeated ?? 0}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>Encrypted Dispatches &amp; Intercepts ({dispatchesList.length}/{STORY_DISPATCHES.length})</span>
+              </div>
+              {dispatchesList.map((d) => {
+                const tagStyle =
+                  d.tag === 'Cult Intercept'
+                    ? 'border-rose-700/70 bg-rose-950/60 text-rose-300'
+                    : d.tag === 'Hometown Ally'
+                    ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+                    : 'border-amber-700/70 bg-amber-950/60 text-amber-300';
+                return (
+                  <div
+                    key={d.id}
+                    className="p-3 rounded border border-slate-800 bg-[#171c26] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-mono text-slate-300 truncate">{d.sender}</span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${tagStyle}`}>
+                        {d.tag}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-white">{d.title}</div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">{d.body}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Rebuilding Chapters ({chaptersList.length}/{STORY_CHAPTERS.length})</span>
+              </div>
+              {chaptersList.map((ch) => (
+                <div
+                  key={ch.id}
+                  className="p-3 rounded border border-slate-800 bg-[#151a24] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-emerald-300">
+                      {ch.roman}: {ch.title}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Score {ch.minRebuildScore}+
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-200 font-medium">{ch.subtitle}</div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">{ch.summary}</p>
+                  <div className="px-2 py-1 rounded border border-rose-900/50 bg-rose-950/25 text-[10px] text-rose-200">
+                    {ch.cultNote}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

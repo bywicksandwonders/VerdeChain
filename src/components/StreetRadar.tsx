@@ -20,6 +20,7 @@ import {
 import { getVenueById } from '../data/venues';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
+import { PotLeafGlyph } from './PotLeafIcon';
 
 interface StreetRadarProps {
   state: GameState;
@@ -255,59 +256,51 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Distinctive Diamond Grow Op Markers (Street, Subway, Stacked 2F/3F) */}
+            {/* Distinctive Pot Leaf Grow Op Markers */}
             {GROW_PROPERTY_ORDER.map((pid) => {
               const portal = FACILITY_PORTALS[pid];
               const unlocked = Boolean(state.sites?.[pid]?.unlocked);
               const isFocused = pid === focusedSiteId;
               const gx = toX(portal.x);
               const gy = toY(portal.z);
-              const glyph =
-                portal.kind === 'subway'
-                  ? 'S'
-                  : portal.kind === 'stacked_2f'
-                  ? '2F'
-                  : portal.kind === 'stacked_3f'
-                  ? '3F'
-                  : 'G';
               return (
                 <g key={pid}>
-                  <rect
-                    x={gx - 3.6}
-                    y={gy - 3.6}
-                    width={7.2}
-                    height={7.2}
-                    rx={1.1}
-                    transform={`rotate(45 ${gx} ${gy})`}
+                  <circle
+                    cx={gx}
+                    cy={gy}
+                    r={4.8}
                     fill={
                       unlocked
-                        ? '#16a34a'
+                        ? '#064e3b'
                         : portal.kind === 'subway'
-                        ? '#164e63'
-                        : '#334155'
+                        ? '#0c4a6e'
+                        : '#1e293b'
                     }
                     stroke={
                       isFocused
                         ? '#ffffff'
                         : unlocked
-                        ? '#86efac'
+                        ? '#4ade80'
                         : portal.kind === 'subway'
                         ? '#38bdf8'
                         : '#f59e0b'
                     }
-                    strokeWidth={isFocused ? 1.3 : 0.85}
+                    strokeWidth={isFocused ? 1.25 : 0.85}
                   />
-                  <text
+                  <PotLeafGlyph
                     x={gx}
-                    y={gy + 1.8}
-                    textAnchor="middle"
-                    fill="#ffffff"
-                    fontSize={glyph.length > 1 ? '3.8' : '4.5'}
-                    fontFamily="monospace"
-                    fontWeight="900"
-                  >
-                    {glyph}
-                  </text>
+                    y={gy + 0.3}
+                    scale={0.39}
+                    fill={
+                      unlocked
+                        ? '#4ade80'
+                        : portal.kind === 'subway'
+                        ? '#7dd3fc'
+                        : '#fbbf24'
+                    }
+                    stroke="#052e16"
+                    strokeWidth={0.9}
+                  />
                 </g>
               );
             })}
@@ -334,24 +327,26 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               </g>
             )}
 
-            {/* Police Patrols */}
+            {/* Police Patrols (Fixed Proximity Radius + Overhead Alert !) */}
             {radar.cops.map((c, idx) => {
               const cx = toX(c.x);
               const cy = toY(c.z);
-              const fx = Math.sin(c.yaw) * 9;
-              const fz = Math.cos(c.yaw) * 9;
+              const radiusPx = (5.2 / worldW) * wPx;
               const isBribed =
                 c.bribed || (state.copBribes?.[c.id] ?? 0) > curDayFloat + 0.05;
+              const isAlerted = !isBribed && Boolean(c.alerted);
               return (
                 <g key={c.id || idx}>
-                  <line
-                    x1={cx}
-                    y1={cy}
-                    x2={cx + fx}
-                    y2={cy + fz}
-                    stroke={isBribed ? '#38bdf8' : '#facc15'}
-                    strokeWidth={1.8}
-                    strokeOpacity={0.6}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={radiusPx}
+                    fill={isAlerted ? '#ef4444' : isBribed ? '#38bdf8' : '#f59e0b'}
+                    fillOpacity={isAlerted ? 0.14 : 0.05}
+                    stroke={isBribed ? '#38bdf8' : isAlerted ? '#ef4444' : '#fbbf24'}
+                    strokeOpacity={isBribed ? 0.45 : isAlerted ? 0.78 : 0.42}
+                    strokeWidth={isAlerted ? 1 : 0.75}
+                    strokeDasharray={isBribed ? '2 2' : undefined}
                   />
                   <circle
                     cx={cx}
@@ -361,11 +356,40 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                     stroke="#eff6ff"
                     strokeWidth={0.7}
                   />
+                  {isAlerted && (
+                    <text
+                      x={cx}
+                      y={cy - 4.2}
+                      textAnchor="middle"
+                      fill="#f87171"
+                      fontSize="7"
+                      fontFamily="monospace"
+                      fontWeight="900"
+                    >
+                      !
+                    </text>
+                  )}
                 </g>
               );
             })}
 
-            {/* Unmistakable Cyan Player Beacon + FOV Wedge */}
+            {/* Active Hollow Veil Cult Hitmen */}
+            {(radar.hitmen || []).map((h) => {
+              const hx = toX(h.x);
+              const hy = toY(h.z);
+              return (
+                <g key={h.id}>
+                  <polygon
+                    points={`${hx},${hy - 3.6} ${hx + 3.6},${hy} ${hx},${hy + 3.6} ${hx - 3.6},${hy}`}
+                    fill="#e11d48"
+                    stroke="#ffe4e6"
+                    strokeWidth={0.8}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Vibrant Purple Player Beacon + FOV Wedge */}
             {(() => {
               const deg = (radar.playerYaw * 180) / Math.PI;
               return (
@@ -373,22 +397,22 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                   <circle
                     cx={px}
                     cy={py}
-                    r={6.2}
-                    fill="#22d3ee"
-                    fillOpacity={0.18}
-                    stroke="#22d3ee"
-                    strokeWidth={1}
+                    r={6.4}
+                    fill="#a855f7"
+                    fillOpacity={0.22}
+                    stroke="#c084fc"
+                    strokeWidth={1.1}
                   />
                   <g transform={`translate(${px}, ${py}) rotate(${-deg})`}>
                     <path
                       d="M 0 0 L -8.5 16 A 18 18 0 0 0 8.5 16 Z"
-                      fill="#22d3ee"
+                      fill="#c084fc"
                       fillOpacity={0.28}
                     />
                     <polygon
                       points="0,5.2 -3.6,-3.6 0,-1.4 3.6,-3.6"
-                      fill="#22d3ee"
-                      stroke="#ffffff"
+                      fill="#a855f7"
+                      stroke="#f3e8ff"
                       strokeWidth={1}
                       strokeLinejoin="round"
                     />

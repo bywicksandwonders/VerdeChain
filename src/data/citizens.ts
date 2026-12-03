@@ -47,17 +47,21 @@ export const BUSINESS_DOOR_NODES: Record<CityBusinessId, string> = {
 //  - West Ave (-14) crossings: z = -19.5, z = -5.6, z = 5.6, z = 19.6
 //  - East Ave (+14) crossings: z = -19.5, z = -5.6, z = 5.6, z = 19.6
 const RAW_SIDEWALK_NODES: Record<string, { x: number; z: number; neighbors: string[] }> = {
-  // SW Block (x < -17.5, z > 4)
+  // SW Block (x < -17.5, z > 4) — routed clear of subway_west (-34.8, 19.6) & greenwayPark (-25.0, 22.8)
   sw_laundry: { x: -39.4, z: 5.8, neighbors: ['sw_bodega', 'sw_corner_w'] },
-  sw_corner_w: { x: -39.2, z: 15.2, neighbors: ['sw_laundry', 'sw_westgate'] },
+  sw_corner_w: { x: -39.2, z: 15.0, neighbors: ['sw_laundry', 'sw_westgate', 'sw_park_n'] },
   sw_bodega: { x: -31.8, z: 5.8, neighbors: ['sw_laundry', 'sw_oak', 'nw_lounge_x'] },
   sw_oak: { x: -24.5, z: 5.8, neighbors: ['sw_bodega', 'sw_corner_ne'] },
   sw_corner_ne: { x: -18.5, z: 5.8, neighbors: ['sw_oak', 'nw_corner_se', 'cs_corner_nw', 'sw_east_walk'] },
-  sw_east_walk: { x: -18.5, z: 15.5, neighbors: ['sw_corner_ne', 'sw_park_e'] },
-  sw_park_e: { x: -18.5, z: 22.8, neighbors: ['sw_east_walk', 'sw_westgate_mid'] },
-  sw_westgate: { x: -39.2, z: 22.8, neighbors: ['sw_corner_w', 'sw_riverview', 'sw_westgate_mid'] },
-  sw_westgate_mid: { x: -31.2, z: 15.6, neighbors: ['sw_westgate', 'sw_park_e'] },
-  sw_riverview: { x: -34.5, z: 24.7, neighbors: ['sw_westgate', 'sw_park_e'] },
+  sw_east_walk: { x: -18.5, z: 15.0, neighbors: ['sw_corner_ne', 'sw_park_n', 'sw_park_e'] },
+  sw_park_n: { x: -28.0, z: 15.0, neighbors: ['sw_corner_w', 'sw_east_walk'] },
+  sw_park_e: { x: -18.5, z: 22.8, neighbors: ['sw_east_walk', 'sw_park_se'] },
+  sw_park_se: { x: -18.5, z: 27.6, neighbors: ['sw_park_e', 'sw_park_s'] },
+  sw_park_s: { x: -30.8, z: 27.6, neighbors: ['sw_park_se', 'sw_riverview_e'] },
+  sw_westgate: { x: -39.2, z: 22.8, neighbors: ['sw_corner_w', 'sw_riverview_w'] },
+  sw_riverview_w: { x: -39.2, z: 24.8, neighbors: ['sw_westgate', 'sw_riverview'] },
+  sw_riverview: { x: -34.5, z: 24.8, neighbors: ['sw_riverview_w', 'sw_riverview_e'] },
+  sw_riverview_e: { x: -30.8, z: 24.8, neighbors: ['sw_riverview', 'sw_park_s'] },
 
   // NW Block (x < -17.5, z < -4)
   nw_press: { x: -39.3, z: -5.8, neighbors: ['nw_lounge', 'nw_alley_w'] },

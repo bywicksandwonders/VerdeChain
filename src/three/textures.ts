@@ -117,6 +117,10 @@ export interface PS1TexturePack {
   slumTin: THREE.CanvasTexture;
   tinNormal: THREE.CanvasTexture;
   slumPlywood: THREE.CanvasTexture;
+  slumGraffitiBrick: THREE.CanvasTexture;
+  slumGraffitiTin: THREE.CanvasTexture;
+  slumGraffitiConcrete: THREE.CanvasTexture;
+  windowPaneBroken: THREE.CanvasTexture;
   civicLimestone: THREE.CanvasTexture;
   courtSurface: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
@@ -690,7 +694,151 @@ export function createPS1TexturePack(): PS1TexturePack {
       ctx.fillStyle = '#3d2814';
       ctx.fillRect(0, y + 20, s, 2);
     }
+    ctx.fillStyle = 'rgba(20, 14, 8, 0.35)';
+    for (let i = 0; i < 6; i++) {
+      ctx.fillRect((i * 23) % s, (i * 19) % s, 4, 4);
+    }
   });
+
+  // Helper to paint gritty grime streaks + authentic street tags onto Lv.0 neglected walls
+  const paintDecayAndGraffiti = (ctx: CanvasRenderingContext2D, s: number, tagSeed: number) => {
+    // Water-damage drips & soot stains
+    for (let i = 0; i < 14; i++) {
+      const gx = Math.floor(hash2D(i + tagSeed, 41) * s);
+      const gw = 4 + Math.floor(hash2D(i + tagSeed, 43) * 14);
+      const gh = 28 + Math.floor(hash2D(i + tagSeed, 47) * 90);
+      const gGrad = ctx.createLinearGradient(0, 0, 0, gh);
+      gGrad.addColorStop(0, 'rgba(12, 12, 14, 0.36)');
+      gGrad.addColorStop(1, 'rgba(12, 12, 14, 0)');
+      ctx.fillStyle = gGrad;
+      ctx.fillRect(gx, 0, gw, gh);
+    }
+    // Lower damp moss / street splash
+    const bottomWash = ctx.createLinearGradient(0, s * 0.62, 0, s);
+    bottomWash.addColorStop(0, 'rgba(18, 22, 16, 0)');
+    bottomWash.addColorStop(1, 'rgba(18, 20, 16, 0.44)');
+    ctx.fillStyle = bottomWash;
+    ctx.fillRect(0, s * 0.62, s, s * 0.38);
+
+    // Cracks
+    ctx.strokeStyle = 'rgba(15, 15, 18, 0.58)';
+    ctx.lineWidth = 2;
+    for (let c = 0; c < 4; c++) {
+      let cx = 24 + Math.floor(hash2D(c + tagSeed, 83) * (s - 48));
+      let cy = 24 + Math.floor(hash2D(c + tagSeed, 89) * (s - 64));
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let seg = 0; seg < 4; seg++) {
+        cx += (hash2D(c * 7 + seg, tagSeed) - 0.5) * 28;
+        cy += 12 + hash2D(c * 11 + seg, tagSeed) * 16;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+
+    // Spray-paint graffiti scrawls & drips (kept mid-wall so repeats read naturally)
+    const sprayPalettes = [
+      ['#e11d48', '#fb7185'],
+      ['#22d3ee', '#0284c7'],
+      ['#a3e635', '#4d7c0f'],
+      ['#f97316', '#facc15'],
+    ];
+    const [colA, colB] = sprayPalettes[tagSeed % sprayPalettes.length];
+    ctx.save();
+    ctx.translate(s * 0.52, s * 0.54);
+    ctx.rotate(((tagSeed % 3) - 1) * 0.08);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(-64, 14);
+    ctx.bezierCurveTo(-36, -24, -12, 24, 14, -14);
+    ctx.bezierCurveTo(32, -28, 44, 18, 66, -6);
+    ctx.stroke();
+
+    ctx.strokeStyle = colA;
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.strokeStyle = colB;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Paint drips from tag
+    ctx.fillStyle = colA;
+    for (let d = -50; d <= 52; d += 26) {
+      const dh = 10 + ((Math.abs(d) + tagSeed * 7) % 18);
+      ctx.fillRect(d, 8, 2.5, dh);
+    }
+    ctx.restore();
+  };
+
+  const slumGraffitiBrick = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#73655d';
+    ctx.fillRect(0, 0, s, s);
+    const rowH = 16;
+    const colW = 32;
+    const rows = s / rowH;
+    const cols = s / colW;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (colW / 2);
+      for (let c = -1; c <= cols; c++) {
+        const bx = c * colW + off;
+        const by = r * rowH;
+        const n = Math.round((hash2D(((c + cols) % cols) + 140, r + 140) - 0.5) * 42);
+        const v = 166 + n;
+        ctx.fillStyle = `rgb(${v}, ${v - 14}, ${v - 22})`;
+        ctx.fillRect(bx + 1, by + 1, colW - 2, rowH - 3);
+      }
+      ctx.fillStyle = '#473e38';
+      ctx.fillRect(0, r * rowH + rowH - 2, s, 2);
+    }
+    paintDecayAndGraffiti(ctx, s, 1);
+  });
+  slumGraffitiBrick.repeat.set(2, 2);
+
+  const slumGraffitiTin = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#5c626c';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 12) {
+      ctx.fillStyle = '#7b838f';
+      ctx.fillRect(x, 0, 5, s);
+      ctx.fillStyle = '#4f5661';
+      ctx.fillRect(x + 5, 0, 5, s);
+      ctx.fillStyle = '#333840';
+      ctx.fillRect(x + 10, 0, 2, s);
+    }
+    // Heavy rust splotches
+    for (let i = 0; i < 9; i++) {
+      const rx = hash2D(i, 501) * s;
+      const ry = hash2D(i, 509) * s;
+      const rw = 18 + hash2D(i, 521) * 34;
+      const rh = 12 + hash2D(i, 541) * 28;
+      ctx.fillStyle = 'rgba(124, 58, 24, 0.34)';
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+    paintDecayAndGraffiti(ctx, s, 2);
+  });
+  slumGraffitiTin.repeat.set(2, 2);
+
+  const slumGraffitiConcrete = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#8b939e';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 32) {
+      ctx.fillStyle = '#aeb6c2';
+      ctx.fillRect(x, 0, 22, s);
+      ctx.fillStyle = '#7e8794';
+      ctx.fillRect(x + 22, 0, 7, s);
+      ctx.fillStyle = '#525a66';
+      ctx.fillRect(x + 29, 0, 3, s);
+    }
+    for (let y = 0; y < s; y += 64) {
+      ctx.fillStyle = '#474f59';
+      ctx.fillRect(0, y, s, 3);
+    }
+    paintDecayAndGraffiti(ctx, s, 3);
+  });
+  slumGraffitiConcrete.repeat.set(2, 2);
 
   // Clean Ashlar Civic Limestone (material-only, no baked windows)
   const civicLimestone = createPs2Canvas(256, (ctx, s) => {
@@ -834,6 +982,48 @@ export function createPS1TexturePack(): PS1TexturePack {
     { clamp: true }
   );
 
+  // Cracked, soot-darkened glass for unrenovated Lv.0 buildings
+  const windowPaneBroken = createPs2Canvas(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = '#090d14';
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.5)';
+      ctx.fillRect(6, 6, s - 12, s - 12);
+      // Black hole / missing shard quadrant
+      ctx.fillStyle = '#030508';
+      ctx.beginPath();
+      ctx.moveTo(s * 0.5, s * 0.45);
+      ctx.lineTo(s * 0.88, s * 0.14);
+      ctx.lineTo(s * 0.92, s * 0.65);
+      ctx.lineTo(s * 0.56, s * 0.78);
+      ctx.closePath();
+      ctx.fill();
+      // Jagged glass crack lines
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+      ctx.lineWidth = 2;
+      const center = [s * 0.52, s * 0.46];
+      for (const [ex, ey] of [
+        [10, 12],
+        [s - 10, 16],
+        [18, s - 14],
+        [s - 14, s - 10],
+        [s * 0.5, 8],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(center[0], center[1]);
+        ctx.lineTo((center[0] + ex) * 0.5 + 4, (center[1] + ey) * 0.5 - 3);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+      }
+      // Damaged sash bar
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(s / 2 - 3, 0, 6, s);
+      ctx.fillRect(0, s / 2 - 3, s, 6);
+    },
+    { clamp: true }
+  );
+
   // Real 3D Window Dusk/Night Warm Emissive Map
   const windowPaneGlow = createPs2Canvas(
     128,
@@ -965,6 +1155,10 @@ export function createPS1TexturePack(): PS1TexturePack {
     slumTin,
     tinNormal,
     slumPlywood,
+    slumGraffitiBrick,
+    slumGraffitiTin,
+    slumGraffitiConcrete,
+    windowPaneBroken,
     civicLimestone,
     courtSurface,
     contactShadow,
@@ -1069,6 +1263,10 @@ export function createPS1TexturePack(): PS1TexturePack {
     slumTin,
     tinNormal,
     slumPlywood,
+    slumGraffitiBrick,
+    slumGraffitiTin,
+    slumGraffitiConcrete,
+    windowPaneBroken,
     civicLimestone,
     courtSurface,
     contactShadow,

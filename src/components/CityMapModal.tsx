@@ -9,13 +9,13 @@ import {
   Landmark,
   Map as MapIcon,
   Navigation,
-  Shield,
   Store,
   UserCheck,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { PotLeafGlyph, PotLeafIcon } from './PotLeafIcon';
 import {
   BUILDING_RENOVATIONS,
   CITY_BUSINESSES,
@@ -779,7 +779,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       );
                     })}
 
-                  {/* DISTINCTIVE Grow Op Compound Markers (12 properties: street, subway, stacked) */}
+                  {/* DISTINCTIVE Pot Leaf Grow Op Compound Markers (12 properties: street, subway, stacked) */}
                   {visiblePois
                     .filter((p) => p.category === 'ops')
                     .map((poi) => {
@@ -790,15 +790,17 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       const isSel = selectedKey === poi.key;
                       const unlocked = poi.statusTone === 'emerald';
                       const isFocused = pid === focusedSiteId;
-                      const tierNum = FACILITY_ORDER.indexOf(prop.tierId) + 1;
-                      const glyph =
-                        prop.kind === 'subway'
-                          ? `S${tierNum}`
-                          : prop.kind === 'stacked_2f'
-                          ? '2F'
-                          : prop.kind === 'stacked_3f'
-                          ? '3F'
-                          : `G${tierNum}`;
+                      const tagLabel = isFocused
+                        ? 'ACTIVE'
+                        : unlocked
+                        ? 'OWNED'
+                        : prop.kind === 'subway'
+                        ? 'SUBWAY'
+                        : prop.kind === 'stacked_2f'
+                        ? '2F'
+                        : prop.kind === 'stacked_3f'
+                        ? '3F'
+                        : 'LEASE';
 
                       return (
                         <g
@@ -812,36 +814,30 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         >
                           {/* Active / Selected Outer Compound Halo */}
                           {(isFocused || isSel) && (
-                            <rect
-                              x={px - 12}
-                              y={py - 12}
-                              width={24}
-                              height={24}
-                              rx={3.5}
-                              transform={`rotate(45 ${px} ${py})`}
+                            <circle
+                              cx={px}
+                              cy={py}
+                              r={14}
                               fill="none"
                               stroke={isSel ? '#ffffff' : '#4ade80'}
-                              strokeWidth={1.8}
+                              strokeWidth={2}
                             />
                           )}
-                          {/* Rotated Diamond Compound Badge */}
-                          <rect
-                            x={px - 8.5}
-                            y={py - 8.5}
-                            width={17}
-                            height={17}
-                            rx={2.5}
-                            transform={`rotate(45 ${px} ${py})`}
+                          {/* Distinctive Botanical Medallion + Pot Leaf Glyph */}
+                          <circle
+                            cx={px}
+                            cy={py}
+                            r={10.5}
                             fill={
                               unlocked
-                                ? '#16a34a'
+                                ? '#064e3b'
                                 : prop.kind === 'subway'
                                 ? '#0f2d3d'
                                 : '#1e293b'
                             }
                             stroke={
                               unlocked
-                                ? '#86efac'
+                                ? '#4ade80'
                                 : prop.kind === 'subway'
                                 ? '#38bdf8'
                                 : '#f59e0b'
@@ -849,27 +845,24 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             strokeWidth={1.7}
                             strokeDasharray={unlocked ? undefined : '3 2'}
                           />
-                          <text
+                          <PotLeafGlyph
                             x={px}
-                            y={py + 2.8}
-                            textAnchor="middle"
+                            y={py + 0.5}
+                            scale={0.86}
                             fill={
                               unlocked
-                                ? '#ffffff'
+                                ? '#4ade80'
                                 : prop.kind === 'subway'
                                 ? '#7dd3fc'
                                 : '#fcd34d'
                             }
-                            fontSize="7.4"
-                            fontFamily="monospace"
-                            fontWeight="900"
-                          >
-                            {glyph}
-                          </text>
+                            stroke="#052e16"
+                            strokeWidth={0.85}
+                          />
                           {/* Compact Status Tag */}
                           <rect
                             x={px - 15}
-                            y={py + 11}
+                            y={py + 11.5}
                             width={30}
                             height={9.5}
                             rx={2}
@@ -885,7 +878,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           />
                           <text
                             x={px}
-                            y={py + 17.8}
+                            y={py + 18.2}
                             textAnchor="middle"
                             fill={
                               unlocked
@@ -898,38 +891,32 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             fontFamily="monospace"
                             fontWeight="800"
                           >
-                            {isFocused
-                              ? 'ACTIVE'
-                              : unlocked
-                              ? 'OWNED'
-                              : prop.kind === 'subway'
-                              ? 'SUBWAY'
-                              : prop.kind === 'stacked_2f' || prop.kind === 'stacked_3f'
-                              ? 'STACKED'
-                              : 'LEASE'}
+                            {tagLabel}
                           </text>
                         </g>
                       );
                     })}
 
-                  {/* Police Patrols */}
+                  {/* Police Patrols (Fixed Proximity Radius + Overhead Alert !) */}
                   {radar.cops.map((c) => {
                     const cx = toX(c.x);
                     const cy = toY(c.z);
-                    const fx = Math.sin(c.yaw) * 24;
-                    const fz = Math.cos(c.yaw) * 24;
+                    const radiusPx = (5.2 / worldW) * svgW;
                     const bribedUntil = state.copBribes?.[c.id] ?? 0;
                     const isBribed = c.bribed || bribedUntil > curDayFloat + 0.05;
+                    const isAlerted = !isBribed && Boolean(c.alerted);
                     return (
                       <g key={c.id} pointerEvents="none">
-                        <line
-                          x1={cx}
-                          y1={cy}
-                          x2={cx + fx}
-                          y2={cy + fz}
-                          stroke={isBribed ? '#38bdf8' : '#facc15'}
-                          strokeWidth={4}
-                          strokeOpacity={0.35}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={radiusPx}
+                          fill={isAlerted ? '#ef4444' : isBribed ? '#38bdf8' : '#f59e0b'}
+                          fillOpacity={isAlerted ? 0.14 : 0.06}
+                          stroke={isBribed ? '#38bdf8' : isAlerted ? '#ef4444' : '#facc15'}
+                          strokeOpacity={isBribed ? 0.45 : isAlerted ? 0.8 : 0.35}
+                          strokeWidth={isAlerted ? 1.6 : 1.1}
+                          strokeDasharray={isBribed ? '4 4' : '3 2'}
                         />
                         <circle
                           cx={cx}
@@ -939,11 +926,54 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           stroke="#f8fafc"
                           strokeWidth={1.3}
                         />
+                        {isAlerted && (
+                          <g transform={`translate(${cx}, ${cy - 11})`}>
+                            <circle cx={0} cy={0} r={5.5} fill="#dc2626" stroke="#fee2e2" strokeWidth={1} />
+                            <text
+                              x={0}
+                              y={2.5}
+                              textAnchor="middle"
+                              fill="#ffffff"
+                              fontSize="8"
+                              fontFamily="monospace"
+                              fontWeight="900"
+                            >
+                              !
+                            </text>
+                          </g>
+                        )}
                       </g>
                     );
                   })}
 
-                  {/* HIGH-CONTRAST PLAYER BEACON + FOV CONE + YOU TAG */}
+                  {/* Active Hollow Veil Cult Hitmen */}
+                  {(radar.hitmen || []).map((h) => {
+                    const hx = toX(h.x);
+                    const hy = toY(h.z);
+                    return (
+                      <g key={h.id} pointerEvents="none">
+                        <polygon
+                          points={`${hx},${hy - 7.5} ${hx + 7.5},${hy} ${hx},${hy + 7.5} ${hx - 7.5},${hy}`}
+                          fill="#e11d48"
+                          stroke="#ffe4e6"
+                          strokeWidth={1.4}
+                        />
+                        <text
+                          x={hx}
+                          y={hy + 2.5}
+                          textAnchor="middle"
+                          fill="#ffffff"
+                          fontSize="7"
+                          fontFamily="monospace"
+                          fontWeight="900"
+                        >
+                          !
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* VIBRANT PURPLE PLAYER BEACON + FOV CONE + YOU TAG */}
                   {(() => {
                     const px = toX(playerX);
                     const py = toY(playerZ);
@@ -955,22 +985,22 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           cx={px}
                           cy={py}
                           r={15}
-                          fill="#22d3ee"
-                          fillOpacity={0.14}
-                          stroke="#22d3ee"
-                          strokeWidth={1.8}
+                          fill="#a855f7"
+                          fillOpacity={0.2}
+                          stroke="#c084fc"
+                          strokeWidth={1.9}
                         />
                         {/* Heading Arrow + Cone */}
                         <g transform={`translate(${px}, ${py}) rotate(${-deg})`}>
                           <path
                             d="M 0 0 L -24 44 A 48 48 0 0 0 24 44 Z"
-                            fill="#22d3ee"
-                            fillOpacity={0.22}
+                            fill="#c084fc"
+                            fillOpacity={0.24}
                           />
                           <polygon
                             points="0,12 -8.5,-7 0,-3 8.5,-7"
-                            fill="#22d3ee"
-                            stroke="#ffffff"
+                            fill="#a855f7"
+                            stroke="#f3e8ff"
                             strokeWidth={2}
                             strokeLinejoin="round"
                           />
@@ -982,15 +1012,15 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           width={28}
                           height={11.5}
                           rx={3}
-                          fill="#083344"
-                          stroke="#22d3ee"
+                          fill="#3b0764"
+                          stroke="#c084fc"
                           strokeWidth={1.2}
                         />
                         <text
                           x={px}
                           y={py - 18}
                           textAnchor="middle"
-                          fill="#ecfeff"
+                          fill="#f3e8ff"
                           fontSize="7.5"
                           fontFamily="monospace"
                           fontWeight="900"
@@ -1027,7 +1057,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   <button
                     type="button"
                     onClick={() => centerOnPlayer()}
-                    className="min-h-[44px] min-w-[44px] rounded-lg border border-cyan-600/80 bg-[#0c1b24]/95 hover:bg-cyan-950 text-cyan-300 flex items-center justify-center shadow-lg"
+                    className="min-h-[44px] min-w-[44px] rounded-lg border border-purple-500/80 bg-[#241038]/95 hover:bg-purple-950 text-purple-300 flex items-center justify-center shadow-lg"
                     title="Center on Player"
                     aria-label="Center Map on You"
                   >
@@ -1243,7 +1273,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     const isSel = selectedKey === poi.key;
                     const Icon =
                       poi.category === 'ops'
-                        ? Shield
+                        ? PotLeafIcon
                         : poi.category === 'businesses'
                         ? Store
                         : poi.category === 'civic'
@@ -1297,13 +1327,13 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
                 {/* Compact Legend Footer */}
                 <div className="p-2.5 border-t border-slate-800 bg-[#0d1118] grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-400 shrink-0">
-                  <span className="flex items-center gap-1.5 text-cyan-300">
-                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white inline-block" />
+                  <span className="flex items-center gap-1.5 text-purple-300">
+                    <span className="w-2.5 h-2.5 rounded-full bg-purple-500 border border-purple-100 inline-block" />
                     YOU (Beacon)
                   </span>
                   <span className="flex items-center gap-1.5 text-emerald-300">
-                    <span className="w-2.5 h-2.5 rotate-45 bg-emerald-500 border border-emerald-200 inline-block" />
-                    G / S / 2F–3F Ops
+                    <PotLeafIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    Grow Ops
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
@@ -1311,7 +1341,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
-                    D Buyers / C Civic
+                    D Buyers / ! Hitmen
                   </span>
                 </div>
               </div>
