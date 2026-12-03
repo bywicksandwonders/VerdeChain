@@ -191,6 +191,32 @@ class PS1AudioEngine {
       this.playTone(280, 110, 0.06, 'sawtooth', 0.065, 0);
       return;
     }
+    if (weaponId === 'sawed_trench_12g') {
+      this.playNoise(0.24, 520, 0.16, 0, 'lowpass');
+      this.playNoise(0.14, 1500, 0.1, 0.015, 'bandpass');
+      this.playTone(135, 42, 0.2, 'sawtooth', 0.12, 0);
+      return;
+    }
+    if (weaponId === 'ak_krinkov') {
+      this.playNoise(0.11, 1080, 0.125, 0, 'bandpass');
+      this.playTone(210, 74, 0.095, 'sawtooth', 0.09, 0);
+      return;
+    }
+    if (weaponId === 'm4_carbine') {
+      this.playNoise(0.095, 1420, 0.115, 0, 'bandpass');
+      this.playTone(240, 86, 0.085, 'sawtooth', 0.08, 0);
+      return;
+    }
+    if (weaponId === 'marksman_dmr') {
+      this.playNoise(0.18, 920, 0.14, 0, 'bandpass');
+      this.playTone(190, 52, 0.16, 'sawtooth', 0.11, 0);
+      return;
+    }
+    if (weaponId === 'vulcan_saw') {
+      this.playNoise(0.085, 1180, 0.12, 0, 'bandpass');
+      this.playTone(180, 70, 0.075, 'square', 0.085, 0);
+      return;
+    }
     this.playNoise(0.09, 1280, 0.09, 0, 'bandpass');
     this.playTone(250, 85, 0.08, 'triangle', 0.07, 0);
   }

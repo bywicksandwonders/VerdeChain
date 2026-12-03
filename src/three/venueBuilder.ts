@@ -177,7 +177,7 @@ export function buildVenueInterior(
   frontL.position.set(-hw + segW / 2, wallH / 2, hd);
   const frontR = new THREE.Mesh(new THREE.BoxGeometry(segW, wallH, 0.2), wallMat);
   frontR.position.set(hw - segW / 2, wallH / 2, hd);
-  const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(1.6, wallH - 2.35, 0.2), wallMat);
+  const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(1.5, wallH - 2.35, 0.2), wallMat);
   frontHeader.position.set(0, 2.35 + (wallH - 2.35) / 2, hd);
   rootGroup.add(backWall, leftWall, rightWall, frontL, frontR, frontHeader);
 
@@ -216,29 +216,29 @@ export function buildVenueInterior(
     rootGroup.add(wain, rail, base, crown);
   };
 
-  addWallTrim(0, -hd + 0.12, rw - 0.18, false);
-  addWallTrim(-hw + 0.12, 0, rd - 0.18, true);
-  addWallTrim(hw - 0.12, 0, rd - 0.18, true);
-  addWallTrim(-hw + segW / 2, hd - 0.12, segW - 0.12, false);
-  addWallTrim(hw - segW / 2, hd - 0.12, segW - 0.12, false);
+  addWallTrim(0, -hd + 0.12, rw - 0.32, false);
+  addWallTrim(-hw + 0.12, 0, rd - 0.32, true);
+  addWallTrim(hw - 0.12, 0, rd - 0.32, true);
+  addWallTrim(-hw + segW / 2, hd - 0.12, segW - 0.24, false);
+  addWallTrim(hw - segW / 2, hd - 0.12, segW - 0.24, false);
 
-  // Framed Front Street-Facing Windows flanking the South door
+  // Framed Front Street-Facing Windows flanking the South door (mounted cleanly above chair rail)
   if (segW >= 2.0) {
     const winW = Math.min(2.1, segW - 0.75);
     for (const wx of [-hw + segW / 2, hw - segW / 2]) {
-      const fFrame = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.16, 1.56, 0.08), darkWoodMat);
-      fFrame.position.set(wx, 1.88, hd - 0.13);
-      const fPane = new THREE.Mesh(new THREE.PlaneGeometry(winW, 1.4), frontWindowMat);
+      const fFrame = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.16, 1.48, 0.08), darkWoodMat);
+      fFrame.position.set(wx, 1.94, hd - 0.13);
+      const fPane = new THREE.Mesh(new THREE.PlaneGeometry(winW, 1.32), frontWindowMat);
       fPane.rotation.y = Math.PI;
-      fPane.position.set(wx, 1.88, hd - 0.175);
+      fPane.position.set(wx, 1.94, hd - 0.175);
       const fSill = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.24, 0.07, 0.16), darkWoodMat);
-      fSill.position.set(wx, 1.07, hd - 0.14);
+      fSill.position.set(wx, 1.15, hd - 0.14);
       rootGroup.add(fFrame, fPane, fSill);
     }
   }
 
-  // Framed Interior Signboard on North Wall
-  const signW = Math.min(rw * 0.52, 4.2);
+  // Framed Interior Signboard centered above NW service counter (clear of NE screens/art/crosses)
+  const signW = Math.min(rw * 0.42, 3.5);
   const backSignTex = textures.createSignBoardTexture(
     venue.name,
     `${venue.subtitle} · LV.${level}/3`,
@@ -246,13 +246,13 @@ export function buildVenueInterior(
     '#f8fafc',
     venue.accentColor
   );
-  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.16, 1.14, 0.08), darkWoodMat);
-  signBack.position.set(0, 2.9, -hd + 0.13);
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.16, 0.98, 0.08), darkWoodMat);
+  signBack.position.set(-rw * 0.18, 2.86, -hd + 0.13);
   const backSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(signW, 1.0),
+    new THREE.PlaneGeometry(signW, 0.86),
     new THREE.MeshBasicMaterial({ map: backSignTex })
   );
-  backSign.position.set(0, 2.9, -hd + 0.18);
+  backSign.position.set(-rw * 0.18, 2.86, -hd + 0.18);
   rootGroup.add(signBack, backSign);
 
   // 3. South Exit Doorway (Framed paneled door + push bar + mat + overhead EXIT sign)
@@ -269,11 +269,11 @@ export function buildVenueInterior(
     reach: 2.1,
   } as VenueInteractMeta;
 
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.34, 0.18), trimMat);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.34, 0.22), trimMat);
   doorFrame.position.set(0, 1.17, 0);
-  const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.16, 0.09), darkWoodMat);
+  const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.16, 0.08), darkWoodMat);
   doorPanel.position.set(0, 1.08, 0.02);
-  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.1), frontWindowMat);
+  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.11), frontWindowMat);
   doorGlass.position.set(0, 1.56, 0.02);
   const pushBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.06, 0.07), metalMat);
   pushBar.position.set(0, 1.02, -0.04);

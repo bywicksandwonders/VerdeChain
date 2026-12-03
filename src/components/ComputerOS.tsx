@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   BookOpen,
   Building2,
   Landmark,
@@ -25,6 +26,7 @@ import {
   WeaponId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
+import { CityStatusApp } from './apps/CityStatusApp';
 import { CivicCityApp } from './apps/CivicCityApp';
 import { CommsApp } from './apps/CommsApp';
 import { ElectrumWalletApp } from './apps/ElectrumWalletApp';
@@ -75,6 +77,7 @@ type DesktopApp =
   | 'comms'
   | 'economy'
   | 'civic'
+  | 'city_status'
   | 'rentals'
   | 'guide'
   | 'saves';
@@ -125,6 +128,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
     { id: 'comms', label: 'Network & Crew', icon: MessageSquare },
     { id: 'economy', label: 'ChainFlow & P&L', icon: Network },
     { id: 'civic', label: 'Civic & City', icon: Landmark },
+    { id: 'city_status', label: 'City Status', icon: Activity },
     { id: 'rentals', label: 'Leases', icon: Building2 },
     { id: 'guide', label: 'Field Guide', icon: BookOpen },
     { id: 'saves', label: 'Manual Saves', icon: Save },
@@ -235,6 +239,12 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
                     onOpenEconomy={() => setApp('economy')}
+                  />
+                )}
+                {app === 'city_status' && (
+                  <CityStatusApp
+                    state={state}
+                    onOpenCivic={() => setApp('civic')}
                   />
                 )}
                 {app === 'rentals' && (

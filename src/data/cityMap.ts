@@ -250,7 +250,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     x: -43.6,
     z: 20.8,
     w: 6.4,
-    h: 9.8,
+    h: 18.5,
     d: 7.2,
     color: '#47423e',
     upgradedColor: '#b5846e',
@@ -259,10 +259,30 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'tenement_fire_escape',
     signText: 'WESTGATE ARMS',
-    signSubtext: 'RESIDENTIAL WALKUP #4',
+    signSubtext: 'RESIDENTIAL TOWER #4',
     signBg: '#292524',
     signFg: '#fef3c7',
     signFacing: 'east',
+  },
+  {
+    id: 'b_sw_5',
+    name: 'Canal Horizon Towers',
+    x: -24.2,
+    z: 33.4,
+    w: 6.8,
+    h: 21.5,
+    d: 5.6,
+    color: '#3f444e',
+    upgradedColor: '#a8b9cf',
+    roofColor: '#181c24',
+    accentColor: '#38bdf8',
+    slumStyle: 'concrete',
+    archStyle: 'tenement_fire_escape',
+    signText: 'CANAL NET CAFE',
+    signSubtext: 'HORIZON TOWER RESIDENCES',
+    signBg: '#0c2742',
+    signFg: '#bae6fd',
+    signFacing: 'north',
   },
 
   // ============================================
@@ -334,7 +354,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     x: -42.6,
     z: -19.2,
     w: 6.6,
-    h: 10.6,
+    h: 19.5,
     d: 7.0,
     color: '#3f3f46',
     upgradedColor: '#9fb2c7',
@@ -343,7 +363,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'concrete',
     archStyle: 'tenement_fire_escape',
     signText: 'FOUNDRY LOFTS',
-    signSubtext: 'INDUSTRIAL APTS #9',
+    signSubtext: 'HIGH-RISE APTS #9',
     signBg: '#1e293b',
     signFg: '#e2e8f0',
     signFacing: 'east',
@@ -374,7 +394,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     x: -21.2,
     z: -31.8,
     w: 5.6,
-    h: 10.2,
+    h: 15.0,
     d: 6.4,
     color: '#4b4540',
     upgradedColor: '#bf9b86',
@@ -387,6 +407,26 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signBg: '#172554',
     signFg: '#bae6fd',
     signFacing: 'south',
+  },
+  {
+    id: 'b_nw_7',
+    name: 'Foundry Skyline Lofts',
+    x: -43.2,
+    z: -31.6,
+    w: 6.0,
+    h: 22.5,
+    d: 6.2,
+    color: '#47423e',
+    upgradedColor: '#c7a48e',
+    roofColor: '#1f1a17',
+    accentColor: '#f97316',
+    slumStyle: 'brick',
+    archStyle: 'tenement_fire_escape',
+    signText: 'FOUNDRY HARDWARE',
+    signSubtext: 'SKYLINE TOWER · TOOLS & APTS',
+    signBg: '#431407',
+    signFg: '#fed7aa',
+    signFacing: 'east',
   },
 
   // ============================================
@@ -498,11 +538,11 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   },
   {
     id: 'b_cn_3',
-    name: 'St. Jude Brownstones',
+    name: 'St. Jude Terrace',
     x: -3.6,
     z: -22.4,
     w: 9.2,
-    h: 9.2,
+    h: 15.8,
     d: 6.0,
     color: '#6b483d',
     upgradedColor: '#bf7963',
@@ -511,7 +551,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'brownstone_stoop',
     signText: 'ST. JUDE TERRACE',
-    signSubtext: 'HISTORIC BROWNSTONES',
+    signSubtext: 'MID-RISE BROWNSTONES',
     signBg: '#3b1d14',
     signFg: '#fde68a',
     signFacing: 'west',
@@ -534,7 +574,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signSubtext: 'ROASTERY & COLD BREW',
     signBg: '#451a03',
     signFg: '#fef3c7',
-    signFacing: 'east',
+    signFacing: 'south',
   },
   {
     id: 'b_cn_5',
@@ -542,7 +582,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     x: -0.5,
     z: -32.2,
     w: 9.4,
-    h: 11.4,
+    h: 14.5,
     d: 5.8,
     color: '#3c4858',
     upgradedColor: '#9fb8d4',
@@ -620,6 +660,26 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signFg: '#cbd5e1',
     signFacing: 'west',
   },
+  {
+    id: 'b_ne_4',
+    name: 'Harbor View High-Rise',
+    x: 21.4,
+    z: -31.6,
+    w: 6.0,
+    h: 23.5,
+    d: 6.0,
+    color: '#3a424d',
+    upgradedColor: '#9cb8d4',
+    roofColor: '#171c22',
+    accentColor: '#38bdf8',
+    slumStyle: 'concrete',
+    archStyle: 'tenement_fire_escape',
+    signText: 'HARBOR HIGH-RISE',
+    signSubtext: 'WATERFRONT RESIDENCES',
+    signBg: '#0f172a',
+    signFg: '#bae6fd',
+    signFacing: 'south',
+  },
 
   // ============================================
   // BLOCK 6 — EASTSIDE COMMONS (SE: x 17.5..48, z 4..38)
@@ -683,6 +743,26 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     signBg: '#292524',
     signFg: '#fed7aa',
     signFacing: 'west',
+  },
+  {
+    id: 'b_se_4',
+    name: 'Commons Crest Tower',
+    x: 38.8,
+    z: 33.4,
+    w: 7.2,
+    h: 22.0,
+    d: 5.8,
+    color: '#4b4340',
+    upgradedColor: '#d1b59f',
+    roofColor: '#211c1a',
+    accentColor: '#f43f5e',
+    slumStyle: 'brick',
+    archStyle: 'tenement_fire_escape',
+    signText: 'CRESTVIEW BISTRO',
+    signSubtext: 'COMMONS CREST RESIDENCES',
+    signBg: '#4c0519',
+    signFg: '#fecdd3',
+    signFacing: 'north',
   },
 ];
 
@@ -1142,10 +1222,10 @@ const STREET_PROP_COLLIDERS: AABBBox[] = [
   { minX: 44.7, maxX: 45.7, minZ: 5.1, maxZ: 6.5 },
   { minX: -10.2, maxX: -8.8, minZ: 28.7, maxZ: 29.7 },
   // Sidewalk trees
-  { minX: -26.55, maxX: -25.85, minZ: 4.85, maxZ: 5.55 },
+  { minX: -28.15, maxX: -27.45, minZ: 4.5, maxZ: 5.2 },
   { minX: -1.15, maxX: -0.45, minZ: 4.85, maxZ: 5.55 },
   { minX: 0.45, maxX: 1.15, minZ: -5.55, maxZ: -4.85 },
-  { minX: 27.15, maxX: 27.85, minZ: -5.55, maxZ: -4.85 },
+  { minX: 27.15, maxX: 27.85, minZ: -5.2, maxZ: -4.5 },
   { minX: -17.95, maxX: -17.25, minZ: -24.85, maxZ: -24.15 },
   { minX: 17.25, maxX: 17.95, minZ: 24.15, maxZ: 24.85 },
 ];
@@ -1157,11 +1237,38 @@ const SUBWAY_FULL_PIT_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.map((sub) => ({
   maxZ: sub.z + sub.d / 2 + 0.55,
 }));
 
+export interface ArmsDealerSpot {
+  id: string;
+  dealerName: string;
+  shopName: string;
+  x: number;
+  z: number;
+  interactX: number;
+  interactZ: number;
+  facing: number;
+}
+
+export const ARMS_DEALER_SPOT: ArmsDealerSpot = {
+  id: 'arms_foundry_alley',
+  dealerName: 'Vance "Iron" Krell',
+  shopName: 'Iron & Brass Surplus',
+  x: -32.8,
+  z: -19.8,
+  interactX: -32.8,
+  interactZ: -17.3,
+  facing: 0,
+};
+
+const ARMS_BOOTH_COLLIDERS: AABBBox[] = [
+  { minX: -34.65, maxX: -30.95, minZ: -21.05, maxZ: -18.55 },
+];
+
 const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
   ...CIVIC_LANDMARK_COLLIDERS,
   ...SUBWAY_PARAPET_COLLIDERS,
   ...GREENWAY_FEATURE_COLLIDERS,
   ...STREET_PROP_COLLIDERS,
+  ...ARMS_BOOTH_COLLIDERS,
 ];
 
 export const CITY_COLLIDERS: AABBBox[] = [
@@ -1503,6 +1610,42 @@ export const CITY_BUSINESS_SPOTS: CityBusinessSpot[] = [
     facing: Math.PI,
     accentColor: '#10b981',
   },
+  {
+    businessId: 'biz_cybercafe',
+    x: -24.2,
+    z: 29.65,
+    facadeX: -24.2,
+    facadeZ: 30.6,
+    facing: Math.PI,
+    accentColor: '#38bdf8',
+  },
+  {
+    businessId: 'biz_roastery',
+    x: 5.5,
+    z: -18.45,
+    facadeX: 5.5,
+    facadeZ: -19.4,
+    facing: 0,
+    accentColor: '#d97706',
+  },
+  {
+    businessId: 'biz_hardware',
+    x: -39.25,
+    z: -31.6,
+    facadeX: -40.2,
+    facadeZ: -31.6,
+    facing: Math.PI / 2,
+    accentColor: '#f97316',
+  },
+  {
+    businessId: 'biz_bistro',
+    x: 38.8,
+    z: 29.55,
+    facadeX: 38.8,
+    facadeZ: 30.5,
+    facing: Math.PI,
+    accentColor: '#f43f5e',
+  },
 ];
 
 export const POLICE_PATROLS: PolicePatrolRoute[] = [
@@ -1510,24 +1653,28 @@ export const POLICE_PATROLS: PolicePatrolRoute[] = [
     id: 'cop_west_patrol',
     speed: 2.25,
     waypoints: [
-      { x: -38.0, z: -4.9 },
-      { x: -9.8, z: -4.9 },
-      { x: -9.8, z: 24.8 },
-      { x: -18.2, z: 24.8 },
-      { x: -18.2, z: 4.9 },
-      { x: -38.0, z: 4.9 },
+      { x: -38.0, z: -6.25 },
+      { x: -9.0, z: -6.25 },
+      { x: -9.0, z: 24.8 },
+      { x: -19.65, z: 24.8 },
+      { x: -19.65, z: 6.25 },
+      { x: -38.0, z: 6.25 },
     ],
   },
   {
     id: 'cop_east_patrol',
     speed: 2.15,
     waypoints: [
-      { x: 9.8, z: -24.8 },
-      { x: 18.2, z: -24.8 },
-      { x: 18.2, z: -4.9 },
-      { x: 38.0, z: -4.9 },
-      { x: 38.0, z: 4.9 },
-      { x: 9.8, z: 4.9 },
+      { x: 9.15, z: -24.8 },
+      { x: 19.6, z: -24.8 },
+      { x: 19.6, z: -15.2 },
+      { x: 18.48, z: -15.2 },
+      { x: 18.48, z: -6.25 },
+      { x: 38.0, z: -6.25 },
+      { x: 38.0, z: 6.25 },
+      { x: 9.0, z: 6.25 },
+      { x: 9.0, z: -18.5 },
+      { x: 9.15, z: -18.5 },
     ],
   },
 ];
@@ -1673,6 +1820,22 @@ export const BUILDING_RENOVATION_SPOTS: BuildingRenovationSpot[] = [
     facadeX: 23.4,
     facadeZ: 7.8,
     facing: Math.PI,
+  },
+  {
+    buildingId: 'b_cn_3',
+    x: -9.15,
+    z: -22.4,
+    facadeX: -8.2,
+    facadeZ: -22.4,
+    facing: -Math.PI / 2,
+  },
+  {
+    buildingId: 'b_ne_4',
+    x: 21.4,
+    z: -27.65,
+    facadeX: 21.4,
+    facadeZ: -28.6,
+    facing: 0,
   },
 ];
 

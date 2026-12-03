@@ -30,6 +30,12 @@ import {
   FACILITY_PORTALS,
 } from '../data/cityMap';
 import {
+  getBusinessUnlockTier,
+  getEffectiveBuildingLevel,
+  GROWTH_TIER_LABELS,
+  isBusinessUnlockedByGrowth,
+} from '../state/cityMetrics';
+import {
   CityBusinessId,
   CityUpgradeId,
   GameState,
@@ -81,8 +87,10 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     };
     const isOwned = st.level > 0;
     const isMax = st.level >= 3;
+    const isUnlocked = isBusinessUnlockedByGrowth(state, businessId);
+    const reqTier = getBusinessUnlockTier(businessId);
     const nextCost = !isOwned ? def.buyCostLTC : isMax ? 0 : def.upgradeCosts[st.level - 1];
-    const canAfford = state.balanceLTC >= nextCost + 0.0004;
+    const canAfford = isUnlocked && state.balanceLTC >= nextCost + 0.0004;
     const curIdx = isOwned ? st.level - 1 : 0;
     const nextIdx = isOwned ? Math.min(2, st.level) : 0;
 
@@ -155,12 +163,26 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             </div>
           )}
 
+          {!isUnlocked && !isOwned && (
+            <div className="px-3 py-2 rounded border border-amber-700/60 bg-amber-950/30 text-[11px] text-amber-200 leading-snug">
+              Locked until <strong className="text-amber-300">Town Growth Tier {reqTier} ({GROWTH_TIER_LABELS[reqTier]})</strong>. Repair civic landmarks or apartment blocks to attract residents and open this storefront.
+            </div>
+          )}
+
           <div className="flex flex-col gap-2">
             {isMax ? (
               <div className="w-full py-2.5 px-4 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                 <Check className="w-4 h-4 shrink-0" />
                 <span>Flagship Level 3 Active</span>
               </div>
+            ) : !isUnlocked && !isOwned ? (
+              <button
+                type="button"
+                disabled
+                className="w-full py-2.5 px-4 rounded bg-slate-800 text-slate-400 text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-2 cursor-not-allowed"
+              >
+                <span>Opens at Town Growth Tier {reqTier}</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -399,6 +421,7 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     if (!def) return null;
 
     const lvl = state.buildingUpgrades?.[buildingId] ?? 0;
+    const effectiveLvl = getEffectiveBuildingLevel(state, buildingId);
     const isMax = lvl >= 3;
     const curIdx = lvl > 0 ? lvl - 1 : 0;
     const nextIdx = lvl > 0 ? Math.min(2, lvl) : 0;
@@ -418,8 +441,12 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
               <Building2 className="w-3.5 h-3.5 shrink-0" />
               <span>{def.subtitle}</span>
               <span className="text-slate-600">·</span>
-              <span className={lvl > 0 ? 'text-emerald-400' : 'text-slate-400'}>
-                {lvl === 0 ? 'Unrenovated Shell' : `Renovated Lv.${lvl}/3`}
+              <span className={effectiveLvl > 0 ? 'text-emerald-400' : 'text-slate-400'}>
+                {effectiveLvl === 0
+                  ? 'Unrenovated Shell'
+                  : effectiveLvl > lvl
+                  ? `Skyline Lv.${effectiveLvl}/3 (Direct Lv.${lvl})`
+                  : `Renovated Lv.${lvl}/3`}
               </span>
             </div>
             <h2 className="text-base font-display font-bold text-slate-100 truncate mt-0.5">
@@ -438,6 +465,13 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
 
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-300 leading-relaxed">{def.description}</p>
+
+          {effectiveLvl > lvl && (
+            <div className="px-3 py-2 rounded border border-sky-800/50 bg-sky-950/25 text-[11px] text-sky-200 leading-snug">
+              Town Growth has automatically expanded this building’s skyline to{' '}
+              <strong className="text-sky-300">Lv.{effectiveLvl}/3</strong>. Direct renovation still adds daily rent income, stealth cover, and local jobs.
+            </div>
+          )}
 
           {linkedProps.length > 0 && (
             <div className="px-3 py-2 rounded border border-emerald-800/50 bg-emerald-950/25 text-[11px] text-emerald-300 flex items-center gap-2">

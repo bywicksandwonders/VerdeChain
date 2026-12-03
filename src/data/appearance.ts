@@ -2,6 +2,7 @@ import {
   CharacterAppearance,
   EyeStyle,
   FacialHairStyle,
+  Gender,
   GlassesStyle,
   HairOrHatStyle,
 } from '../types/game';
@@ -9,6 +10,7 @@ import {
 const APPEARANCE_STORAGE_KEY = 'verdechain_appearance_v1';
 
 export const DEFAULT_APPEARANCE: CharacterAppearance = {
+  gender: 'male',
   skinTone: '#eab68d',
   hairOrHat: 'beanie',
   hairColor: '#0f172a',
@@ -17,6 +19,11 @@ export const DEFAULT_APPEARANCE: CharacterAppearance = {
   glasses: 'none',
   outfitColor: '#10b981',
 };
+
+export const GENDER_OPTIONS: Array<{ id: Gender; label: string }> = [
+  { id: 'male', label: 'Male' },
+  { id: 'female', label: 'Female' },
+];
 
 export const SKIN_TONES: Array<{ label: string; hex: string }> = [
   { label: 'Fair', hex: '#f2c9a5' },
@@ -52,6 +59,33 @@ export const HAIR_OR_HAT_OPTIONS: Array<{ id: HairOrHatStyle; label: string }> =
   { id: 'short_hair', label: 'Tapered Cut' },
   { id: 'afro', label: 'Full Crown' },
   { id: 'buzz', label: 'Close Buzz' },
+  { id: 'long_waves', label: 'Long Waves' },
+  { id: 'ponytail', label: 'High Ponytail' },
+  { id: 'bob_cut', label: 'Sleek Bob' },
+  { id: 'braided_bun', label: 'Braided Bun' },
+];
+
+export const FEMININE_HAIR_STYLES: HairOrHatStyle[] = [
+  'long_waves',
+  'ponytail',
+  'bob_cut',
+  'braided_bun',
+  'afro',
+  'beanie',
+  'cap',
+  'bucket',
+  'short_hair',
+];
+
+export const MASCULINE_HAIR_STYLES: HairOrHatStyle[] = [
+  'beanie',
+  'cap',
+  'bucket',
+  'short_hair',
+  'afro',
+  'buzz',
+  'ponytail',
+  'braided_bun',
 ];
 
 export const EYE_STYLE_OPTIONS: Array<{ id: EyeStyle; label: string }> = [
@@ -78,14 +112,25 @@ export const GLASSES_OPTIONS: Array<{ id: GlassesStyle; label: string }> = [
 export function sanitizeAppearance(
   raw?: Partial<CharacterAppearance> | null
 ): CharacterAppearance {
+  const gender: Gender = raw?.gender === 'female' ? 'female' : 'male';
+  const validHair = new Set(HAIR_OR_HAT_OPTIONS.map((o) => o.id));
+  const hairOrHat =
+    raw?.hairOrHat && validHair.has(raw.hairOrHat)
+      ? raw.hairOrHat
+      : gender === 'female'
+      ? 'long_waves'
+      : DEFAULT_APPEARANCE.hairOrHat;
   return {
+    gender,
     skinTone: raw?.skinTone || DEFAULT_APPEARANCE.skinTone,
-    hairOrHat: raw?.hairOrHat || DEFAULT_APPEARANCE.hairOrHat,
+    hairOrHat,
     hairColor: raw?.hairColor || DEFAULT_APPEARANCE.hairColor,
     eyeStyle: raw?.eyeStyle || DEFAULT_APPEARANCE.eyeStyle,
-    facialHair: raw?.facialHair || DEFAULT_APPEARANCE.facialHair,
+    facialHair:
+      raw?.facialHair || (gender === 'female' ? 'none' : DEFAULT_APPEARANCE.facialHair),
     glasses: raw?.glasses || DEFAULT_APPEARANCE.glasses,
     outfitColor: raw?.outfitColor || DEFAULT_APPEARANCE.outfitColor,
+    accessory: raw?.accessory,
   };
 }
 
@@ -107,14 +152,17 @@ export function saveDefaultAppearance(appearance: CharacterAppearance): void {
   }
 }
 
-export function randomizeAppearance(): CharacterAppearance {
+export function randomizeAppearance(genderOverride?: Gender): CharacterAppearance {
   const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const gender: Gender = genderOverride ?? pick(['male', 'female']);
+  const hairPool = gender === 'female' ? FEMININE_HAIR_STYLES : MASCULINE_HAIR_STYLES;
   return {
+    gender,
     skinTone: pick(SKIN_TONES).hex,
-    hairOrHat: pick(HAIR_OR_HAT_OPTIONS).id,
+    hairOrHat: pick(hairPool),
     hairColor: pick(HAIR_COLORS).hex,
     eyeStyle: pick(EYE_STYLE_OPTIONS).id,
-    facialHair: pick(FACIAL_HAIR_OPTIONS).id,
+    facialHair: gender === 'female' ? 'none' : pick(FACIAL_HAIR_OPTIONS).id,
     glasses: pick(GLASSES_OPTIONS).id,
     outfitColor: pick(OUTFIT_COLORS).hex,
   };

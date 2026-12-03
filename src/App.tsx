@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { MotionConfig } from 'motion/react';
 import { LOFI_TRACKS, lofiRadio } from './audio/lofiRadio';
 import { ps1Audio } from './audio/ps1Audio';
+import { ArmsDealerModal } from './components/ArmsDealerModal';
 import { BagModal } from './components/BagModal';
 import { BuildingModalTarget, BuildingUpgradeModal } from './components/BuildingUpgradeModal';
 import { CityMapModal } from './components/CityMapModal';
@@ -130,6 +131,8 @@ export default function App() {
   const [processingOpen, setProcessingOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
+  const [armsDealerOpen, setArmsDealerOpen] = useState(false);
+  const [mobileAimActive, setMobileAimActive] = useState(false);
   const [bribeCopTargetId, setBribeCopTargetId] = useState<string | null>(null);
   const [buildingModalTarget, setBuildingModalTarget] = useState<BuildingModalTarget | null>(null);
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
@@ -477,6 +480,9 @@ export default function App() {
             kind: 'building',
             id: String(prompt.id),
           });
+        } else if (prompt.type === 'arms_dealer') {
+          ps1Audio.playClick();
+          setArmsDealerOpen(true);
         } else if (prompt.type === 'police_cop') {
           const copId = String(prompt.id);
           const curDayFloat = cur.day + cur.dayProgress / 100;
@@ -712,6 +718,7 @@ export default function App() {
     processingOpen ||
     mapOpen ||
     bagOpen ||
+    armsDealerOpen ||
     bribeCopTargetId !== null ||
     Boolean(buildingModalTarget) ||
     gameState.raid.active ||
@@ -720,9 +727,20 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setTitleOrbit(screen === 'title');
     engineRef.current?.setInputDisabled(overlayBlocksMovement);
+    if (overlayBlocksMovement) {
+      setMobileAimActive(false);
+      engineRef.current?.setMobileAim(false);
+    }
   }, [screen, overlayBlocksMovement]);
 
-  // Pause simulation while on Title, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Bribe/Building modals
+  useEffect(() => {
+    if (!gameState.equippedWeaponId && mobileAimActive) {
+      setMobileAimActive(false);
+    }
+    engineRef.current?.setMobileAim(Boolean(gameState.equippedWeaponId) && mobileAimActive);
+  }, [gameState.equippedWeaponId, mobileAimActive]);
+
+  // Pause simulation while on Title, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Bribe/Building modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -733,6 +751,7 @@ export default function App() {
       processingOpen ||
       mapOpen ||
       bagOpen ||
+      armsDealerOpen ||
       bribeCopTargetId !== null ||
       Boolean(buildingModalTarget)
     ) {
@@ -751,6 +770,7 @@ export default function App() {
     processingOpen,
     mapOpen,
     bagOpen,
+    armsDealerOpen,
     bribeCopTargetId,
     buildingModalTarget,
   ]);
@@ -765,6 +785,8 @@ export default function App() {
       if (e.key === 'Escape') {
         if (bribeCopTargetId !== null) {
           setBribeCopTargetId(null);
+        } else if (armsDealerOpen) {
+          setArmsDealerOpen(false);
         } else if (buildingModalTarget) {
           setBuildingModalTarget(null);
         } else if (bagOpen) {
@@ -789,6 +811,7 @@ export default function App() {
         storyModalBlocking ||
         pcOpen ||
         processingOpen ||
+        armsDealerOpen ||
         bribeCopTargetId !== null ||
         Boolean(buildingModalTarget) ||
         gameState.raid.active ||
@@ -826,13 +849,12 @@ export default function App() {
           const w = getEquippedWeaponDef(next.equippedWeaponId);
           showToast(w ? `Equipped: ${w.name} (${w.damage} DMG)` : 'Weapon holstered');
         }
-      } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4' || e.key === '5') {
-        const targetWeapon: WeaponId | null =
-          e.key === '1'
-            ? null
-            : (WEAPON_ORDER.filter((id) => (stateRef.current.ownedWeapons || []).includes(id))[
-                Number(e.key) - 2
-              ] ?? undefined);
+      } else if (e.key >= '1' && e.key <= '9') {
+        const ownedOrder = WEAPON_ORDER.filter((id) =>
+          (stateRef.current.ownedWeapons || []).includes(id)
+        );
+        const targetWeapon: WeaponId | null | undefined =
+          e.key === '1' ? null : ownedOrder[Number(e.key) - 2];
         if (targetWeapon !== undefined) {
           const res = buyOrEquipWeapon(stateRef.current, targetWeapon);
           if (res.ok) {
@@ -856,6 +878,7 @@ export default function App() {
     processingOpen,
     mapOpen,
     bagOpen,
+    armsDealerOpen,
     bribeCopTargetId,
     buildingModalTarget,
     gameState.raid.active,
@@ -1385,6 +1408,7 @@ export default function App() {
     setProcessingOpen(false);
     setMapOpen(false);
     setBagOpen(false);
+    setArmsDealerOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
@@ -1594,6 +1618,11 @@ export default function App() {
               onFireWeapon={handleFireWeapon}
               onCycleWeapon={handleCycleWeapon}
               onJump={() => engineRef.current?.triggerJump()}
+              mobileAimActive={mobileAimActive}
+              onToggleMobileAim={() => {
+                ps1Audio.playClick();
+                setMobileAimActive((a) => !a);
+              }}
               isMobileMode={isMobileMode}
             />
 
@@ -1776,6 +1805,15 @@ export default function App() {
         onEnterVenue={handleEnterVenueFromModal}
       />
 
+      {/* Old Foundry Alley Heavy Arms Dealer */}
+      <ArmsDealerModal
+        open={screen === 'playing' && armsDealerOpen}
+        onClose={() => setArmsDealerOpen(false)}
+        state={gameState}
+        onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyMedkit={handleBuyMedkit}
+      />
+
         {/* Esc Pause Menu */}
         <PauseModal
           open={screen === 'playing' && pauseOpen}
@@ -1791,6 +1829,7 @@ export default function App() {
             setProcessingOpen(false);
             setMapOpen(false);
             setBagOpen(false);
+            setArmsDealerOpen(false);
             setBribeCopTargetId(null);
             setBuildingModalTarget(null);
             setScreen('title');

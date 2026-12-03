@@ -27,6 +27,7 @@ import {
   GROW_PROPERTY_ORDER,
 } from '../data/catalog';
 import {
+  ARMS_DEALER_SPOT,
   BUILDING_RENOVATION_SPOTS,
   CITY_BOUNDS,
   CITY_BUILDINGS,
@@ -39,6 +40,11 @@ import {
   FACILITY_PORTALS,
 } from '../data/cityMap';
 import { getVenueById } from '../data/venues';
+import {
+  getBusinessUnlockTier,
+  getEffectiveBuildingLevel,
+  isBusinessUnlockedByGrowth,
+} from '../state/cityMetrics';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, GrowPropertyId, MapWaypoint, RadarSnapshot } from '../types/game';
 import { BuildingModalTarget } from './BuildingUpgradeModal';
@@ -213,13 +219,20 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       const def = CITY_BUSINESSES.find((b) => b.id === spot.businessId);
       if (!def) continue;
       const lvl = state.ownedBusinesses?.[spot.businessId]?.level ?? 0;
+      const unlocked = isBusinessUnlockedByGrowth(state, spot.businessId);
+      const reqTier = getBusinessUnlockTier(spot.businessId);
       list.push({
         key: `biz:${spot.businessId}`,
         category: 'businesses',
         title: def.name,
         subtitle: `${def.category} · +${def.dailyNetProfitLTC[Math.max(0, lvl - 1)].toFixed(2)} Ł/d`,
-        status: lvl > 0 ? `Owned Lv.${lvl}/3` : `Buy ${def.buyCostLTC.toFixed(2)} Ł`,
-        statusTone: lvl > 0 ? 'emerald' : 'sky',
+        status:
+          lvl > 0
+            ? `Owned Lv.${lvl}/3`
+            : unlocked
+            ? `Buy ${def.buyCostLTC.toFixed(2)} Ł`
+            : `Unlocks Tier ${reqTier}`,
+        statusTone: lvl > 0 ? 'emerald' : unlocked ? 'sky' : 'slate',
         x: spot.x,
         z: spot.z,
         inspectTarget: { kind: 'business', id: spot.businessId },
@@ -294,6 +307,17 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
         z: spot.z,
       });
     }
+
+    list.push({
+      key: `arms:${ARMS_DEALER_SPOT.id}`,
+      category: 'buyers',
+      title: ARMS_DEALER_SPOT.shopName,
+      subtitle: `${ARMS_DEALER_SPOT.dealerName} · Shotguns, Rifles, DMR & LMG`,
+      status: 'Alley Arms Dealer',
+      statusTone: 'rose',
+      x: ARMS_DEALER_SPOT.interactX,
+      z: ARMS_DEALER_SPOT.interactZ,
+    });
 
     return list;
   }, [state, highestTierIdx, focusedSiteId]);
@@ -654,8 +678,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     const h = (b.d / worldH) * svgH;
                     const biz = CITY_BUSINESSES.find((cb) => cb.buildingId === b.id);
                     const bizLvl = biz ? state.ownedBusinesses?.[biz.id]?.level ?? 0 : 0;
-                    const renoLvl = state.buildingUpgrades?.[b.id] ?? 0;
-                    const upgraded = bizLvl > 0 || renoLvl > 0;
+                    const effectiveRenoLvl = getEffectiveBuildingLevel(state, b.id);
+                    const upgraded = bizLvl > 0 || effectiveRenoLvl > 0;
                     const isSel =
                       (biz && selectedKey === `biz:${biz.id}`) ||
                       selectedKey === `bldg:${b.id}`;
@@ -725,11 +749,16 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       const px = toX(poi.x);
                       const py = toY(poi.z);
                       const isSel = selectedKey === poi.key;
+                      const isArmsDealer = poi.key.startsWith('arms:');
                       const color =
-                        poi.category === 'businesses'
+                        isArmsDealer
+                          ? '#f97316'
+                          : poi.category === 'businesses'
                           ? poi.statusTone === 'emerald'
                             ? '#10b981'
-                            : '#38bdf8'
+                            : poi.statusTone === 'sky'
+                            ? '#38bdf8'
+                            : '#64748b'
                           : poi.category === 'civic'
                           ? poi.statusTone === 'emerald'
                             ? '#2dd4bf'
@@ -753,7 +782,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           <circle
                             cx={px}
                             cy={py}
-                            r={isSel ? 9 : 6.2}
+                            r={isSel ? 9 : isArmsDealer ? 7.2 : 6.2}
                             fill={color}
                             stroke={isSel ? '#ffffff' : '#090d16'}
                             strokeWidth={isSel ? 2.5 : 1.4}
@@ -767,7 +796,9 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             fontFamily="monospace"
                             fontWeight="800"
                           >
-                            {poi.category === 'businesses'
+                            {isArmsDealer
+                              ? 'A'
+                              : poi.category === 'businesses'
                               ? '$'
                               : poi.category === 'civic'
                               ? 'C'
@@ -1341,7 +1372,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   </span>
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
-                    D Buyers / ! Hitmen
+                    D Buyers · A Arms · ! Hitmen
                   </span>
                 </div>
               </div>

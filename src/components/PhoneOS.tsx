@@ -2,6 +2,7 @@ import React from 'react';
 import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Activity,
   Backpack,
   BookOpen,
   Building2,
@@ -28,6 +29,7 @@ import {
   WeaponId,
 } from '../types/game';
 import { ChainFlowEconomyApp } from './apps/ChainFlowEconomyApp';
+import { CityStatusApp } from './apps/CityStatusApp';
 import { CivicCityApp } from './apps/CivicCityApp';
 import { CommsApp } from './apps/CommsApp';
 import { ElectrumWalletApp } from './apps/ElectrumWalletApp';
@@ -118,6 +120,13 @@ const APP_LIST: Array<{
     subtitle: 'Businesses',
     color: 'bg-emerald-700',
     icon: Landmark,
+  },
+  {
+    id: 'city_status',
+    name: 'City Status',
+    subtitle: 'Growth & Mood',
+    color: 'bg-cyan-700',
+    icon: Activity,
   },
   {
     id: 'rentals',
@@ -362,6 +371,12 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
                     onOpenEconomy={() => onSelectApp('economy')}
+                  />
+                )}
+                {activeApp === 'city_status' && (
+                  <CityStatusApp
+                    state={state}
+                    onOpenCivic={() => onSelectApp('civic')}
                   />
                 )}
                 {activeApp === 'rentals' && (

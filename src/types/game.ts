@@ -33,6 +33,7 @@ export type PhoneAppId =
   | 'comms'
   | 'economy'
   | 'civic'
+  | 'city_status'
   | 'rentals'
   | 'guide'
   | 'saves';
@@ -244,7 +245,11 @@ export type CityBusinessId =
   | 'biz_laundromat'
   | 'biz_diner'
   | 'biz_pharmacy'
-  | 'biz_records';
+  | 'biz_records'
+  | 'biz_cybercafe'
+  | 'biz_roastery'
+  | 'biz_hardware'
+  | 'biz_bistro';
 
 export type CityUpgradeId =
   | 'streetlights'
@@ -404,13 +409,19 @@ export interface RaidState {
   heatAtRaid: number;
 }
 
+export type Gender = 'male' | 'female';
+
 export type HairOrHatStyle =
   | 'beanie'
   | 'cap'
   | 'bucket'
   | 'short_hair'
   | 'afro'
-  | 'buzz';
+  | 'buzz'
+  | 'long_waves'
+  | 'ponytail'
+  | 'bob_cut'
+  | 'braided_bun';
 
 export type EyeStyle = 'focused' | 'chill' | 'wide' | 'cyber';
 
@@ -421,6 +432,7 @@ export type GlassesStyle = 'none' | 'aviators' | 'shades' | 'round';
 export type AccessoryStyle = 'none' | 'backpack' | 'satchel' | 'headphones' | 'coffee';
 
 export interface CharacterAppearance {
+  gender?: Gender;
   skinTone: string;
   hairOrHat: HairOrHatStyle;
   hairColor: string;
@@ -474,11 +486,16 @@ export type CitizenHomeId =
   | 'b_sw_4'
   | 'b_nw_4'
   | 'b_cn_3'
-  | 'newApartments';
+  | 'newApartments'
+  | 'b_sw_5'
+  | 'b_nw_7'
+  | 'b_ne_4'
+  | 'b_se_4';
 
 export interface CitizenProfile {
   id: string;
   name: string;
+  gender?: Gender;
   age: number;
   occupation: string;
   homeBuildingId: CitizenHomeId;
@@ -521,12 +538,46 @@ export interface CitizenTransaction {
   playerNetLTC: number;
 }
 
-export type WeaponId = 'compact_9mm' | 'suppressed_spec9' | 'tactical_45' | 'micro_pdw';
+export type WeaponClass = 'pistol' | 'pdw' | 'shotgun' | 'rifle' | 'dmr' | 'lmg';
+
+export type CaliberId =
+  | '9mm'
+  | '45acp'
+  | '57pdw'
+  | '12g'
+  | 'rifle_556'
+  | 'dmr_762'
+  | 'lmg_556';
+
+export interface CaliberDef {
+  id: CaliberId;
+  name: string;
+  shortLabel: string;
+  packSize: number;
+  packCostLTC: number;
+  ammoBoxColor: string;
+  dealerOnly?: boolean;
+  description: string;
+}
+
+export type WeaponId =
+  | 'compact_9mm'
+  | 'suppressed_spec9'
+  | 'tactical_45'
+  | 'micro_pdw'
+  | 'sawed_trench_12g'
+  | 'm4_carbine'
+  | 'ak_krinkov'
+  | 'marksman_dmr'
+  | 'vulcan_saw';
 
 export interface WeaponDef {
   id: WeaponId;
   name: string;
   subtitle: string;
+  weaponClass: WeaponClass;
+  caliberId: CaliberId;
+  dealerOnly?: boolean;
   costLTC: number;
   damage: number;
   cooldownSec: number;
@@ -534,6 +585,29 @@ export interface WeaponDef {
   colorHex: string;
   tracerColor: string;
   description: string;
+}
+
+export interface CityStatusDriver {
+  label: string;
+  delta: number;
+  positive: boolean;
+}
+
+export interface CityStatusMetrics {
+  happinessPct: number;
+  population: number;
+  housingCapacity: number;
+  movedInCount: number;
+  economicValueLTC: number;
+  dailyGDP_LTC: number;
+  growthTier: 0 | 1 | 2 | 3 | 4;
+  growthTierLabel: string;
+  growthPct: number;
+  nextMilestoneLabel: string;
+  autoBuildingBonusLevel: 0 | 1 | 2 | 3;
+  unlockedBusinessCount: number;
+  totalBusinessCount: number;
+  drivers: CityStatusDriver[];
 }
 
 export interface StoryChapterDef {
@@ -596,6 +670,9 @@ export interface GameState {
   outOfCombatSeconds: number;
   equippedWeaponId: WeaponId | null;
   ownedWeapons: WeaponId[];
+  weaponAmmo: Record<CaliberId, number>;
+  policeStanding: number;
+  retainerPaidUntilDay: number;
   story: StoryProgressState;
   selectedTool: GrowTool;
   selectedSeed: StrainId;
@@ -661,6 +738,7 @@ export interface NearbyPrompt {
     | 'city_business'
     | 'civic_lot'
     | 'building_renovation'
+    | 'arms_dealer'
     | 'police_cop';
   id: string | number;
   actionText: string;

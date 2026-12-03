@@ -14,12 +14,12 @@ export const STORY_INTRO = {
       detail: 'Acquire shops, renovate buildings, and restore civic landmarks.',
     },
     {
-      label: 'Stay Armed',
-      detail: 'Scroll wheel draws or holsters your gun; click or tap SHOOT to drop cult hitmen.',
+      label: 'Holster & Ammo Pack',
+      detail: 'Your equipped weapon rides at your right side; keep spare weapons and matching caliber ammo in your Backpack [B] or guns dry-fire!',
     },
     {
-      label: 'Protect Your Bag',
-      detail: 'If HP hits 0, the Clinic saves you—but anything in your Carry Bag is lost.',
+      label: 'Precinct Retainers',
+      detail: 'Keep your Police Retainer current via Phone or patrolling cops so officers actively defend you against Hollow Veil hitmen.',
     },
   ],
 };
@@ -99,7 +99,7 @@ export const STORY_DISPATCHES: StoryDispatchDef[] = [
     sender: 'Dr. Okafor · Community Clinic',
     tag: 'Hometown Ally',
     title: 'Backdoor Trauma Protocol Active',
-    body: 'If those cult shooters ever clip you bad enough to black out, paramedics will haul you straight to our clinic bay—no police paperwork. Just know anything loose in your Carry Bag disappears in the scramble, so stash surpluses in your growhouse Vault.',
+    body: 'If those cult shooters ever clip you bad enough to black out, paramedics will haul you straight to our clinic bay—no police paperwork. Aim high for headshots to drop armored enforcers in a single round, and check your Backpack [B] so you never run dry mid-fight.',
     unlockChapterId: 'ch_spark',
   },
   {
@@ -170,7 +170,7 @@ export function getCultThreatTier(state: GameState): {
       label: 'Watchful (Quiet)',
       squadMax: 1,
       intervalSec: 72,
-      hitmanHP: 55,
+      hitmanHP: 175,
       hitmanDamage: 12,
       bountyLTC: 0.08,
     };
@@ -181,7 +181,7 @@ export function getCultThreatTier(state: GameState): {
       label: 'Scout Teams',
       squadMax: 1,
       intervalSec: 52,
-      hitmanHP: 75,
+      hitmanHP: 225,
       hitmanDamage: 15,
       bountyLTC: 0.14,
     };
@@ -192,7 +192,7 @@ export function getCultThreatTier(state: GameState): {
       label: 'Armed Collectors',
       squadMax: 2,
       intervalSec: 42,
-      hitmanHP: 95,
+      hitmanHP: 285,
       hitmanDamage: 18,
       bountyLTC: 0.22,
     };
@@ -203,7 +203,7 @@ export function getCultThreatTier(state: GameState): {
       label: 'Veil Hit Squads',
       squadMax: 2,
       intervalSec: 34,
-      hitmanHP: 120,
+      hitmanHP: 355,
       hitmanDamage: 22,
       bountyLTC: 0.34,
     };
@@ -213,7 +213,7 @@ export function getCultThreatTier(state: GameState): {
     label: 'Desperate Retaliation',
     squadMax: 3,
     intervalSec: 28,
-    hitmanHP: 145,
+    hitmanHP: 430,
     hitmanDamage: 25,
     bountyLTC: 0.48,
   };

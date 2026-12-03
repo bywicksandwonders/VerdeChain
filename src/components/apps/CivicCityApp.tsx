@@ -24,6 +24,11 @@ import {
 } from 'lucide-react';
 import { BUILDING_RENOVATIONS, CITY_BUSINESSES, CITY_UPGRADES } from '../../data/catalog';
 import { getEffectiveCitizenBudget, RESIDENTIAL_HOME_LABELS } from '../../data/citizens';
+import {
+  getBusinessUnlockTier,
+  GROWTH_TIER_LABELS,
+  isBusinessUnlockedByGrowth,
+} from '../../state/cityMetrics';
 import { getCityCivicModifiers } from '../../state/gameReducer';
 import { CitizenHomeId, CityBusinessId, CityUpgradeId, GameState } from '../../types/game';
 
@@ -125,7 +130,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
             <span className="truncate">Civic & City Hub</span>
           </div>
           <div className="text-[11px] text-slate-400 truncate">
-            {citizens.length} Citizens · 7 Landmarks · 9 Storefronts
+            {citizens.length} Citizens · {CITY_UPGRADES.length} Landmarks · {CITY_BUSINESSES.length} Storefronts
           </div>
         </div>
         <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded flex-wrap">
@@ -295,7 +300,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                   ],
                   [
                     '2. Owned Storefront Spillover',
-                    `+${civic.dailySpilloverLTC.toFixed(2)} LTC/d local wages (${civic.ownedCount}/9 shops)`,
+                    `+${civic.dailySpilloverLTC.toFixed(2)} LTC/d local wages (${civic.ownedCount}/${CITY_BUSINESSES.length} shops)`,
                   ],
                   [
                     '3. Street Buyer Demand Multiplier',
@@ -499,13 +504,15 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
               };
               const isOwned = st.level > 0;
               const isMax = st.level >= 3;
+              const isUnlocked = isBusinessUnlockedByGrowth(state, biz.id);
+              const reqTier = getBusinessUnlockTier(biz.id);
               const isFocused = initialBusinessId === biz.id;
               const nextCost = !isOwned
                 ? biz.buyCostLTC
                 : isMax
                 ? 0
                 : biz.upgradeCosts[st.level - 1];
-              const canAfford = state.balanceLTC >= nextCost + 0.0004;
+              const canAfford = isUnlocked && state.balanceLTC >= nextCost + 0.0004;
               const curIdx = isOwned ? st.level - 1 : 0;
 
               return (
@@ -516,6 +523,8 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                       ? 'border-sky-500/80 bg-[#142030]'
                       : isOwned
                       ? 'border-emerald-700/60 bg-[#121e1b]'
+                      : !isUnlocked
+                      ? 'border-slate-800/80 bg-[#12161f] opacity-85'
                       : 'border-slate-800 bg-[#171c26]'
                   }`}
                 >
@@ -524,7 +533,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                       <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5 truncate">
                         <Store
                           className={`w-3.5 h-3.5 shrink-0 ${
-                            isOwned ? 'text-emerald-400' : 'text-sky-400'
+                            isOwned ? 'text-emerald-400' : isUnlocked ? 'text-sky-400' : 'text-slate-500'
                           }`}
                         />
                         <span className="truncate">{biz.name}</span>
@@ -536,10 +545,10 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                     </div>
                     <span
                       className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${
-                        isOwned ? 'text-emerald-400' : 'text-slate-400'
+                        isOwned ? 'text-emerald-400' : isUnlocked ? 'text-slate-400' : 'text-amber-300/90'
                       }`}
                     >
-                      {isOwned ? `Level ${st.level}/3` : 'For Sale'}
+                      {isOwned ? `Level ${st.level}/3` : isUnlocked ? 'For Sale' : `Tier ${reqTier} Lock`}
                     </span>
                   </div>
 
@@ -591,6 +600,10 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                       <div className="w-full py-1.5 px-3 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                         <Check className="w-3.5 h-3.5 shrink-0" />
                         <span>Flagship Level 3 Active</span>
+                      </div>
+                    ) : !isUnlocked && !isOwned ? (
+                      <div className="w-full py-2 px-3 rounded bg-slate-800/90 border border-slate-700 text-amber-200/90 text-[11px] font-mono text-center">
+                        Unlocks at Town Growth Tier {reqTier} ({GROWTH_TIER_LABELS[reqTier]})
                       </div>
                     ) : (
                       <button
@@ -691,12 +704,10 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                 [
                   ['all', `All (${citizens.length})`],
                   ['outdoors', `Outdoors (${outdoorsCount})`],
-                  ['b_sw_1', RESIDENTIAL_HOME_LABELS.b_sw_1],
-                  ['b_sw_4', RESIDENTIAL_HOME_LABELS.b_sw_4],
-                  ['b_nw_4', RESIDENTIAL_HOME_LABELS.b_nw_4],
-                  ['b_cn_3', RESIDENTIAL_HOME_LABELS.b_cn_3],
-                  ['newApartments', RESIDENTIAL_HOME_LABELS.newApartments],
-                ] as const
+                  ...(Object.keys(RESIDENTIAL_HOME_LABELS) as CitizenHomeId[])
+                    .filter((hid) => citizens.some((c) => c.homeBuildingId === hid))
+                    .map((hid) => [hid, RESIDENTIAL_HOME_LABELS[hid]] as const),
+                ] as Array<readonly [CitizenFilter, string]>
               ).map(([id, label]) => (
                 <button
                   key={id}

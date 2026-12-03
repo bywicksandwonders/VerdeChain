@@ -1,6 +1,7 @@
 import {
   BuildingRenovationDef,
   CityBusinessDef,
+  CityBusinessId,
   CityUpgradeDef,
   DistributorDef,
   DistrictTaskDef,
@@ -995,7 +996,95 @@ export const CITY_BUSINESSES: CityBusinessDef[] = [
     description:
       'Flagship neighborhood bakery generating strong daily LTC cash flow and district-wide civic goodwill.',
   },
+  {
+    id: 'biz_cybercafe',
+    name: 'Canal Net & Cyber Cafe',
+    category: 'Tech & Remote Work',
+    buildingId: 'b_sw_5',
+    buyCostLTC: 4.8,
+    upgradeCosts: [3.2, 5.4],
+    dailyNetProfitLTC: [0.54, 0.92, 1.46],
+    dailyLocalSpilloverLTC: [0.64, 1.05, 1.65],
+    jobsSupported: [4, 7, 11],
+    demandBonus: [0.06, 0.11, 0.17],
+    stealthBonus: [5, 9, 14],
+    baselineLocalRevenueLTC: 1.15,
+    baselineJobs: 4,
+    sector: 'utilities',
+    description:
+      'Opens on the ground floor of Canal Horizon Towers once Town Growth reaches Tier 1. Fiber workstations and crypto-friendly espresso counter.',
+  },
+  {
+    id: 'biz_roastery',
+    name: 'Copper Kettle Roastery',
+    category: 'Specialty Coffee & Pantry',
+    buildingId: 'b_cn_4',
+    buyCostLTC: 5.6,
+    upgradeCosts: [3.8, 6.2],
+    dailyNetProfitLTC: [0.62, 1.04, 1.62],
+    dailyLocalSpilloverLTC: [0.74, 1.2, 1.85],
+    jobsSupported: [5, 8, 12],
+    demandBonus: [0.07, 0.12, 0.19],
+    stealthBonus: [5, 8, 13],
+    baselineLocalRevenueLTC: 1.32,
+    baselineJobs: 5,
+    sector: 'neighborhood',
+    description:
+      'Opens in Civic Square at Town Growth Tier 1 as commuters and brownstone residents fill the district.',
+  },
+  {
+    id: 'biz_hardware',
+    name: 'Foundry Industrial Hardware',
+    category: 'Building & Hydro Supply',
+    buildingId: 'b_nw_7',
+    buyCostLTC: 7.2,
+    upgradeCosts: [4.8, 8.0],
+    dailyNetProfitLTC: [0.78, 1.32, 2.08],
+    dailyLocalSpilloverLTC: [0.92, 1.52, 2.35],
+    jobsSupported: [6, 10, 15],
+    demandBonus: [0.07, 0.12, 0.18],
+    stealthBonus: [7, 12, 18],
+    baselineLocalRevenueLTC: 1.72,
+    baselineJobs: 6,
+    sector: 'freight_hardware',
+    description:
+      'Opens beneath Foundry Skyline Lofts at Town Growth Tier 2, supplying tradespeople, lighting rigs, and home renovations.',
+  },
+  {
+    id: 'biz_bistro',
+    name: 'Crestview Urban Bistro',
+    category: 'Fine Dining & Nightlife',
+    buildingId: 'b_se_4',
+    buyCostLTC: 10.2,
+    upgradeCosts: [6.8, 11.2],
+    dailyNetProfitLTC: [1.12, 1.88, 2.95],
+    dailyLocalSpilloverLTC: [1.28, 2.15, 3.3],
+    jobsSupported: [8, 13, 19],
+    demandBonus: [0.1, 0.16, 0.24],
+    stealthBonus: [8, 13, 19],
+    baselineLocalRevenueLTC: 2.25,
+    baselineJobs: 8,
+    sector: 'street_demand',
+    description:
+      'Opens at the base of Commons Crest Tower at Town Growth Tier 3, attracting high-spending newcomers and boosting city GDP.',
+  },
 ];
+
+export const BUSINESS_UNLOCK_GROWTH_TIER: Record<CityBusinessId, 0 | 1 | 2 | 3> = {
+  biz_bodega: 0,
+  biz_laundromat: 0,
+  biz_auto: 0,
+  biz_diner: 0,
+  biz_lounge: 0,
+  biz_records: 0,
+  biz_courier: 0,
+  biz_pharmacy: 0,
+  biz_bakery: 0,
+  biz_cybercafe: 1,
+  biz_roastery: 1,
+  biz_hardware: 2,
+  biz_bistro: 3,
+};
 
 export const CITY_UPGRADES: CityUpgradeDef[] = [
   {
@@ -1329,6 +1418,28 @@ export const BUILDING_RENOVATIONS: BuildingRenovationDef[] = [
     jobsSupported: [3, 5, 8],
     description:
       'Upgrades the concrete bunker shell with acoustic roof baffles, clean stone facade trim, and commercial cold-chain lighting.',
+  },
+  {
+    buildingId: 'b_cn_3',
+    name: 'St. Jude Terrace Brownstones',
+    subtitle: 'Mid-Rise Apartments · Civic Square',
+    upgradeCosts: [1.35, 2.75, 4.8],
+    dailyRentLTC: [0.19, 0.38, 0.68],
+    stealthBonus: [4, 8, 13],
+    jobsSupported: [3, 5, 8],
+    description:
+      'Restores ornate stoop stonework, expands upper brownstone penthouse tiers, and adds warm rooftop garden lighting.',
+  },
+  {
+    buildingId: 'b_ne_4',
+    name: 'Harbor View High-Rise',
+    subtitle: 'Residential Skyscraper · Harbor District',
+    upgradeCosts: [2.1, 4.2, 7.4],
+    dailyRentLTC: [0.28, 0.58, 1.02],
+    stealthBonus: [5, 10, 16],
+    jobsSupported: [4, 7, 11],
+    description:
+      'Transforms the towering battered harbor concrete slab into a gleaming tiered waterfront apartment tower with sky terraces.',
   },
 ];
 

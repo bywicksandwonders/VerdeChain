@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AccessoryStyle, CharacterAppearance } from '../types/game';
+import { AccessoryStyle, CharacterAppearance, WeaponClass } from '../types/game';
 
 export interface CharacterRigHandles {
   group: THREE.Group;
@@ -8,6 +8,7 @@ export interface CharacterRigHandles {
   leftArm: THREE.Mesh;
   rightArm: THREE.Mesh;
   headGroup: THREE.Group;
+  gunGroup?: THREE.Group;
   dispose: () => void;
 }
 
@@ -19,13 +20,284 @@ export interface CharacterRigOptions {
   bootColor?: string;
   badgeColor?: string;
   weaponColor?: string;
+  weaponClass?: WeaponClass;
   isCultHitman?: boolean;
+  isArmsDealer?: boolean;
 }
 
 function darkenHex(hex: string, factor: number): string {
   const c = new THREE.Color(hex);
   c.multiplyScalar(factor);
   return `#${c.getHexString()}`;
+}
+
+/**
+ * Builds a multi-part 3D firearm oriented in right-hand grip coordinates:
+ * - Barrel points along `-Y` (so when rightArm aims at rotation.x = -1.48, barrel points forward `+Z`)
+ * - Top sights / scope / rail face `+Z` (points up `+Y` when aiming)
+ * - Grip / magazine extend toward `-Z` (points down `-Y` when aiming)
+ */
+export function buildWeaponMeshGroup(
+  weaponClass: WeaponClass,
+  weaponColor: string,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T
+): THREE.Group {
+  const gunGroup = new THREE.Group();
+
+  const frameMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#111827',
+      roughness: 0.42,
+      metalness: 0.72,
+    })
+  );
+  const accentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: weaponColor,
+      roughness: 0.32,
+      metalness: 0.78,
+    })
+  );
+  const steelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#334155',
+      roughness: 0.35,
+      metalness: 0.85,
+    })
+  );
+  const woodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#78350f',
+      roughness: 0.74,
+      metalness: 0.08,
+    })
+  );
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ca8a04',
+      roughness: 0.35,
+      metalness: 0.75,
+    })
+  );
+
+  // Pistol grip centered near hand origin
+  const grip = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.038, 0.055, 0.095)),
+    frameMat
+  );
+  grip.position.set(0, 0.005, -0.025);
+  grip.rotation.x = 0.18;
+  gunGroup.add(grip);
+
+  if (weaponClass === 'pistol') {
+    const lowerFrame = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.042, 0.2, 0.036)),
+      frameMat
+    );
+    lowerFrame.position.set(0, -0.07, 0.022);
+    const slide = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.044, 0.21, 0.042)),
+      accentMat
+    );
+    slide.position.set(0, -0.075, 0.052);
+    const muzzle = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.075, 8)),
+      steelMat
+    );
+    muzzle.position.set(0, -0.21, 0.048);
+    gunGroup.add(lowerFrame, slide, muzzle);
+    return gunGroup;
+  }
+
+  if (weaponClass === 'pdw') {
+    const receiver = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.052, 0.26, 0.068)),
+      accentMat
+    );
+    receiver.position.set(0, -0.09, 0.048);
+    const shroud = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.044, 0.14, 0.05)),
+      frameMat
+    );
+    shroud.position.set(0, -0.27, 0.05);
+    const barrel = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.09, 8)),
+      steelMat
+    );
+    barrel.position.set(0, -0.37, 0.05);
+    const extMag = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.032, 0.048, 0.145)),
+      frameMat
+    );
+    extMag.position.set(0, -0.14, -0.045);
+    extMag.rotation.x = -0.12;
+    const foregrip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.03, 0.032, 0.075)),
+      frameMat
+    );
+    foregrip.position.set(0, -0.25, -0.012);
+    const optic = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.03, 0.06, 0.034)),
+      steelMat
+    );
+    optic.position.set(0, -0.09, 0.095);
+    gunGroup.add(receiver, shroud, barrel, extMag, foregrip, optic);
+    return gunGroup;
+  }
+
+  if (weaponClass === 'shotgun') {
+    const stock = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.046, 0.17, 0.075)),
+      woodMat
+    );
+    stock.position.set(0, 0.11, 0.028);
+    stock.rotation.x = 0.12;
+    const receiver = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.054, 0.22, 0.066)),
+      accentMat
+    );
+    receiver.position.set(0, -0.07, 0.048);
+    const barrel = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.019, 0.019, 0.42, 8)),
+      steelMat
+    );
+    barrel.position.set(0, -0.38, 0.064);
+    const magTube = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 0.34, 8)),
+      frameMat
+    );
+    magTube.position.set(0, -0.34, 0.032);
+    const pump = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.052, 0.16, 0.056)),
+      woodMat
+    );
+    pump.position.set(0, -0.3, 0.025);
+    gunGroup.add(stock, receiver, barrel, magTube, pump);
+    return gunGroup;
+  }
+
+  if (weaponClass === 'rifle') {
+    const stock = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.046, 0.19, 0.078)),
+      frameMat
+    );
+    stock.position.set(0, 0.11, 0.042);
+    const receiver = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.054, 0.26, 0.072)),
+      accentMat
+    );
+    receiver.position.set(0, -0.09, 0.05);
+    const handguard = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.048, 0.22, 0.06)),
+      frameMat
+    );
+    handguard.position.set(0, -0.31, 0.054);
+    const barrel = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.014, 0.016, 0.24, 8)),
+      steelMat
+    );
+    barrel.position.set(0, -0.5, 0.054);
+    const mag = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.034, 0.058, 0.15)),
+      steelMat
+    );
+    mag.position.set(0, -0.16, -0.048);
+    mag.rotation.x = -0.18;
+    const carryRail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.03, 0.18, 0.036)),
+      frameMat
+    );
+    carryRail.position.set(0, -0.09, 0.102);
+    gunGroup.add(stock, receiver, handguard, barrel, mag, carryRail);
+    return gunGroup;
+  }
+
+  if (weaponClass === 'dmr') {
+    const stock = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.046, 0.21, 0.082)),
+      frameMat
+    );
+    stock.position.set(0, 0.12, 0.042);
+    const receiver = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.054, 0.28, 0.072)),
+      accentMat
+    );
+    receiver.position.set(0, -0.1, 0.05);
+    const shroud = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.046, 0.24, 0.056)),
+      steelMat
+    );
+    shroud.position.set(0, -0.34, 0.054);
+    const longBarrel = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.014, 0.016, 0.34, 8)),
+      frameMat
+    );
+    longBarrel.position.set(0, -0.58, 0.054);
+    const scopeTube = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 8)),
+      frameMat
+    );
+    scopeTube.position.set(0, -0.12, 0.112);
+    const scopeLens = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.045, 8)),
+      accentMat
+    );
+    scopeLens.position.set(0, -0.23, 0.112);
+    const mag = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.034, 0.058, 0.11)),
+      frameMat
+    );
+    mag.position.set(0, -0.16, -0.032);
+    gunGroup.add(stock, receiver, shroud, longBarrel, scopeTube, scopeLens, mag);
+    return gunGroup;
+  }
+
+  // 'lmg' — Heavy belt-fed squad automatic machine gun
+  const stock = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.054, 0.2, 0.088)),
+    frameMat
+  );
+  stock.position.set(0, 0.12, 0.046);
+  const receiver = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.074, 0.3, 0.09)),
+    accentMat
+  );
+  receiver.position.set(0, -0.11, 0.052);
+  const shroud = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.064, 0.26, 0.072)),
+    steelMat
+  );
+  shroud.position.set(0, -0.37, 0.056);
+  const heavyBarrel = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.02, 0.022, 0.32, 8)),
+    frameMat
+  );
+  heavyBarrel.position.set(0, -0.58, 0.058);
+  const ammoBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.115)),
+    brassMat
+  );
+  ammoBox.position.set(0.015, -0.17, -0.042);
+  const feedCover = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.068, 0.16, 0.03)),
+    steelMat
+  );
+  feedCover.position.set(0, -0.09, 0.108);
+  const bipodL = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.13, 6)),
+    frameMat
+  );
+  bipodL.position.set(-0.03, -0.44, -0.01);
+  bipodL.rotation.z = 0.22;
+  const bipodR = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.13, 6)),
+    frameMat
+  );
+  bipodR.position.set(0.03, -0.44, -0.01);
+  bipodR.rotation.z = -0.22;
+  gunGroup.add(stock, receiver, shroud, heavyBarrel, ammoBox, feedCover, bipodL, bipodR);
+  return gunGroup;
 }
 
 export function buildCharacterRig(
@@ -39,7 +311,9 @@ export function buildCharacterRig(
     bootColor = '#0f172a',
     badgeColor,
     weaponColor,
+    weaponClass = 'pistol',
     isCultHitman = false,
+    isArmsDealer = false,
   } = options;
   const activeAccessory: AccessoryStyle =
     options.accessory ?? appearance.accessory ?? (withBackpack ? 'backpack' : 'none');
@@ -190,6 +464,38 @@ export function buildCharacterRig(
   );
   neck.position.set(0, 1.09, 0);
 
+  if (isArmsDealer) {
+    const vestMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#292524',
+        roughness: 0.78,
+        metalness: 0.2,
+        flatShading: true,
+      })
+    );
+    const pouchMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#b45309',
+        roughness: 0.65,
+        metalness: 0.35,
+      })
+    );
+    const vestRig = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.455, 0.36, 0.275)),
+      vestMat
+    );
+    vestRig.position.set(0, 0.81, 0);
+    group.add(vestRig);
+    for (const px of [-0.12, 0.12]) {
+      const pouch = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.095, 0.11, 0.045)),
+        pouchMat
+      );
+      pouch.position.set(px, 0.73, 0.145);
+      group.add(pouch);
+    }
+  }
+
   // Arms + Cuffs + Hands
   const armGeo = trackGeo(new THREE.BoxGeometry(0.125, 0.41, 0.14));
   const cuffGeo = trackGeo(new THREE.BoxGeometry(0.132, 0.05, 0.148));
@@ -213,41 +519,10 @@ export function buildCharacterRig(
   rightHand.position.set(0, -0.25, 0.01);
   rightArm.add(rightCuff, rightHand);
 
+  let gunGroup: THREE.Group | undefined;
   if (weaponColor) {
-    const gunFrameMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#0f172a',
-        roughness: 0.38,
-        metalness: 0.72,
-      })
-    );
-    const gunSlideMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: weaponColor,
-        roughness: 0.3,
-        metalness: 0.8,
-      })
-    );
-    const gunGroup = new THREE.Group();
-    gunGroup.position.set(0, -0.255, 0.055);
-    const grip = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.036, 0.09, 0.052)),
-      gunFrameMat
-    );
-    grip.position.set(0, -0.025, 0.01);
-    grip.rotation.x = 0.2;
-    const slide = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.04, 0.045, 0.175)),
-      gunSlideMat
-    );
-    slide.position.set(0, 0.02, 0.065);
-    const muzzle = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.04, 6)),
-      gunFrameMat
-    );
-    muzzle.rotation.x = Math.PI / 2;
-    muzzle.position.set(0, 0.02, 0.16);
-    gunGroup.add(grip, slide, muzzle);
+    gunGroup = buildWeaponMeshGroup(weaponClass, weaponColor, trackGeo, trackMat);
+    gunGroup.position.set(0, -0.26, 0.035);
     rightArm.add(gunGroup);
   }
 
@@ -733,6 +1008,7 @@ export function buildCharacterRig(
     leftArm,
     rightArm,
     headGroup,
+    gunGroup,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

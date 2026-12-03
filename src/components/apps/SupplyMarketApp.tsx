@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { getGrowPropertyDef, STRAINS, SUPPLY_ITEMS, UPGRADE_CATALOG } from '../../data/catalog';
 import {
+  COURIER_WEAPON_IDS,
   MEDKIT_COST_LTC,
   MEDKIT_HEAL_AMOUNT,
-  WEAPON_ORDER,
   WEAPONS,
 } from '../../data/weapons';
 import { getUnlockedSites } from '../../state/gameReducer';
@@ -303,7 +303,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-slate-300">
-                  Street Defense Sidearms (Scroll / 1-5 to Draw, Click to Fire)
+                  Courier Sidearms (Scroll / 1-9 to Draw, RMB Aim)
                 </div>
                 {state.equippedWeaponId !== null && (
                   <button
@@ -315,7 +315,12 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
                   </button>
                 )}
               </div>
-              {WEAPON_ORDER.map((wid) => {
+              <div className="px-2.5 py-2 rounded border border-amber-700/50 bg-amber-950/20 text-[11px] text-amber-200/90 leading-snug">
+                Looking for heavy 12G Shotguns, AK/M4 Rifles, DMRs, or Squad LMGs? Visit{' '}
+                <strong className="text-amber-300">Vance &ldquo;Iron&rdquo; Krell</strong> at{' '}
+                <strong className="text-white">Iron &amp; Brass Surplus</strong> in the Old Foundry Row Alley.
+              </div>
+              {COURIER_WEAPON_IDS.map((wid) => {
                 const w = WEAPONS[wid];
                 const owned = (state.ownedWeapons || ['compact_9mm']).includes(wid);
                 const equipped = state.equippedWeaponId === wid;

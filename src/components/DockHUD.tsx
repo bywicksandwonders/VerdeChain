@@ -80,6 +80,8 @@ interface DockHUDProps {
   onFireWeapon: () => void;
   onCycleWeapon: (direction: 1 | -1) => void;
   onJump: () => void;
+  mobileAimActive?: boolean;
+  onToggleMobileAim?: () => void;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -123,6 +125,8 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   onFireWeapon,
   onCycleWeapon,
   onJump,
+  mobileAimActive = false,
+  onToggleMobileAim,
 }) => {
   const [heatDetailOpen, setHeatDetailOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
@@ -418,6 +422,9 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             <span className="text-slate-600">·</span>
             <span className="text-amber-300">Scroll</span>
             <span>Arm</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-amber-300">RMB</span>
+            <span>Aim</span>
             <span className="text-slate-600">·</span>
             <span className="text-rose-400">Click</span>
             <span>Fire</span>
@@ -837,6 +844,24 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                 <Repeat className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>{equippedWeapon ? equippedWeapon.name.split(' ')[0] : 'Holster'}</span>
               </button>
+              {equippedWeapon && onToggleMobileAim && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleMobileAim();
+                  }}
+                  className={`min-h-[48px] px-3 py-2 rounded-xl border font-mono font-bold text-xs shadow-xl flex items-center gap-1 whitespace-nowrap transition-colors ${
+                    mobileAimActive
+                      ? 'border-amber-400 bg-amber-600 text-white'
+                      : 'border-slate-700 bg-[#10141c]/95 text-amber-300'
+                  }`}
+                  aria-label="Toggle Weapon Aim"
+                >
+                  <Target className="w-3.5 h-3.5 shrink-0" />
+                  <span>{mobileAimActive ? 'AIMING' : 'AIM'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
