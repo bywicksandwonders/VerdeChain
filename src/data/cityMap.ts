@@ -95,6 +95,10 @@ export interface ElevatedDeckSurface {
   rampEndY?: number;
   minActiveY?: number;
   maxActiveY?: number;
+  /** Guardrail edges that are intentionally open (e.g. facing a building wall or stair throat) */
+  openEdges?: Array<'north' | 'south' | 'east' | 'west'>;
+  /** Optional gap along a rail edge where a stair flight connects */
+  railGaps?: Array<{ edge: 'north' | 'south' | 'east' | 'west'; min: number; max: number }>;
 }
 
 export interface DistributorSpot {
@@ -805,111 +809,172 @@ export const SUBWAY_STATIONS: SubwayStationDef[] = [
 ];
 
 export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
-  // Foundry Stacked Lofts (b_nw_6): East-to-West stair + 2F South balcony
+  // Foundry Stacked Lofts (b_nw_6): East-to-West stair + 2F South balcony flush against wall z=-28.6
   {
     id: 'b_nw_6_stair',
-    minX: -22.2,
-    maxX: -18.0,
-    minZ: -26.85,
-    maxZ: -25.15,
-    y: 0.08,
+    minX: -22.6,
+    maxX: -18.2,
+    minZ: -26.8,
+    maxZ: -25.2,
+    y: 0.09,
     rampAxis: 'x',
-    rampMinCoord: -22.2,
-    rampMaxCoord: -18.0,
+    rampMinCoord: -22.6,
+    rampMaxCoord: -18.2,
     rampStartY: 3.15,
-    rampEndY: 0.08,
-    maxActiveY: 4.2,
+    rampEndY: 0.09,
+    maxActiveY: 4.3,
   },
   {
     id: 'b_nw_6_balcony',
-    minX: -23.8,
-    maxX: -18.5,
+    minX: -24.0,
+    maxX: -18.4,
     minZ: -28.6,
-    maxZ: -26.75,
+    maxZ: -26.8,
     y: 3.15,
     minActiveY: 1.4,
-    maxActiveY: 4.5,
+    maxActiveY: 4.6,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'south', min: -23.4, max: -21.2 }],
   },
 
   // Midtown Business Center (b_cn_5): Ground->2F stair, 2F balcony, 2F->3F stair, 3F terrace
   {
     id: 'b_cn_5_stair_2f',
     minX: -5.1,
-    maxX: -0.5,
-    minZ: -27.55,
-    maxZ: -25.95,
-    y: 0.08,
+    maxX: -0.6,
+    minZ: -27.5,
+    maxZ: -25.9,
+    y: 0.09,
     rampAxis: 'x',
     rampMinCoord: -5.1,
-    rampMaxCoord: -0.5,
-    rampStartY: 0.08,
+    rampMaxCoord: -0.6,
+    rampStartY: 0.09,
     rampEndY: 3.15,
-    maxActiveY: 4.2,
+    maxActiveY: 4.3,
   },
   {
     id: 'b_cn_5_balcony_2f',
     minX: -2.2,
-    maxX: 5.7,
+    maxX: 5.75,
     minZ: -29.3,
-    maxZ: -27.45,
+    maxZ: -27.5,
     y: 3.15,
     minActiveY: 1.4,
     maxActiveY: 4.8,
+    openEdges: ['north'],
+    railGaps: [
+      { edge: 'south', min: -2.0, max: -0.1 },
+      { edge: 'north', min: 4.2, max: 5.75 },
+    ],
   },
   {
     id: 'b_cn_5_stair_3f',
     minX: 4.2,
     maxX: 5.75,
-    minZ: -33.4,
-    maxZ: -28.6,
+    minZ: -33.2,
+    maxZ: -29.1,
     y: 3.15,
     rampAxis: 'z',
-    rampMinCoord: -33.4,
-    rampMaxCoord: -28.6,
+    rampMinCoord: -33.2,
+    rampMaxCoord: -29.1,
     rampStartY: 6.2,
     rampEndY: 3.15,
     minActiveY: 1.6,
-    maxActiveY: 7.5,
+    maxActiveY: 7.6,
   },
   {
     id: 'b_cn_5_terrace_3f',
     minX: 1.4,
     maxX: 5.75,
     minZ: -35.1,
-    maxZ: -32.9,
+    maxZ: -32.6,
     y: 6.2,
     minActiveY: 4.2,
     maxActiveY: 7.8,
+    openEdges: ['west'],
+    railGaps: [{ edge: 'south', min: 4.2, max: 5.75 }],
   },
 
-  // Canal Boiler Works (b_se_3): West alley stair + 2F catwalk
+  // Canal Boiler Works (b_se_3): West alley stair + 2F catwalk flush against wall x=39.4
   {
     id: 'b_se_3_stair',
-    minX: 37.85,
+    minX: 37.75,
     maxX: 39.4,
-    minZ: 7.1,
+    minZ: 7.2,
     maxZ: 11.9,
-    y: 0.08,
+    y: 0.09,
     rampAxis: 'z',
-    rampMinCoord: 7.1,
+    rampMinCoord: 7.2,
     rampMaxCoord: 11.9,
-    rampStartY: 0.08,
+    rampStartY: 0.09,
     rampEndY: 3.15,
-    maxActiveY: 4.2,
+    maxActiveY: 4.3,
   },
   {
     id: 'b_se_3_catwalk',
-    minX: 37.85,
+    minX: 37.75,
     maxX: 39.4,
     minZ: 11.8,
     maxZ: 15.8,
     y: 3.15,
     minActiveY: 1.4,
-    maxActiveY: 4.5,
+    maxActiveY: 4.6,
+    openEdges: ['east', 'north'],
   },
 ];
 
-export function getCityGroundElevation(x: number, z: number, currentY = 0.08): number {
+export const SIDEWALK_BLOCKS: ReadonlyArray<AABBBox> = [
+  { minX: -48.0, maxX: -17.5, minZ: 4.0, maxZ: 38.0 },
+  { minX: -48.0, maxX: -17.5, minZ: -38.0, maxZ: -4.0 },
+  { minX: -10.5, maxX: 10.5, minZ: 4.0, maxZ: 38.0 },
+  { minX: -10.5, maxX: 10.5, minZ: -38.0, maxZ: -4.0 },
+  { minX: 17.5, maxX: 48.0, minZ: -38.0, maxZ: -4.0 },
+  { minX: 17.5, maxX: 48.0, minZ: 4.0, maxZ: 38.0 },
+];
+
+export function isPointOnSidewalk(x: number, z: number): boolean {
+  for (const b of SIDEWALK_BLOCKS) {
+    if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getWalkableCarTopY(x: number, z: number, feetY: number): number | null {
+  if (feetY < 0.45) return null;
+  for (const car of PARKED_CAR_SPECS) {
+    const dx = x - car.x;
+    const dz = z - car.z;
+    const cos = Math.cos(-car.rotY);
+    const sin = Math.sin(-car.rotY);
+    const lx = dx * cos + dz * sin;
+    const lz = -dx * sin + dz * cos;
+    const hw = 0.84;
+    const hl = car.variant === 'van' ? 1.88 : 1.72;
+    if (Math.abs(lx) > hw || Math.abs(lz) > hl) continue;
+
+    let topY = 0.78;
+    if (car.variant === 'van') {
+      topY = lz <= 0.95 ? 1.59 : 0.78;
+    } else if (car.variant === 'pickup') {
+      topY = lz >= -0.25 && lz <= 0.96 ? 1.26 : 0.78;
+    } else {
+      topY = lz >= -0.98 && lz <= 0.78 ? 1.22 : 0.78;
+    }
+    if (feetY >= topY - 0.36) {
+      return topY;
+    }
+  }
+  return null;
+}
+
+export function getCityGroundElevation(
+  x: number,
+  z: number,
+  currentY = 0.09,
+  includeCarTops = false
+): number {
   // 1. Check sunken subway pits & stairways
   for (const sub of SUBWAY_STATIONS) {
     const hw = sub.w / 2;
@@ -922,21 +987,21 @@ export function getCityGroundElevation(x: number, z: number, currentY = 0.08): n
         const stairEndZ = zMin + stairLen;
         if (z <= stairEndZ) {
           const t = Math.max(0, Math.min(1, (z - zMin) / stairLen));
-          return 0.08 + (sub.floorY - 0.08) * t;
+          return 0.09 + (sub.floorY - 0.09) * t;
         }
         return sub.floorY;
       } else {
         const stairStartZ = zMax - stairLen;
         if (z >= stairStartZ) {
           const t = Math.max(0, Math.min(1, (zMax - z) / stairLen));
-          return 0.08 + (sub.floorY - 0.08) * t;
+          return 0.09 + (sub.floorY - 0.09) * t;
         }
         return sub.floorY;
       }
     }
   }
 
-  // 2. Check elevated stacked stair flights & balconies (pick closest reachable surface >= currentY - 2)
+  // 2. Check elevated stacked stair flights & balconies
   let bestDeckY: number | null = null;
   let bestDelta = Infinity;
   for (const deck of ELEVATED_DECK_SURFACES) {
@@ -950,7 +1015,7 @@ export function getCityGroundElevation(x: number, z: number, currentY = 0.08): n
         0,
         Math.min(1, (x - deck.rampMinCoord) / Math.max(0.01, deck.rampMaxCoord - deck.rampMinCoord))
       );
-      surfY = (deck.rampStartY ?? 0.08) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.08)) * t;
+      surfY = (deck.rampStartY ?? 0.09) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.09)) * t;
     } else if (
       deck.rampAxis === 'z' &&
       deck.rampMinCoord !== undefined &&
@@ -960,7 +1025,7 @@ export function getCityGroundElevation(x: number, z: number, currentY = 0.08): n
         0,
         Math.min(1, (z - deck.rampMinCoord) / Math.max(0.01, deck.rampMaxCoord - deck.rampMinCoord))
       );
-      surfY = (deck.rampStartY ?? 0.08) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.08)) * t;
+      surfY = (deck.rampStartY ?? 0.09) + ((deck.rampEndY ?? 3.15) - (deck.rampStartY ?? 0.09)) * t;
     }
 
     const delta = Math.abs(surfY - currentY);
@@ -974,8 +1039,16 @@ export function getCityGroundElevation(x: number, z: number, currentY = 0.08): n
     return bestDeckY;
   }
 
-  // Fallback sidewalk/road ground level
-  return 0.08;
+  // 3. Optional walkable parked vehicle roofs/hoods when airborne above chassis height
+  if (includeCarTops) {
+    const carTop = getWalkableCarTopY(x, z, currentY);
+    if (carTop !== null) {
+      return carTop;
+    }
+  }
+
+  // 4. Sidewalk slab vs asphalt road elevation
+  return isPointOnSidewalk(x, z) ? 0.09 : 0.02;
 }
 
 const SUBWAY_PARAPET_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.flatMap((sub) => {
@@ -1017,7 +1090,7 @@ export interface ParkedCarSpec {
 }
 
 export const PARKED_CAR_SPECS: ParkedCarSpec[] = [
-  { x: -29.5, z: 3.35, rotY: Math.PI / 2, paint: '#b45309', variant: 'sedan' },
+  { x: -34.0, z: 3.35, rotY: Math.PI / 2, paint: '#b45309', variant: 'sedan' },
   { x: 29.5, z: -3.35, rotY: -Math.PI / 2, paint: '#334155', variant: 'van' },
   { x: -17.1, z: 20.5, rotY: 0, paint: '#7f1d1d', variant: 'pickup' },
   { x: 17.1, z: -18.5, rotY: Math.PI, paint: '#1e3a8a', variant: 'sedan' },
@@ -1044,6 +1117,39 @@ export const GREENWAY_FEATURE_COLLIDERS: AABBBox[] = [
   { minX: -26.75, maxX: -23.25, minZ: 21.05, maxZ: 24.55 },
 ];
 
+// Footprint colliders aligned to each civic landmark's main structure so entrance steps/courtyards remain walkable
+const CIVIC_LANDMARK_COLLIDERS: AABBBox[] = [
+  // newApartments towers
+  { minX: -41.0, maxX: -32.0, minZ: 27.1, maxZ: 31.8 },
+  // publicLibrary reading hall (West entrance steps at x=-2.5 stay clear!)
+  { minX: -2.2, maxX: 4.1, minZ: 17.0, maxZ: 22.25 },
+  // publicSchool main hall + STEM wing + portico
+  { minX: -37.25, maxX: -28.05, minZ: -30.25, maxZ: -25.75 },
+  { minX: -35.0, maxX: -32.6, minZ: -25.8, maxZ: -25.0 },
+  // policeStation precinct building (courtyard and doors stay clear!)
+  { minX: 26.65, maxX: 34.95, minZ: -29.05, maxZ: -24.18 },
+  // fireStation hall + hose tower
+  { minX: 21.95, maxX: 29.75, minZ: 21.5, maxZ: 25.75 },
+  // communityHospital main wing
+  { minX: 35.35, maxX: 42.25, minZ: 20.7, maxZ: 25.95 },
+];
+
+const STREET_PROP_COLLIDERS: AABBBox[] = [
+  // Dumpsters (placed neatly in alleys clear of sidewalk walking lanes)
+  { minX: -47.2, maxX: -45.7, minZ: 14.3, maxZ: 15.3 },
+  { minX: -46.4, maxX: -45.2, minZ: -14.9, maxZ: -13.5 },
+  { minX: 28.0, maxX: 29.4, minZ: -13.1, maxZ: -12.1 },
+  { minX: 44.7, maxX: 45.7, minZ: 5.1, maxZ: 6.5 },
+  { minX: -10.2, maxX: -8.8, minZ: 28.7, maxZ: 29.7 },
+  // Sidewalk trees
+  { minX: -26.55, maxX: -25.85, minZ: 4.85, maxZ: 5.55 },
+  { minX: -1.15, maxX: -0.45, minZ: 4.85, maxZ: 5.55 },
+  { minX: 0.45, maxX: 1.15, minZ: -5.55, maxZ: -4.85 },
+  { minX: 27.15, maxX: 27.85, minZ: -5.55, maxZ: -4.85 },
+  { minX: -17.95, maxX: -17.25, minZ: -24.85, maxZ: -24.15 },
+  { minX: 17.25, maxX: 17.95, minZ: 24.15, maxZ: 24.85 },
+];
+
 const SUBWAY_FULL_PIT_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.map((sub) => ({
   minX: sub.x - sub.w / 2 - 0.55,
   maxX: sub.x + sub.w / 2 + 0.55,
@@ -1051,29 +1157,67 @@ const SUBWAY_FULL_PIT_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.map((sub) => ({
   maxZ: sub.z + sub.d / 2 + 0.55,
 }));
 
-export const CITY_COLLIDERS: AABBBox[] = [
-  ...CITY_BUILDINGS.map((b) => ({
-    minX: b.x - b.w / 2 - 0.35,
-    maxX: b.x + b.w / 2 + 0.35,
-    minZ: b.z - b.d / 2 - 0.35,
-    maxZ: b.z + b.d / 2 + 0.35,
-  })),
-  ...CIVIC_SLUM_LOTS.filter((l) => l.hasCollider).map((l) => ({
-    minX: l.x - l.w / 2 + 0.4,
-    maxX: l.x + l.w / 2 - 0.4,
-    minZ: l.z - l.d / 2 + 0.4,
-    maxZ: l.z + l.d / 2 - 0.4,
-  })),
+const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
+  ...CIVIC_LANDMARK_COLLIDERS,
   ...SUBWAY_PARAPET_COLLIDERS,
   ...GREENWAY_FEATURE_COLLIDERS,
+  ...STREET_PROP_COLLIDERS,
+];
+
+export const CITY_COLLIDERS: AABBBox[] = [
+  ...CITY_BUILDINGS.map((b) => ({
+    minX: b.x - b.w / 2 - 0.25,
+    maxX: b.x + b.w / 2 + 0.25,
+    minZ: b.z - b.d / 2 - 0.25,
+    maxZ: b.z + b.d / 2 + 0.25,
+  })),
+  ...BASE_STATIC_CITY_COLLIDERS,
   ...PARKED_CAR_COLLIDERS,
 ];
+
+export const CITY_COLLIDERS_2F: AABBBox[] = [
+  ...CITY_BUILDINGS.map((b) => ({
+    minX: b.x - b.w / 2 - 0.02,
+    maxX: b.x + b.w / 2 + 0.02,
+    minZ: b.z - b.d / 2 - 0.02,
+    maxZ: b.z + b.d / 2 + 0.02,
+  })),
+  ...BASE_STATIC_CITY_COLLIDERS,
+];
+
+export const CITY_COLLIDERS_3F: AABBBox[] = CITY_COLLIDERS_2F.map((box) => {
+  // Replace full b_cn_5 footprint with upper setback tower (x: -5.2..1.4, z: -35.1..-29.3) for 3F rooftop terrace
+  if (
+    Math.abs(box.minX - (-0.5 - 9.4 / 2 - 0.02)) < 0.05 &&
+    Math.abs(box.minZ - (-32.2 - 5.8 / 2 - 0.02)) < 0.05
+  ) {
+    return { minX: -5.22, maxX: 1.42, minZ: -35.12, maxZ: -29.28 };
+  }
+  return box;
+});
+
+export function getActiveCityColliders(feetY: number, includeCars = true): AABBBox[] {
+  if (feetY >= 5.0) return CITY_COLLIDERS_3F;
+  if (feetY >= 1.55) return CITY_COLLIDERS_2F;
+  if (!includeCars) {
+    return [
+      ...CITY_BUILDINGS.map((b) => ({
+        minX: b.x - b.w / 2 - 0.25,
+        maxX: b.x + b.w / 2 + 0.25,
+        minZ: b.z - b.d / 2 - 0.25,
+        maxZ: b.z + b.d / 2 + 0.25,
+      })),
+      ...BASE_STATIC_CITY_COLLIDERS,
+    ];
+  }
+  return CITY_COLLIDERS;
+}
 
 export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
   ...CITY_COLLIDERS,
   ...SUBWAY_FULL_PIT_COLLIDERS,
-  // Keep pedestrians on perimeter paths around Greenway Park rather than walking over dumpsters/fountain/gazebo
-  { minX: -29.4, maxX: -20.6, minZ: 19.3, maxZ: 26.3 },
+  // Keep pedestrians on perimeter paths around Greenway Park rather than walking through fountain/trellis/gazebo
+  { minX: -30.5, maxX: -19.5, minZ: 18.4, maxZ: 27.2 },
 ];
 
 export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
@@ -1082,12 +1226,12 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_oak_basement',
     tierId: 'basement',
     kind: 'street',
-    x: -24.5,
-    y: 0.08,
-    z: 7.25,
-    spawnOutX: -24.5,
-    spawnOutY: 0.08,
-    spawnOutZ: 5.8,
+    x: -22.95,
+    y: 0.09,
+    z: 7.86,
+    spawnOutX: -22.95,
+    spawnOutY: 0.09,
+    spawnOutZ: 6.45,
     facing: Math.PI,
     buildingId: 'b_sw_1',
   },
@@ -1097,10 +1241,10 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     kind: 'subway',
     x: -34.8,
     y: -1.65,
-    z: 22.45,
+    z: 22.76,
     spawnOutX: -34.8,
     spawnOutY: -1.65,
-    spawnOutZ: 21.4,
+    spawnOutZ: 21.55,
     facing: Math.PI,
     buildingId: 'subway_west',
   },
@@ -1108,12 +1252,12 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_foundry_cellar',
     tierId: 'basement',
     kind: 'street',
-    x: -39.2,
-    y: 0.08,
-    z: -7.15,
-    spawnOutX: -39.2,
-    spawnOutY: 0.08,
-    spawnOutZ: -5.8,
+    x: -40.05,
+    y: 0.09,
+    z: -7.76,
+    spawnOutX: -40.05,
+    spawnOutY: 0.09,
+    spawnOutZ: -6.35,
     facing: 0,
     buildingId: 'b_nw_5',
   },
@@ -1124,11 +1268,11 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     tierId: 'studio',
     kind: 'street',
     x: -29.8,
-    y: 0.08,
-    z: -7.25,
+    y: 0.09,
+    z: -7.86,
     spawnOutX: -29.8,
-    spawnOutY: 0.08,
-    spawnOutZ: -5.8,
+    spawnOutY: 0.09,
+    spawnOutZ: -6.45,
     facing: 0,
     buildingId: 'b_nw_2',
   },
@@ -1136,12 +1280,12 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_midtown_biz_2f',
     tierId: 'studio',
     kind: 'stacked_2f',
-    x: -0.8,
+    x: -0.5,
     y: 3.15,
-    z: -29.15,
-    spawnOutX: -0.8,
+    z: -29.26,
+    spawnOutX: -0.5,
     spawnOutY: 3.15,
-    spawnOutZ: -28.1,
+    spawnOutZ: -28.15,
     facing: 0,
     buildingId: 'b_cn_5',
   },
@@ -1149,12 +1293,12 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_foundry_loft_2f',
     tierId: 'studio',
     kind: 'stacked_2f',
-    x: -20.2,
+    x: -21.2,
     y: 3.15,
-    z: -28.45,
-    spawnOutX: -20.2,
+    z: -28.56,
+    spawnOutX: -21.2,
     spawnOutY: 3.15,
-    spawnOutZ: -27.5,
+    spawnOutZ: -27.55,
     facing: 0,
     buildingId: 'b_nw_6',
   },
@@ -1166,10 +1310,10 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     kind: 'subway',
     x: 24.5,
     y: -1.65,
-    z: 36.25,
+    z: 36.56,
     spawnOutX: 24.5,
     spawnOutY: -1.65,
-    spawnOutZ: 35.2,
+    spawnOutZ: 35.35,
     facing: Math.PI,
     buildingId: 'subway_commons',
   },
@@ -1178,11 +1322,11 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     tierId: 'warehouse',
     kind: 'street',
     x: 21.8,
-    y: 0.08,
-    z: -7.15,
+    y: 0.09,
+    z: -7.76,
     spawnOutX: 21.8,
-    spawnOutY: 0.08,
-    spawnOutZ: -5.7,
+    spawnOutY: 0.09,
+    spawnOutZ: -6.35,
     facing: 0,
     buildingId: 'b_ne_1',
   },
@@ -1190,10 +1334,10 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_boiler_annex',
     tierId: 'warehouse',
     kind: 'stacked_2f',
-    x: 39.25,
+    x: 39.36,
     y: 3.15,
     z: 13.8,
-    spawnOutX: 38.4,
+    spawnOutX: 38.45,
     spawnOutY: 3.15,
     spawnOutZ: 13.8,
     facing: -Math.PI / 2,
@@ -1207,10 +1351,10 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     kind: 'subway',
     x: 42.5,
     y: -1.65,
-    z: -34.05,
+    z: -34.36,
     spawnOutX: 42.5,
     spawnOutY: -1.65,
-    spawnOutZ: -33.0,
+    spawnOutZ: -33.15,
     facing: 0,
     buildingId: 'subway_harbor',
   },
@@ -1219,11 +1363,11 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     tierId: 'bunker',
     kind: 'street',
     x: 21.7,
-    y: 0.08,
-    z: 7.15,
+    y: 0.09,
+    z: 7.76,
     spawnOutX: 21.7,
-    spawnOutY: 0.08,
-    spawnOutZ: 5.7,
+    spawnOutY: 0.09,
+    spawnOutZ: 6.35,
     facing: Math.PI,
     buildingId: 'b_se_1',
   },
@@ -1231,12 +1375,12 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
     propertyId: 'prop_skyline_penthouse',
     tierId: 'bunker',
     kind: 'stacked_3f',
-    x: 1.5,
+    x: 1.44,
     y: 6.2,
-    z: -33.9,
+    z: -33.85,
     spawnOutX: 2.5,
     spawnOutY: 6.2,
-    spawnOutZ: -33.9,
+    spawnOutZ: -33.85,
     facing: Math.PI / 2,
     buildingId: 'b_cn_5',
   },
@@ -1280,82 +1424,82 @@ export const DISTRIBUTOR_SPOTS: DistributorSpot[] = [
 export const CITY_BUSINESS_SPOTS: CityBusinessSpot[] = [
   {
     businessId: 'biz_bodega',
-    x: -31.8,
-    z: 7.0,
+    x: -30.35,
+    z: 6.95,
     facadeX: -31.8,
-    facadeZ: 7.82,
+    facadeZ: 7.9,
     facing: Math.PI,
     accentColor: '#f59e0b',
   },
   {
     businessId: 'biz_laundromat',
-    x: -39.4,
-    z: 7.0,
+    x: -37.85,
+    z: 6.95,
     facadeX: -39.4,
-    facadeZ: 7.82,
+    facadeZ: 7.9,
     facing: Math.PI,
     accentColor: '#38bdf8',
   },
   {
     businessId: 'biz_auto',
     x: -23.0,
-    z: -7.0,
+    z: -6.95,
     facadeX: -23.0,
-    facadeZ: -7.82,
+    facadeZ: -7.9,
     facing: 0,
     accentColor: '#fb923c',
   },
   {
     businessId: 'biz_diner',
-    x: -18.0,
-    z: -20.5,
-    facadeX: -19.02,
+    x: -18.15,
+    z: -19.05,
+    facadeX: -19.1,
     facadeZ: -20.5,
-    facing: -Math.PI / 2,
+    facing: Math.PI / 2,
     accentColor: '#f43f5e',
   },
   {
     businessId: 'biz_lounge',
-    x: -33.6,
-    z: -7.0,
-    facadeX: -33.6,
-    facadeZ: -7.82,
+    x: -33.2,
+    z: -6.95,
+    facadeX: -31.6,
+    facadeZ: -7.9,
     facing: 0,
     accentColor: '#a855f7',
   },
   {
     businessId: 'biz_records',
-    x: -5.2,
-    z: 7.0,
+    x: -3.75,
+    z: 6.95,
     facadeX: -5.2,
-    facadeZ: 7.82,
+    facadeZ: 7.9,
     facing: Math.PI,
     accentColor: '#eab308',
   },
   {
     businessId: 'biz_courier',
     x: 33.5,
-    z: -6.9,
+    z: -6.85,
     facadeX: 33.5,
-    facadeZ: -7.72,
+    facadeZ: -7.8,
     facing: 0,
     accentColor: '#0ea5e9',
   },
   {
     businessId: 'biz_pharmacy',
-    x: -4.8,
-    z: -7.0,
+    x: -5.9,
+    z: -6.95,
     facadeX: -4.8,
-    facadeZ: -7.82,
+    facadeZ: -7.9,
     facing: 0,
     accentColor: '#22c55e',
   },
   {
     businessId: 'biz_bakery',
-    x: 33.0,
-    z: 7.0,
+    x: 34.45,
+    z: 6.95,
     facadeX: 33.0,
-    facadeZ: 7.82,
+    facadeZ: 7.9,
     facing: Math.PI,
     accentColor: '#10b981',
   },
@@ -1366,24 +1510,24 @@ export const POLICE_PATROLS: PolicePatrolRoute[] = [
     id: 'cop_west_patrol',
     speed: 2.25,
     waypoints: [
-      { x: -38, z: -2.2 },
-      { x: -12.4, z: -2.2 },
-      { x: -12.4, z: 26.0 },
-      { x: -15.8, z: 26.0 },
-      { x: -15.8, z: 2.2 },
-      { x: -38, z: 2.2 },
+      { x: -38.0, z: -4.9 },
+      { x: -9.8, z: -4.9 },
+      { x: -9.8, z: 24.8 },
+      { x: -18.2, z: 24.8 },
+      { x: -18.2, z: 4.9 },
+      { x: -38.0, z: 4.9 },
     ],
   },
   {
     id: 'cop_east_patrol',
     speed: 2.15,
     waypoints: [
-      { x: 12.4, z: -26.0 },
-      { x: 15.8, z: -26.0 },
-      { x: 15.8, z: -2.2 },
-      { x: 38, z: -2.2 },
-      { x: 38, z: 2.2 },
-      { x: 12.4, z: 2.2 },
+      { x: 9.8, z: -24.8 },
+      { x: 18.2, z: -24.8 },
+      { x: 18.2, z: -4.9 },
+      { x: 38.0, z: -4.9 },
+      { x: 38.0, z: 4.9 },
+      { x: 9.8, z: 4.9 },
     ],
   },
 ];
@@ -1460,86 +1604,86 @@ export const CITY_SECTORS: CitySectorDef[] = [
 export const BUILDING_RENOVATION_SPOTS: BuildingRenovationSpot[] = [
   {
     buildingId: 'b_sw_1',
-    x: -22.2,
-    z: 7.0,
-    facadeX: -22.2,
-    facadeZ: 7.82,
+    x: -25.65,
+    z: 6.95,
+    facadeX: -24.3,
+    facadeZ: 7.9,
     facing: Math.PI,
   },
   {
     buildingId: 'b_sw_4',
-    x: -39.3,
-    z: 20.6,
-    facadeX: -40.32,
-    facadeZ: 20.6,
-    facing: -Math.PI / 2,
+    x: -39.45,
+    z: 20.8,
+    facadeX: -40.4,
+    facadeZ: 20.8,
+    facing: Math.PI / 2,
   },
   {
     buildingId: 'b_nw_4',
-    x: -38.2,
+    x: -38.35,
     z: -19.2,
-    facadeX: -39.22,
+    facadeX: -39.3,
     facadeZ: -19.2,
-    facing: -Math.PI / 2,
+    facing: Math.PI / 2,
   },
   {
     buildingId: 'b_nw_5',
-    x: -41.6,
-    z: -6.9,
+    x: -42.95,
+    z: -6.85,
     facadeX: -41.6,
-    facadeZ: -7.72,
+    facadeZ: -7.8,
     facing: 0,
   },
   {
     buildingId: 'b_cs_2',
-    x: 3.8,
-    z: 7.0,
+    x: 4.9,
+    z: 6.95,
     facadeX: 3.8,
-    facadeZ: 7.82,
+    facadeZ: 7.9,
     facing: Math.PI,
   },
   {
     buildingId: 'b_cs_3',
     x: 0.0,
-    z: 25.6,
+    z: 25.55,
     facadeX: 0.0,
-    facadeZ: 26.62,
+    facadeZ: 26.7,
     facing: Math.PI,
   },
   {
     buildingId: 'b_cn_2',
     x: 4.0,
-    z: -7.0,
+    z: -6.85,
     facadeX: 4.0,
-    facadeZ: -7.82,
+    facadeZ: -7.9,
     facing: 0,
   },
   {
     buildingId: 'b_ne_1',
     x: 25.4,
-    z: -6.9,
-    facadeX: 25.4,
-    facadeZ: -7.72,
+    z: -6.85,
+    facadeX: 23.5,
+    facadeZ: -7.8,
     facing: 0,
   },
   {
     buildingId: 'b_se_1',
-    x: 25.3,
-    z: 6.9,
-    facadeX: 25.3,
-    facadeZ: 7.72,
+    x: 25.1,
+    z: 6.85,
+    facadeX: 23.4,
+    facadeZ: 7.8,
     facing: Math.PI,
   },
 ];
 
 export const CIVIC_LOT_SPOTS: CivicLotSpot[] = [
   { upgradeId: 'greenwayPark', x: -25.0, z: 17.6, facing: Math.PI },
-  { upgradeId: 'newApartments', x: -36.5, z: 24.9, facing: Math.PI },
-  { upgradeId: 'publicLibrary', x: -6.4, z: 19.6, facing: Math.PI / 2 },
-  { upgradeId: 'publicSchool', x: -31.8, z: -21.6, facing: 0 },
-  { upgradeId: 'policeStation', x: 30.8, z: -20.0, facing: 0 },
-  { upgradeId: 'fireStation', x: 25.8, z: 19.8, facing: Math.PI },
-  { upgradeId: 'communityHospital', x: 38.8, z: 19.2, facing: Math.PI },
+  { upgradeId: 'newApartments', x: -33.2, z: 25.1, facing: Math.PI },
+  { upgradeId: 'publicLibrary', x: -5.2, z: 17.4, facing: -Math.PI / 2 },
+  { upgradeId: 'publicSchool', x: -28.4, z: -22.8, facing: 0 },
+  { upgradeId: 'policeStation', x: 26.2, z: -21.2, facing: 0 },
+  { upgradeId: 'fireStation', x: 22.0, z: 19.6, facing: Math.PI },
+  { upgradeId: 'communityHospital', x: 35.0, z: 19.4, facing: Math.PI },
 ];
 
 export function resolveCircleCollisions(

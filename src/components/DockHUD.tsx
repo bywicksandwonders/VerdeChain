@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowUp,
   Backpack,
   CheckCircle2,
   ChevronDown,
@@ -78,6 +79,7 @@ interface DockHUDProps {
   onTouchSprintChange?: (sprinting: boolean) => void;
   onFireWeapon: () => void;
   onCycleWeapon: (direction: 1 | -1) => void;
+  onJump: () => void;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -120,6 +122,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   onTouchSprintChange,
   onFireWeapon,
   onCycleWeapon,
+  onJump,
 }) => {
   const [heatDetailOpen, setHeatDetailOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
@@ -402,6 +405,9 @@ export const DockHUD: React.FC<DockHUDProps> = ({
           <div className="hidden xl:flex items-center gap-1.5 whitespace-nowrap font-mono">
             <span className="text-emerald-400">WASD</span>
             <span>Walk</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-emerald-400">Space</span>
+            <span>Jump</span>
             <span className="text-slate-600">·</span>
             <span className="text-emerald-400">
               {pointerLocked ? 'FPS Lock' : 'Drag Look'}
@@ -807,6 +813,18 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             )}
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onJump();
+                }}
+                className="min-h-[48px] px-3 py-2 rounded-xl border border-emerald-500/60 bg-emerald-950/90 active:bg-emerald-800 active:scale-[0.97] text-emerald-200 font-mono font-bold text-xs shadow-xl flex items-center gap-1 whitespace-nowrap"
+                aria-label="Jump"
+              >
+                <ArrowUp className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>JUMP</span>
+              </button>
               <button
                 type="button"
                 onClick={(e) => {

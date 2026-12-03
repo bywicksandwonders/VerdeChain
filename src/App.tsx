@@ -1593,6 +1593,7 @@ export default function App() {
               onTouchSprintChange={(sprinting) => engineRef.current?.setTouchSprint(sprinting)}
               onFireWeapon={handleFireWeapon}
               onCycleWeapon={handleCycleWeapon}
+              onJump={() => engineRef.current?.triggerJump()}
               isMobileMode={isMobileMode}
             />
 

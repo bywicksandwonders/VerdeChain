@@ -41,71 +41,67 @@ export const BUSINESS_DOOR_NODES: Record<CityBusinessId, string> = {
   biz_bakery: 'se_bakery',
 };
 
-// Connected sidewalk & crosswalk graph avoiding all scaled building/civic colliders
-// Crosswalks at:
-//  - Boulevard North-South crossings: x = -28.0, x = -18.5, x = -9.5, x = 9.5, x = 18.5, x = 31.0
-//  - West Ave (-14) crossings: z = -19.5, z = -5.6, z = 5.6, z = 19.6
-//  - East Ave (+14) crossings: z = -19.5, z = -5.6, z = 5.6, z = 19.6
+// Orthogonal sidewalk & painted-crosswalk graph avoiding all building, civic, subway, vehicle, tree, and park colliders
 const RAW_SIDEWALK_NODES: Record<string, { x: number; z: number; neighbors: string[] }> = {
-  // SW Block (x < -17.5, z > 4) — routed clear of subway_west (-34.8, 19.6) & greenwayPark (-25.0, 22.8)
-  sw_laundry: { x: -39.4, z: 5.8, neighbors: ['sw_bodega', 'sw_corner_w'] },
-  sw_corner_w: { x: -39.2, z: 15.0, neighbors: ['sw_laundry', 'sw_westgate', 'sw_park_n'] },
-  sw_bodega: { x: -31.8, z: 5.8, neighbors: ['sw_laundry', 'sw_oak', 'nw_lounge_x'] },
-  sw_oak: { x: -24.5, z: 5.8, neighbors: ['sw_bodega', 'sw_corner_ne'] },
-  sw_corner_ne: { x: -18.5, z: 5.8, neighbors: ['sw_oak', 'nw_corner_se', 'cs_corner_nw', 'sw_east_walk'] },
-  sw_east_walk: { x: -18.5, z: 15.0, neighbors: ['sw_corner_ne', 'sw_park_n', 'sw_park_e'] },
-  sw_park_n: { x: -28.0, z: 15.0, neighbors: ['sw_corner_w', 'sw_east_walk'] },
-  sw_park_e: { x: -18.5, z: 22.8, neighbors: ['sw_east_walk', 'sw_park_se'] },
-  sw_park_se: { x: -18.5, z: 27.6, neighbors: ['sw_park_e', 'sw_park_s'] },
-  sw_park_s: { x: -30.8, z: 27.6, neighbors: ['sw_park_se', 'sw_riverview_e'] },
-  sw_westgate: { x: -39.2, z: 22.8, neighbors: ['sw_corner_w', 'sw_riverview_w'] },
-  sw_riverview_w: { x: -39.2, z: 24.8, neighbors: ['sw_westgate', 'sw_riverview'] },
-  sw_riverview: { x: -34.5, z: 24.8, neighbors: ['sw_riverview_w', 'sw_riverview_e'] },
-  sw_riverview_e: { x: -30.8, z: 24.8, neighbors: ['sw_riverview', 'sw_park_s'] },
+  // SW Block (x -48..-17.5, z 4..38)
+  sw_corner_nw: { x: -44.6, z: 6.4, neighbors: ['sw_laundry', 'sw_west_lane'] },
+  sw_laundry: { x: -37.85, z: 6.4, neighbors: ['sw_corner_nw', 'sw_alley_x'] },
+  sw_alley_x: { x: -37.05, z: 6.4, neighbors: ['sw_laundry', 'sw_bodega', 'nw_lounge_w_x'] },
+  sw_bodega: { x: -30.35, z: 6.4, neighbors: ['sw_alley_x', 'sw_oak', 'nw_bodega_x'] },
+  sw_oak: { x: -25.65, z: 6.4, neighbors: ['sw_bodega', 'sw_corner_ne'] },
+  sw_corner_ne: { x: -18.6, z: 6.4, neighbors: ['sw_oak', 'nw_corner_se', 'cs_corner_nw', 'sw_east_mid'] },
+  sw_west_lane: { x: -44.6, z: 14.8, neighbors: ['sw_corner_nw', 'sw_alley_w'] },
+  sw_alley_w: { x: -38.95, z: 14.8, neighbors: ['sw_west_lane', 'sw_westgate', 'sw_east_mid'] },
+  sw_east_mid: { x: -18.6, z: 14.8, neighbors: ['sw_corner_ne', 'sw_alley_w', 'sw_park_se'] },
+  sw_westgate: { x: -38.95, z: 20.8, neighbors: ['sw_alley_w', 'sw_riverview_w'] },
+  sw_riverview_w: { x: -38.95, z: 25.4, neighbors: ['sw_westgate', 'sw_riverview'] },
+  sw_riverview: { x: -36.5, z: 25.4, neighbors: ['sw_riverview_w', 'sw_riverview_e'] },
+  sw_riverview_e: { x: -31.2, z: 25.4, neighbors: ['sw_riverview', 'sw_park_s'] },
+  sw_park_s: { x: -31.2, z: 28.0, neighbors: ['sw_riverview_e', 'sw_park_se'] },
+  sw_park_se: { x: -18.6, z: 28.0, neighbors: ['sw_east_mid', 'sw_park_s'] },
 
-  // NW Block (x < -17.5, z < -4)
-  nw_press: { x: -39.3, z: -5.8, neighbors: ['nw_lounge', 'nw_alley_w'] },
-  nw_alley_w: { x: -37.2, z: -15.2, neighbors: ['nw_press', 'nw_lofts'] },
-  nw_lofts: { x: -38.6, z: -18.5, neighbors: ['nw_alley_w', 'nw_diner_w'] },
-  nw_diner_w: { x: -26.8, z: -15.6, neighbors: ['nw_lofts', 'nw_diner', 'nw_lounge'] },
-  nw_lounge: { x: -33.2, z: -5.8, neighbors: ['nw_press', 'nw_lounge_x', 'nw_diner_w'] },
-  nw_lounge_x: { x: -28.4, z: -5.8, neighbors: ['nw_lounge', 'nw_auto', 'sw_bodega'] },
-  nw_auto: { x: -22.5, z: -5.8, neighbors: ['nw_lounge_x', 'nw_corner_se'] },
-  nw_corner_se: { x: -18.5, z: -5.8, neighbors: ['nw_auto', 'sw_corner_ne', 'cn_corner_sw', 'nw_east_walk'] },
-  nw_east_walk: { x: -18.0, z: -15.6, neighbors: ['nw_corner_se', 'nw_diner'] },
-  nw_diner: { x: -18.0, z: -20.5, neighbors: ['nw_east_walk', 'nw_diner_w', 'cn_stjude_x'] },
+  // NW Block (x -48..-17.5, z -38..-4)
+  nw_press: { x: -42.95, z: -6.4, neighbors: ['nw_lounge_w_x'] },
+  nw_lounge_w_x: { x: -37.05, z: -6.4, neighbors: ['nw_press', 'nw_lounge', 'nw_alley_n', 'sw_alley_x'] },
+  nw_lounge: { x: -33.2, z: -6.4, neighbors: ['nw_lounge_w_x', 'nw_bodega_x'] },
+  nw_bodega_x: { x: -30.35, z: -6.4, neighbors: ['nw_lounge', 'nw_auto', 'sw_bodega'] },
+  nw_auto: { x: -23.0, z: -6.4, neighbors: ['nw_bodega_x', 'nw_corner_se'] },
+  nw_corner_se: { x: -18.6, z: -6.4, neighbors: ['nw_auto', 'sw_corner_ne', 'cn_corner_sw', 'nw_east_mid'] },
+  nw_alley_n: { x: -37.05, z: -15.6, neighbors: ['nw_lounge_w_x', 'nw_lofts_s', 'nw_east_mid'] },
+  nw_lofts_s: { x: -37.85, z: -15.6, neighbors: ['nw_alley_n', 'nw_lofts'] },
+  nw_lofts: { x: -37.85, z: -19.2, neighbors: ['nw_lofts_s'] },
+  nw_east_mid: { x: -18.6, z: -15.6, neighbors: ['nw_alley_n', 'nw_corner_se', 'nw_diner_s'] },
+  nw_diner_s: { x: -17.65, z: -15.6, neighbors: ['nw_east_mid', 'nw_diner'] },
+  nw_diner: { x: -17.65, z: -19.05, neighbors: ['nw_diner_s', 'cn_west_19'] },
 
-  // Center South Block (x -10.5..10.5, z > 4)
-  cs_corner_nw: { x: -9.5, z: 5.8, neighbors: ['sw_corner_ne', 'cs_records', 'cn_corner_sw', 'cs_lib_walk'] },
-  cs_records: { x: -5.2, z: 5.8, neighbors: ['cs_corner_nw', 'cs_clock'] },
-  cs_clock: { x: 3.8, z: 5.8, neighbors: ['cs_records', 'cs_corner_ne'] },
-  cs_corner_ne: { x: 9.5, z: 5.8, neighbors: ['cs_clock', 'cn_corner_se', 'se_corner_nw'] },
-  cs_lib_walk: { x: -8.6, z: 18.0, neighbors: ['cs_corner_nw'] },
+  // Center South Block (x -10.5..10.5, z 4..38)
+  cs_corner_nw: { x: -9.5, z: 6.4, neighbors: ['sw_corner_ne', 'cs_records', 'cn_corner_sw', 'cs_lib_walk'] },
+  cs_records: { x: -3.75, z: 6.4, neighbors: ['cs_corner_nw', 'cs_clock'] },
+  cs_clock: { x: 4.9, z: 6.4, neighbors: ['cs_records', 'cs_corner_ne'] },
+  cs_corner_ne: { x: 9.5, z: 6.4, neighbors: ['cs_clock', 'cn_corner_se', 'se_corner_nw'] },
+  cs_lib_walk: { x: -9.5, z: 19.6, neighbors: ['cs_corner_nw', 'cs_lib_door'] },
+  cs_lib_door: { x: -3.65, z: 19.6, neighbors: ['cs_lib_walk'] },
 
-  // Center North Block (x -10.5..10.5, z < -4)
-  cn_corner_sw: { x: -9.5, z: -5.8, neighbors: ['nw_corner_se', 'cn_apothecary', 'cs_corner_nw', 'cn_west_walk'] },
-  cn_apothecary: { x: -4.8, z: -5.8, neighbors: ['cn_corner_sw', 'cn_union'] },
-  cn_union: { x: 4.0, z: -5.8, neighbors: ['cn_apothecary', 'cn_corner_se'] },
-  cn_corner_se: { x: 9.5, z: -5.8, neighbors: ['cn_union', 'cs_corner_ne', 'ne_corner_sw'] },
-  cn_west_walk: { x: -9.5, z: -15.6, neighbors: ['cn_corner_sw', 'cn_stjude'] },
-  cn_stjude: { x: -9.5, z: -22.2, neighbors: ['cn_west_walk', 'cn_stjude_x'] },
-  cn_stjude_x: { x: -12.0, z: -20.5, neighbors: ['cn_stjude', 'nw_diner'] },
+  // Center North Block (x -10.5..10.5, z -38..-4)
+  cn_corner_sw: { x: -9.5, z: -6.4, neighbors: ['nw_corner_se', 'cn_apothecary', 'cs_corner_nw', 'cn_west_19'] },
+  cn_apothecary: { x: -5.9, z: -6.4, neighbors: ['cn_corner_sw', 'cn_union'] },
+  cn_union: { x: 4.0, z: -6.4, neighbors: ['cn_apothecary', 'cn_corner_se'] },
+  cn_corner_se: { x: 9.5, z: -6.4, neighbors: ['cn_union', 'cs_corner_ne', 'ne_corner_sw'] },
+  cn_west_19: { x: -9.5, z: -19.05, neighbors: ['cn_corner_sw', 'nw_diner', 'cn_stjude'] },
+  cn_stjude: { x: -9.5, z: -22.4, neighbors: ['cn_west_19'] },
 
-  // NE Block (x > 17.5, z < -4)
-  ne_corner_sw: { x: 18.5, z: -5.8, neighbors: ['cn_corner_se', 'ne_warehouse', 'se_corner_nw'] },
-  ne_warehouse: { x: 23.5, z: -5.8, neighbors: ['ne_corner_sw', 'ne_courier'] },
-  ne_courier: { x: 33.5, z: -5.8, neighbors: ['ne_warehouse', 'ne_cross_se'] },
-  ne_cross_se: { x: 33.5, z: -5.8, neighbors: ['ne_courier', 'se_bakery'] },
+  // NE Block (x 17.5..48, z -38..-4)
+  ne_corner_sw: { x: 18.6, z: -6.4, neighbors: ['cn_corner_se', 'ne_warehouse', 'se_corner_nw'] },
+  ne_warehouse: { x: 21.8, z: -6.4, neighbors: ['ne_corner_sw', 'ne_bunker_x'] },
+  ne_bunker_x: { x: 25.1, z: -6.4, neighbors: ['ne_warehouse', 'ne_courier', 'se_bunker'] },
+  ne_courier: { x: 33.5, z: -6.4, neighbors: ['ne_bunker_x', 'ne_bakery_x'] },
+  ne_bakery_x: { x: 34.45, z: -6.4, neighbors: ['ne_courier', 'se_bakery'] },
 
-  // SE Block (x > 17.5, z > 4)
-  se_corner_nw: { x: 18.5, z: 5.8, neighbors: ['cs_corner_ne', 'se_bunker', 'ne_corner_sw'] },
-  se_bunker: { x: 23.4, z: 5.8, neighbors: ['se_corner_nw', 'se_bakery'] },
-  se_bakery: { x: 33.0, z: 5.8, neighbors: ['se_bunker', 'ne_courier'] },
+  // SE Block (x 17.5..48, z 4..38)
+  se_corner_nw: { x: 18.6, z: 6.4, neighbors: ['cs_corner_ne', 'se_bunker', 'ne_corner_sw'] },
+  se_bunker: { x: 25.1, z: 6.4, neighbors: ['se_corner_nw', 'se_bakery', 'ne_bunker_x'] },
+  se_bakery: { x: 34.45, z: 6.4, neighbors: ['se_bunker', 'ne_bakery_x'] },
 };
-
-// Remove duplicate ne_cross_se edge redundancy cleanly and ensure symmetry
-RAW_SIDEWALK_NODES.ne_courier.neighbors = ['ne_warehouse', 'se_bakery'];
-delete RAW_SIDEWALK_NODES.ne_cross_se;
 
 export const CITY_SIDEWALK_NODES: Record<string, SidewalkNode> = Object.fromEntries(
   Object.entries(RAW_SIDEWALK_NODES).map(([id, node]) => [id, { id, ...node }]),
@@ -119,12 +115,25 @@ export function findSidewalkPath(fromNodeId: string, toNodeId: string): string[]
   const cached = PATH_CACHE.get(key);
   if (cached) return cached;
 
-  const visited = new Set<string>([fromNodeId]);
+  const dist = new Map<string, number>([[fromNodeId, 0]]);
   const parent = new Map<string, string>();
-  const queue: string[] = [fromNodeId];
+  const visited = new Set<string>();
+  const open: string[] = [fromNodeId];
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
+  while (open.length > 0) {
+    let bestIdx = 0;
+    let bestDist = dist.get(open[0]) ?? Infinity;
+    for (let i = 1; i < open.length; i++) {
+      const d = dist.get(open[i]) ?? Infinity;
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+
     if (cur === toNodeId) {
       const path: string[] = [];
       let step: string | undefined = toNodeId;
@@ -136,13 +145,20 @@ export function findSidewalkPath(fromNodeId: string, toNodeId: string): string[]
       PATH_CACHE.set(key, path);
       return path;
     }
+
     const node = CITY_SIDEWALK_NODES[cur];
     if (!node) continue;
+    const curDist = dist.get(cur) ?? Infinity;
     for (const next of node.neighbors) {
-      if (!visited.has(next) && CITY_SIDEWALK_NODES[next]) {
-        visited.add(next);
+      if (visited.has(next)) continue;
+      const nextNode = CITY_SIDEWALK_NODES[next];
+      if (!nextNode) continue;
+      const segLen = Math.hypot(nextNode.x - node.x, nextNode.z - node.z);
+      const alt = curDist + segLen;
+      if (alt < (dist.get(next) ?? Infinity)) {
+        dist.set(next, alt);
         parent.set(next, cur);
-        queue.push(next);
+        open.push(next);
       }
     }
   }

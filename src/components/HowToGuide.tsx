@@ -40,8 +40,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
       'Explore the expanded 6-block low-poly 3D neighborhood in first-person or third-person, steer past police alert circles, and defend yourself against Hollow Veil hitmen.',
     steps: [
       {
-        heading: 'Walk, Sprint & Toggle 1P / 3P Camera [V]',
-        body: 'Desktop: WASD / Arrow keys + Shift to sprint. Mobile: Push the bottom-left thumb stick to walk, or push it to the outer rim to auto-sprint (RUN). Press V (or tap 1P/3P) anytime to toggle First-Person vs Third-Person view.',
+        heading: 'Walk, Sprint, Jump & Toggle 1P / 3P Camera [V]',
+        body: 'Desktop: WASD / Arrow keys + Shift to sprint, and Space to jump over curbs, stairs, and parked cars. Mobile: Push the bottom-left thumb stick to walk, push it to the outer rim to auto-sprint (RUN), and tap JUMP to leap. Press V (or tap 1P/3P) anytime to toggle First-Person vs Third-Person view.',
       },
       {
         heading: 'Stay Armed & Defend the Block ([F] or SHOOT)',

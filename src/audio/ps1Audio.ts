@@ -204,6 +204,16 @@ class PS1AudioEngine {
     this.playTone(140, 58, 0.12, 'sawtooth', 0.08, 0);
   }
 
+  playJump() {
+    this.playTone(170, 340, 0.08, 'triangle', 0.045, 0);
+    this.playNoise(0.045, 760, 0.025, 0, 'bandpass');
+  }
+
+  playLand() {
+    this.playTone(130, 68, 0.075, 'triangle', 0.045, 0);
+    this.playNoise(0.055, 420, 0.032, 0, 'lowpass');
+  }
+
   playError() {
     this.playTone(230, 150, 0.11, 'sawtooth', 0.055, 0);
     this.playTone(170, 110, 0.14, 'sawtooth', 0.055, 0.09);
