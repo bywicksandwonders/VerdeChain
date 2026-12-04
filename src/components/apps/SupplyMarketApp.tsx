@@ -1,14 +1,26 @@
 import React, { useState } from 'react';
 import { getGrowPropertyDef, STRAINS, SUPPLY_ITEMS, UPGRADE_CATALOG } from '../../data/catalog';
 import {
+  CALIBER_DEFS,
+  CALIBER_ORDER,
   COURIER_WEAPON_IDS,
   MEDKIT_COST_LTC,
   MEDKIT_HEAL_AMOUNT,
   WEAPONS,
 } from '../../data/weapons';
 import { getUnlockedSites } from '../../state/gameReducer';
-import { GameState, GrowPropertyId, StrainId, WeaponId } from '../../types/game';
-import { Check, Crosshair, HeartPulse, Package, Sprout, Sun, Wind, Wrench } from 'lucide-react';
+import { CaliberId, GameState, GrowPropertyId, StrainId, WeaponId } from '../../types/game';
+import {
+  Backpack,
+  Check,
+  Crosshair,
+  HeartPulse,
+  Package,
+  Sprout,
+  Sun,
+  Wind,
+  Wrench,
+} from 'lucide-react';
 
 interface SupplyMarketAppProps {
   state: GameState;
@@ -16,6 +28,7 @@ interface SupplyMarketAppProps {
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
   onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyWeaponAmmo?: (caliberId: CaliberId, packs?: number) => void;
   onBuyMedkit?: () => void;
 }
 
@@ -27,6 +40,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
   onBuyUpgrade,
   onSwitchSite,
   onBuyOrEquipWeapon,
+  onBuyWeaponAmmo,
   onBuyMedkit,
 }) => {
   const [cat, setCat] = useState<MarketCat>('supplies');
@@ -299,6 +313,68 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
               );
             })()}
 
+            {/* Backpack Ammunition Packs */}
+            <div className="p-3 rounded border border-slate-800 bg-[#141923] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <Backpack className="w-3.5 h-3.5 shrink-0" />
+                  <span>Backpack Ammunition Packs</span>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">
+                  Required in bag to fire
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {CALIBER_ORDER.filter((calId) => {
+                  const cal = CALIBER_DEFS[calId];
+                  if (!cal.dealerOnly) return true;
+                  return (state.ownedWeapons || []).some(
+                    (wid) => WEAPONS[wid]?.caliberId === calId
+                  );
+                }).map((calId) => {
+                  const cal = CALIBER_DEFS[calId];
+                  const rounds = state.weaponAmmo?.[calId] ?? 0;
+                  const canAffordAmmo =
+                    Boolean(onBuyWeaponAmmo) && state.balanceLTC >= cal.packCostLTC + 0.0003;
+                  return (
+                    <div
+                      key={calId}
+                      className="p-2 rounded border border-slate-800 bg-[#10141c] flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-100">
+                          <span
+                            className="w-2 h-2 rounded-sm shrink-0"
+                            style={{ backgroundColor: cal.ammoBoxColor }}
+                          />
+                          <span className="truncate">{cal.name}</span>
+                        </div>
+                        <div className="text-[10px] font-mono tabular-nums text-slate-400">
+                          In Bag:{' '}
+                          <span className={rounds > 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                            {rounds} rds
+                          </span>{' '}
+                          · {cal.packSize} rds/pack
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAffordAmmo}
+                        onClick={() => onBuyWeaponAmmo?.(calId, 1)}
+                        className={`px-2.5 py-1 text-[11px] font-mono font-semibold rounded whitespace-nowrap shrink-0 transition-colors ${
+                          canAffordAmmo
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        +{cal.packSize} · {cal.packCostLTC.toFixed(2)} Ł
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Sidearms & Upgrades */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -322,6 +398,8 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
               </div>
               {COURIER_WEAPON_IDS.map((wid) => {
                 const w = WEAPONS[wid];
+                const cal = CALIBER_DEFS[w.caliberId];
+                const rounds = state.weaponAmmo?.[w.caliberId] ?? 0;
                 const owned = (state.ownedWeapons || ['compact_9mm']).includes(wid);
                 const equipped = state.equippedWeaponId === wid;
                 const affordable = state.balanceLTC >= w.costLTC + 0.0003;
@@ -389,6 +467,10 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
                       <span>Rate {rps}/s</span>
                       <span>·</span>
                       <span>Range {w.range}m</span>
+                      <span>·</span>
+                      <span className={rounds > 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                        {cal.shortLabel} ({rounds} rds)
+                      </span>
                     </div>
                   </div>
                 );

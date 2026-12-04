@@ -15,9 +15,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { BAG_MAX_SLOTS, getBagStockSummary } from '../state/gameReducer';
+import { getBackpackSummary } from '../state/gameReducer';
 import { getClockInfo } from '../state/timeSystem';
 import {
+  BribeDurationDays,
+  CaliberId,
   CityBusinessId,
   CityUpgradeId,
   GameState,
@@ -54,6 +56,7 @@ interface PhoneOSProps {
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
   onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyWeaponAmmo?: (caliberId: CaliberId, packs?: number) => void;
   onBuyMedkit?: () => void;
   onSellDirect: (
     distributorId: string,
@@ -71,6 +74,7 @@ interface PhoneOSProps {
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
+  onPayPoliceRetainer?: (days: BribeDurationDays) => void;
   onCreateSave: (name: string) => void;
   onOverwriteSave: (slotId: string) => void;
   onLoadSave: (slot: SaveSlot) => void;
@@ -169,6 +173,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onBuySupply,
   onBuyUpgrade,
   onBuyOrEquipWeapon,
+  onBuyWeaponAmmo,
   onBuyMedkit,
   onSellDirect,
   initialDistributorId,
@@ -182,6 +187,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onBuyBusiness,
   onUpgradeBusiness,
   onBuyCityUpgrade,
+  onPayPoliceRetainer,
   onCreateSave,
   onOverwriteSave,
   onLoadSave,
@@ -190,7 +196,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onImportSave,
 }) => {
   const clock = getClockInfo(state.dayProgress);
-  const bagSummary = getBagStockSummary(state.bag);
+  const backpack = getBackpackSummary(state);
 
   return (
     <AnimatePresence>
@@ -295,7 +301,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     <div className="p-3 rounded-xl border border-slate-800 bg-[#151a24] text-[11px] text-slate-400 space-y-1.5 shrink-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-emerald-300">
-                          Carry Bag: {bagSummary.usedSlots}/{BAG_MAX_SLOTS} slots
+                          Backpack: {backpack.ownedWeapons.length}w · {backpack.totalRounds} rds
                         </span>
                         {onOpenBag && (
                           <button
@@ -304,7 +310,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                             className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-mono flex items-center gap-1"
                           >
                             <Backpack className="w-3 h-3 text-emerald-400" />
-                            <span>Open Bag</span>
+                            <span>Open Pack</span>
                           </button>
                         )}
                       </div>
@@ -341,6 +347,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onBuyUpgrade={onBuyUpgrade}
                     onSwitchSite={onSwitchSite}
                     onBuyOrEquipWeapon={onBuyOrEquipWeapon}
+                    onBuyWeaponAmmo={onBuyWeaponAmmo}
                     onBuyMedkit={onBuyMedkit}
                   />
                 )}
@@ -370,6 +377,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onBuyBusiness={onBuyBusiness}
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
+                    onPayPoliceRetainer={onPayPoliceRetainer}
                     onOpenEconomy={() => onSelectApp('economy')}
                   />
                 )}

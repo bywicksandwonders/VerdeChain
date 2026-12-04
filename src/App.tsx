@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { RotateCw, Smartphone } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { LOFI_TRACKS, lofiRadio } from './audio/lofiRadio';
 import { ps1Audio } from './audio/ps1Audio';
@@ -33,7 +34,6 @@ import {
 import { auth, googleProvider } from './firebase/firebase';
 import {
   applyPlayerCombatDamage,
-  autoFillBagFromVault,
   bribeStreetCop,
   buyCityBusiness,
   buyCityDistrictUpgrade,
@@ -41,28 +41,28 @@ import {
   buyMedkitHeal,
   buyOrEquipWeapon,
   buySupplyOrder,
+  buyWeaponAmmo,
   claimVenuePerk,
+  consumeWeaponAmmo,
   createInitialGameState,
   cycleEquippedWeapon,
-  discardBagSlot,
   dismissClinicNotice,
   dismissStoryIntro,
   dismissUnreadChapter,
+  dropWeaponAmmo,
   enterFacilitySite,
   enterVenue,
   exitVenue,
   hangWetBudInActiveSite,
   hireEmployee,
   hydrateGameState,
-  packBagFromVault,
+  payPoliceRetainer,
   payRaidBribe,
   performPotInteraction,
   recordCitizenPurchase,
   recordHitmanAmbush,
   recordTransaction,
   rentFacilityTier,
-  returnAllBagToVault,
-  returnBagSlotToVault,
   rewardHitmanDefeat,
   sellProductDirect,
   switchActiveSite,
@@ -76,7 +76,7 @@ import {
   upgradeBuildingExterior,
   upgradeCityBusiness,
 } from './state/gameReducer';
-import { getEquippedWeaponDef, WEAPON_ORDER } from './data/weapons';
+import { getEquippedWeaponDef, getWeaponCaliber, WEAPON_ORDER } from './data/weapons';
 import { getActiveObjective } from './state/objectives';
 import {
   createManualSave,
@@ -96,6 +96,7 @@ import {
 import { WorldEngine } from './three/WorldEngine';
 import {
   BribeDurationDays,
+  CaliberId,
   CharacterAppearance,
   CityBusinessId,
   CityUpgradeId,
@@ -107,7 +108,6 @@ import {
   PhoneAppId,
   RadarSnapshot,
   SaveSlot,
-  SellableProduct,
   StrainId,
   WeaponId,
 } from './types/game';
@@ -155,8 +155,12 @@ export default function App() {
     return (
       window.matchMedia('(pointer: coarse)').matches ||
       navigator.maxTouchPoints > 0 ||
-      window.innerWidth < 768
+      Math.min(window.innerWidth, window.innerHeight) < 768
     );
+  });
+  const [isPortrait, setIsPortrait] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerHeight > window.innerWidth;
   });
 
   useEffect(() => {
@@ -164,14 +168,19 @@ export default function App() {
       setIsTouchOrNarrow(
         window.matchMedia('(pointer: coarse)').matches ||
           navigator.maxTouchPoints > 0 ||
-          window.innerWidth < 768
+          Math.min(window.innerWidth, window.innerHeight) < 768
       );
+      setIsPortrait(window.innerHeight > window.innerWidth);
     };
+    checkViewport();
     window.addEventListener('resize', checkViewport);
     window.addEventListener('orientationchange', checkViewport);
+    const orientation = window.screen?.orientation;
+    orientation?.addEventListener?.('change', checkViewport);
     return () => {
       window.removeEventListener('resize', checkViewport);
       window.removeEventListener('orientationchange', checkViewport);
+      orientation?.removeEventListener?.('change', checkViewport);
     };
   }, []);
 
@@ -180,6 +189,36 @@ export default function App() {
     if (settings.touchControls === 'off') return false;
     return isTouchOrNarrow;
   }, [settings.touchControls, isTouchOrNarrow]);
+
+  const requiresLandscapeRotation =
+    (isTouchOrNarrow || settings.touchControls === 'on') && isPortrait;
+
+  const tryLockLandscape = useCallback(async () => {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        requestFullscreen?: () => Promise<void>;
+      };
+      if (document.fullscreenEnabled && !document.fullscreenElement && docEl.requestFullscreen) {
+        await docEl.requestFullscreen().catch(() => {});
+      }
+      const orientation = window.screen?.orientation as ScreenOrientation & {
+        lock?: (lockType: string) => Promise<void>;
+      };
+      if (orientation?.lock) {
+        await orientation.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Orientation lock is browser-restricted outside fullscreen/PWA; fallback overlay stays active.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileMode || screen !== 'playing') return;
+    const orientation = window.screen?.orientation as ScreenOrientation & {
+      lock?: (lockType: string) => Promise<void>;
+    };
+    orientation?.lock?.('landscape')?.catch(() => {});
+  }, [isMobileMode, screen]);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<WorldEngine | null>(null);
@@ -333,9 +372,9 @@ export default function App() {
     [showToast]
   );
 
-  const handlePackBag = useCallback(
-    (product: SellableProduct, qty?: number) => {
-      const res = packBagFromVault(stateRef.current, product, qty);
+  const handleDropAmmo = useCallback(
+    (caliberId: CaliberId, qty?: number) => {
+      const res = dropWeaponAmmo(stateRef.current, caliberId, qty);
       if (res.ok) {
         setGameState(res.state);
         ps1Audio.playClick();
@@ -346,56 +385,6 @@ export default function App() {
     },
     [showToast]
   );
-
-  const handleReturnBagSlot = useCallback(
-    (slotId: string) => {
-      const res = returnBagSlotToVault(stateRef.current, slotId);
-      if (res.ok) {
-        setGameState(res.state);
-        ps1Audio.playClick();
-      } else {
-        ps1Audio.playError();
-      }
-      showToast(res.message);
-    },
-    [showToast]
-  );
-
-  const handleReturnAllBag = useCallback(() => {
-    const res = returnAllBagToVault(stateRef.current);
-    if (res.ok) {
-      setGameState(res.state);
-      ps1Audio.playClick();
-    } else {
-      ps1Audio.playError();
-    }
-    showToast(res.message);
-  }, [showToast]);
-
-  const handleDiscardBagSlot = useCallback(
-    (slotId: string) => {
-      const res = discardBagSlot(stateRef.current, slotId);
-      if (res.ok) {
-        setGameState(res.state);
-        ps1Audio.playClick();
-      } else {
-        ps1Audio.playError();
-      }
-      showToast(res.message);
-    },
-    [showToast]
-  );
-
-  const handleAutoFillBag = useCallback(() => {
-    const res = autoFillBagFromVault(stateRef.current);
-    if (res.ok) {
-      setGameState(res.state);
-      ps1Audio.playClick();
-    } else {
-      ps1Audio.playError();
-    }
-    showToast(res.message);
-  }, [showToast]);
 
   // Mount Three.js playable GTA-style WorldEngine once
   useEffect(() => {
@@ -575,15 +564,16 @@ export default function App() {
           showToast('Downed! Paramedics rushed you to Mercy Clinic.');
         }
       },
-      onHitmanDefeated: (bountyLTC) => {
+      onHitmanDefeated: (bountyLTC, isHeadshot) => {
         const res = rewardHitmanDefeat(stateRef.current, bountyLTC);
         stateRef.current = res.state;
         setGameState(res.state);
         ps1Audio.playLtcConfirm();
+        const tag = isHeadshot ? 'HEADSHOT! ' : '';
         showToast(
           res.unlockedChapterTitle
-            ? `Hitman dropped (+${bountyLTC.toFixed(2)} LTC) · Chapter unlocked: ${res.unlockedChapterTitle}`
-            : `Hollow Veil hitman dropped (+${bountyLTC.toFixed(2)} LTC · -3% Heat)`
+            ? `${tag}Hitman dropped (+${bountyLTC.toFixed(2)} LTC) · Chapter unlocked: ${res.unlockedChapterTitle}`
+            : `${tag}Hollow Veil hitman dropped (+${bountyLTC.toFixed(2)} LTC · -3% Heat)`
         );
       },
       onHitmanAmbush: (count, tierLabel) => {
@@ -592,6 +582,18 @@ export default function App() {
         setGameState(stamped);
         ps1Audio.playAlertPop();
         showToast(`Hollow Veil ambush (${count}x ${tierLabel}) — scroll to draw, Click or [F] to fire!`);
+      },
+      onTryConsumeAmmo: (weaponId) => {
+        const res = consumeWeaponAmmo(stateRef.current, weaponId);
+        if (!res.fired) return false;
+        stateRef.current = res.state;
+        setGameState(res.state);
+        return true;
+      },
+      onWeaponOutOfAmmo: (weaponId) => {
+        ps1Audio.playError();
+        const cal = getWeaponCaliber(weaponId);
+        showToast(`Out of ${cal.shortLabel} ammo — pack rounds in Supply Drop or Foundry Alley!`);
       },
       onCycleWeapon: (dir) => {
         const { state: next } = cycleEquippedWeapon(stateRef.current, dir);
@@ -711,6 +713,7 @@ export default function App() {
 
   const overlayBlocksMovement =
     screen !== 'playing' ||
+    requiresLandscapeRotation ||
     pauseOpen ||
     storyModalBlocking ||
     phoneOpen ||
@@ -740,10 +743,11 @@ export default function App() {
     engineRef.current?.setMobileAim(Boolean(gameState.equippedWeaponId) && mobileAimActive);
   }, [gameState.equippedWeaponId, mobileAimActive]);
 
-  // Pause simulation while on Title, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Bribe/Building modals
+  // Pause simulation while on Title, Portrait Lock, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Bribe/Building modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
+      requiresLandscapeRotation ||
       pauseOpen ||
       storyModalBlocking ||
       phoneOpen ||
@@ -763,6 +767,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [
     screen,
+    requiresLandscapeRotation,
     pauseOpen,
     storyModalBlocking,
     phoneOpen,
@@ -963,6 +968,36 @@ export default function App() {
     }
     showToast(res.message);
   }, [showToast]);
+
+  const handleBuyWeaponAmmo = useCallback(
+    (caliberId: CaliberId, packs = 1) => {
+      const res = buyWeaponAmmo(stateRef.current, caliberId, packs);
+      if (res.ok) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        ps1Audio.playLtcConfirm();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handlePayPoliceRetainer = useCallback(
+    (days: BribeDurationDays) => {
+      const res = payPoliceRetainer(stateRef.current, days);
+      if (res.ok) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        ps1Audio.playLtcConfirm();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
 
   const handleDismissIntro = useCallback(() => {
     ps1Audio.playClick();
@@ -1655,6 +1690,7 @@ export default function App() {
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
         onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyWeaponAmmo={handleBuyWeaponAmmo}
         onBuyMedkit={handleBuyMedkit}
         onSellDirect={handleSellDirect}
         initialDistributorId={commsDistId}
@@ -1672,6 +1708,7 @@ export default function App() {
         onBuyBusiness={handleBuyBusiness}
         onUpgradeBusiness={handleUpgradeBusiness}
         onBuyCityUpgrade={handleBuyCityUpgrade}
+        onPayPoliceRetainer={handlePayPoliceRetainer}
         onCreateSave={handleCreateSave}
         onOverwriteSave={handleOverwriteSave}
         onLoadSave={handleLoadSave}
@@ -1695,6 +1732,7 @@ export default function App() {
         onBuySupply={handleBuySupply}
         onBuyUpgrade={handleBuyUpgrade}
         onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyWeaponAmmo={handleBuyWeaponAmmo}
         onBuyMedkit={handleBuyMedkit}
         onSellDirect={handleSellDirect}
         onHireEmployee={handleHireEmployee}
@@ -1709,6 +1747,7 @@ export default function App() {
         onBuyBusiness={handleBuyBusiness}
         onUpgradeBusiness={handleUpgradeBusiness}
         onBuyCityUpgrade={handleBuyCityUpgrade}
+        onPayPoliceRetainer={handlePayPoliceRetainer}
         onCreateSave={handleCreateSave}
         onOverwriteSave={handleOverwriteSave}
         onLoadSave={handleLoadSave}
@@ -1728,12 +1767,6 @@ export default function App() {
         onCureFlower={handleCureFlower}
         onPressOil={handlePressOil}
         onBakeEdibles={handleBakeEdibles}
-        onAutoPackBag={handleAutoFillBag}
-        onOpenBag={() => {
-          ps1Audio.playClick();
-          setProcessingOpen(false);
-          setBagOpen(true);
-        }}
         onOpenBuyers={() => {
           ps1Audio.playClick();
           setProcessingOpen(false);
@@ -1744,16 +1777,13 @@ export default function App() {
         }}
       />
 
-      {/* 6-Slot Carry Bag & Growhouse Vault Modal [B] */}
+      {/* Tactical Backpack & Vault Overview Modal [B] */}
       <BagModal
         open={screen === 'playing' && bagOpen}
         onClose={() => setBagOpen(false)}
         state={gameState}
-        onPackFromVault={handlePackBag}
-        onReturnSlotToVault={handleReturnBagSlot}
-        onReturnAllToVault={handleReturnAllBag}
-        onDiscardSlot={handleDiscardBagSlot}
-        onAutoFillBag={handleAutoFillBag}
+        onEquipWeapon={handleBuyOrEquipWeapon}
+        onDropAmmo={handleDropAmmo}
       />
 
       {/* Street Patrol 1d / 3d / 7d Bribe Picker */}
@@ -1811,6 +1841,7 @@ export default function App() {
         onClose={() => setArmsDealerOpen(false)}
         state={gameState}
         onBuyOrEquipWeapon={handleBuyOrEquipWeapon}
+        onBuyWeaponAmmo={handleBuyWeaponAmmo}
         onBuyMedkit={handleBuyMedkit}
       />
 
@@ -1879,6 +1910,39 @@ export default function App() {
           onImportSave={handleImportSave}
           onNewGame={handleNewGame}
         />
+
+        {/* Mobile Horizontal-Only Enforcement Overlay */}
+        {requiresLandscapeRotation && (
+          <div className="fixed inset-0 z-[100] bg-[#0b0e14]/98 backdrop-blur-md flex items-center justify-center p-6 text-center select-none">
+            <div className="max-w-xs w-full rounded-2xl border border-emerald-500/40 bg-[#121722] p-6 shadow-2xl space-y-4">
+              <div className="mx-auto w-16 h-16 rounded-2xl border border-emerald-500/40 bg-emerald-950/50 flex items-center justify-center relative">
+                <Smartphone className="w-8 h-8 text-emerald-400 rotate-90 transition-transform" />
+                <RotateCw className="w-4 h-4 text-amber-300 absolute -top-1.5 -right-1.5 animate-spin" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-mono uppercase tracking-widest text-emerald-400">
+                  Horizontal Play Only
+                </div>
+                <h2 className="text-lg font-display font-bold text-white">
+                  Rotate Device to Landscape
+                </h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  VerdeChain mobile is built strictly for horizontal orientation. Turn your screen sideways to continue.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void tryLockLandscape();
+                }}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>Lock Landscape Fullscreen</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </MotionConfig>
   );

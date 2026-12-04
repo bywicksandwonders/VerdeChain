@@ -47,10 +47,10 @@ export const StreetBribeModal: React.FC<StreetBribeModalProps> = ({
                 <Siren className="w-5 h-5 text-amber-400 shrink-0" />
                 <div className="min-w-0">
                   <h2 className="text-sm font-display font-bold text-amber-200 truncate">
-                    Patrol Officer Hush Deal
+                    Precinct Protection Retainer
                   </h2>
                   <p className="text-[11px] font-mono text-amber-300/80 truncate">
-                    Unit {copId.toUpperCase()} · Balance {state.balanceLTC.toFixed(4)} LTC
+                    Unit {copId.toUpperCase()} · Standing {Math.round(state.policeStanding ?? 78)}% · {state.balanceLTC.toFixed(3)} LTC
                   </p>
                 </div>
               </div>
@@ -66,15 +66,14 @@ export const StreetBribeModal: React.FC<StreetBribeModalProps> = ({
 
             <div className="p-4 sm:p-5 space-y-3">
               <p className="text-xs text-slate-300 leading-relaxed">
-                Choose how long this officer ignores your Carry Bag and movement on the street.
-                Paid officers turn sky-blue on your tactical map.
+                Local officers generally back your neighborhood revival and engage Hollow Veil hitmen on sight. Keep your Precinct Retainer funded to boost Police Standing and secure guaranteed street protection.
               </p>
 
               {precinctLevel > 0 && (
                 <div className="px-3 py-2 rounded-lg border border-emerald-800/60 bg-emerald-950/30 text-[11px] text-emerald-300 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>
-                    Metro Precinct Payroll Lv.{precinctLevel} active — reduced bribe rates applied.
+                    Metro Precinct Payroll Lv.{precinctLevel} active — reduced retainer rates applied.
                   </span>
                 </div>
               )}
@@ -101,7 +100,7 @@ export const StreetBribeModal: React.FC<StreetBribeModalProps> = ({
                         </div>
                         <div className="text-[11px] font-mono text-emerald-300">
                           -{opt.heatReduction}% Heat · {opt.days}{' '}
-                          {opt.days === 1 ? 'day' : 'days'} street pass
+                          {opt.days === 1 ? 'day' : 'days'} street protection
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">

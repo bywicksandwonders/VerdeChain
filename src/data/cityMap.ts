@@ -1170,12 +1170,12 @@ export interface ParkedCarSpec {
 }
 
 export const PARKED_CAR_SPECS: ParkedCarSpec[] = [
-  { x: -34.0, z: 3.35, rotY: Math.PI / 2, paint: '#b45309', variant: 'sedan' },
+  { x: -32.6, z: 3.35, rotY: Math.PI / 2, paint: '#b45309', variant: 'sedan' },
   { x: 29.5, z: -3.35, rotY: -Math.PI / 2, paint: '#334155', variant: 'van' },
   { x: -17.1, z: 20.5, rotY: 0, paint: '#7f1d1d', variant: 'pickup' },
   { x: 17.1, z: -18.5, rotY: Math.PI, paint: '#1e3a8a', variant: 'sedan' },
-  { x: 6.8, z: 3.35, rotY: Math.PI / 2, paint: '#eab308', variant: 'taxi' },
-  { x: -6.8, z: -3.35, rotY: -Math.PI / 2, paint: '#4c1d95', variant: 'sedan' },
+  { x: 6.2, z: 3.35, rotY: Math.PI / 2, paint: '#eab308', variant: 'taxi' },
+  { x: -6.2, z: -3.35, rotY: -Math.PI / 2, paint: '#4c1d95', variant: 'sedan' },
   { x: -43.2, z: -3.35, rotY: Math.PI / 2, paint: '#0f766e', variant: 'pickup' },
   { x: 42.5, z: 3.35, rotY: -Math.PI / 2, paint: '#dc2626', variant: 'van' },
 ];
@@ -1192,26 +1192,59 @@ export const PARKED_CAR_COLLIDERS: AABBBox[] = PARKED_CAR_SPECS.map((car) => {
   };
 });
 
-// Greenway Park central fountain / rubble obstacle (r ~ 1.65)
+// Greenway Park central fountain, Lv.2 West Gazebo, corner trees, benches, sign posts, and Lv.3 East Trellis corner planter posts
 export const GREENWAY_FEATURE_COLLIDERS: AABBBox[] = [
+  // Central fountain / Lv.0 rubble mound
   { minX: -26.75, maxX: -23.25, minZ: 21.05, maxZ: 24.55 },
+  // West bandstand gazebo / Lv.0 rubble cluster
+  { minX: -29.55, maxX: -26.35, minZ: 21.25, maxZ: 24.35 },
+  // East trellis corner planter posts (center pergola walkway stays clear)
+  { minX: -23.5, maxX: -22.98, minZ: 21.4, maxZ: 21.92 },
+  { minX: -21.22, maxX: -20.7, minZ: 21.4, maxZ: 21.92 },
+  { minX: -23.5, maxX: -22.98, minZ: 23.68, maxZ: 24.2 },
+  { minX: -21.22, maxX: -20.7, minZ: 23.68, maxZ: 24.2 },
+  // 4 Park corner trees
+  { minX: -28.94, maxX: -28.26, minZ: 19.66, maxZ: 20.34 },
+  { minX: -21.74, maxX: -21.06, minZ: 19.66, maxZ: 20.34 },
+  { minX: -28.94, maxX: -28.26, minZ: 25.26, maxZ: 25.94 },
+  { minX: -21.74, maxX: -21.06, minZ: 25.26, maxZ: 25.94 },
+  // Park benches & north sign posts
+  { minX: -28.12, maxX: -26.68, minZ: 23.45, maxZ: 24.05 },
+  { minX: -23.32, maxX: -21.88, minZ: 21.55, maxZ: 22.15 },
+  { minX: -28.65, maxX: -26.55, minZ: 18.62, maxZ: 18.92 },
 ];
 
-// Footprint colliders aligned to each civic landmark's main structure so entrance steps/courtyards remain walkable
+// Footprint colliders aligned to each civic landmark's main structure, benches, poles & parked emergency vehicles
 const CIVIC_LANDMARK_COLLIDERS: AABBBox[] = [
-  // newApartments towers
+  // newApartments towers & lobby podium
   { minX: -41.0, maxX: -32.0, minZ: 27.1, maxZ: 31.8 },
-  // publicLibrary reading hall (West entrance steps at x=-2.5 stay clear!)
+  // publicLibrary reading hall, porch benches & portico columns (West entrance steps at x=-2.5 stay clear!)
   { minX: -2.2, maxX: 4.1, minZ: 17.0, maxZ: 22.25 },
-  // publicSchool main hall + STEM wing + portico
+  { minX: -3.96, maxX: -3.24, minZ: 16.44, maxZ: 17.76 },
+  { minX: -3.96, maxX: -3.24, minZ: 21.44, maxZ: 22.76 },
+  { minX: -2.98, maxX: -2.52, minZ: 17.78, maxZ: 18.22 },
+  { minX: -2.98, maxX: -2.52, minZ: 18.83, maxZ: 19.27 },
+  { minX: -2.98, maxX: -2.52, minZ: 19.93, maxZ: 20.37 },
+  { minX: -2.98, maxX: -2.52, minZ: 20.98, maxZ: 21.42 },
+  // publicSchool main hall + STEM wing + portico + bleachers + flagpole + hoop post
   { minX: -37.25, maxX: -28.05, minZ: -30.25, maxZ: -25.75 },
   { minX: -35.0, maxX: -32.6, minZ: -25.8, maxZ: -25.0 },
-  // policeStation precinct building (courtyard and doors stay clear!)
+  { minX: -26.7, maxX: -25.7, minZ: -28.25, maxZ: -24.55 },
+  { minX: -36.32, maxX: -35.88, minZ: -25.12, maxZ: -24.68 },
+  { minX: -28.32, maxX: -27.88, minZ: -29.72, maxZ: -29.28 },
+  // policeStation precinct building + lamp posts + parked patrol cruisers
   { minX: 26.65, maxX: 34.95, minZ: -29.05, maxZ: -24.18 },
-  // fireStation hall + hose tower
+  { minX: 32.5, maxX: 34.7, minZ: -24.3, maxZ: -21.6 },
+  { minX: 26.65, maxX: 28.75, minZ: -24.25, maxZ: -21.6 },
+  { minX: 28.88, maxX: 29.32, minZ: -24.87, maxZ: -24.43 },
+  { minX: 32.28, maxX: 32.72, minZ: -24.87, maxZ: -24.43 },
+  // fireStation hall + hose tower + parked fire engine
   { minX: 21.95, maxX: 29.75, minZ: 21.5, maxZ: 25.75 },
-  // communityHospital main wing
+  { minX: 22.4, maxX: 25.1, minZ: 20.0, maxZ: 21.55 },
+  // communityHospital main wing + solarium pier + parked ambulance
   { minX: 35.35, maxX: 42.25, minZ: 20.7, maxZ: 25.95 },
+  { minX: 35.25, maxX: 35.95, minZ: 23.05, maxZ: 23.75 },
+  { minX: 39.85, maxX: 42.35, minZ: 19.55, maxZ: 21.05 },
 ];
 
 const STREET_PROP_COLLIDERS: AABBBox[] = [
@@ -1221,6 +1254,11 @@ const STREET_PROP_COLLIDERS: AABBBox[] = [
   { minX: 28.0, maxX: 29.4, minZ: -13.1, maxZ: -12.1 },
   { minX: 44.7, maxX: 45.7, minZ: 5.1, maxZ: 6.5 },
   { minX: -10.2, maxX: -8.8, minZ: 28.7, maxZ: 29.7 },
+  // Street crates
+  { minX: -46.2, maxX: -45.4, minZ: -8.9, maxZ: -8.1 },
+  { minX: 28.35, maxX: 29.15, minZ: -8.75, maxZ: -7.95 },
+  { minX: 44.4, maxX: 45.2, minZ: -13.4, maxZ: -12.6 },
+  { minX: 27.6, maxX: 28.4, minZ: 10.2, maxZ: 11.0 },
   // Sidewalk trees
   { minX: -28.15, maxX: -27.45, minZ: 4.5, maxZ: 5.2 },
   { minX: -1.15, maxX: -0.45, minZ: 4.85, maxZ: 5.55 },
@@ -1228,6 +1266,47 @@ const STREET_PROP_COLLIDERS: AABBBox[] = [
   { minX: 27.15, maxX: 27.85, minZ: -5.2, maxZ: -4.5 },
   { minX: -17.95, maxX: -17.25, minZ: -24.85, maxZ: -24.15 },
   { minX: 17.25, maxX: 17.95, minZ: 24.15, maxZ: 24.85 },
+  // Curb fire hydrants
+  { minX: -21.45, maxX: -20.95, minZ: 4.3, maxZ: 4.8 },
+  { minX: -8.05, maxX: -7.55, minZ: 4.3, maxZ: 4.8 },
+  { minX: 7.55, maxX: 8.05, minZ: 4.3, maxZ: 4.8 },
+  { minX: 20.95, maxX: 21.45, minZ: 4.3, maxZ: 4.8 },
+  { minX: -21.45, maxX: -20.95, minZ: -4.8, maxZ: -4.3 },
+  { minX: 20.95, maxX: 21.45, minZ: -4.8, maxZ: -4.3 },
+  // Curbside newspaper dispenser boxes (aligned along outer curb strip z = ±4.7, clear of crosswalks)
+  { minX: -19.76, maxX: -19.24, minZ: 4.44, maxZ: 4.96 },
+  { minX: -6.66, maxX: -6.14, minZ: -4.96, maxZ: -4.44 },
+  { minX: 19.24, maxX: 19.76, minZ: -4.96, maxZ: -4.44 },
+  { minX: 6.14, maxX: 6.66, minZ: 4.44, maxZ: 4.96 },
+  // Utility poles along outer blocks
+  { minX: -46.42, maxX: -45.98, minZ: 4.33, maxZ: 4.77 },
+  { minX: -29.42, maxX: -28.98, minZ: 4.33, maxZ: 4.77 },
+  { minX: -46.42, maxX: -45.98, minZ: -4.77, maxZ: -4.33 },
+  { minX: -29.42, maxX: -28.98, minZ: -4.77, maxZ: -4.33 },
+  { minX: 28.98, maxX: 29.42, minZ: 4.33, maxZ: 4.77 },
+  { minX: 45.98, maxX: 46.42, minZ: 4.33, maxZ: 4.77 },
+  { minX: 28.98, maxX: 29.42, minZ: -4.77, maxZ: -4.33 },
+  { minX: 45.98, maxX: 46.42, minZ: -4.77, maxZ: -4.33 },
+  // Crossroads streetlight poles (curb-aligned so sidewalk lanes stay unobstructed)
+  { minX: -17.87, maxX: -17.43, minZ: 8.98, maxZ: 9.42 },
+  { minX: -10.57, maxX: -10.13, minZ: 8.98, maxZ: 9.42 },
+  { minX: -17.87, maxX: -17.43, minZ: -9.42, maxZ: -8.98 },
+  { minX: -10.57, maxX: -10.13, minZ: -9.42, maxZ: -8.98 },
+  { minX: 10.13, maxX: 10.57, minZ: 8.98, maxZ: 9.42 },
+  { minX: 17.43, maxX: 17.87, minZ: 8.98, maxZ: 9.42 },
+  { minX: 10.13, maxX: 10.57, minZ: -9.42, maxZ: -8.98 },
+  { minX: 17.43, maxX: 17.87, minZ: -9.42, maxZ: -8.98 },
+  // Traffic signal masts at both main intersections
+  { minX: -18.12, maxX: -17.68, minZ: -4.62, maxZ: -4.18 },
+  { minX: -10.32, maxX: -9.88, minZ: 4.18, maxZ: 4.62 },
+  { minX: 9.88, maxX: 10.32, minZ: -4.62, maxZ: -4.18 },
+  { minX: 17.68, maxX: 18.12, minZ: 4.18, maxZ: 4.62 },
+  // Garage bollards & cinema protruding box office
+  { minX: -24.8, maxX: -24.44, minZ: -7.66, maxZ: -7.3 },
+  { minX: -21.56, maxX: -21.2, minZ: -7.66, maxZ: -7.3 },
+  { minX: 31.7, maxX: 32.06, minZ: -7.56, maxZ: -7.2 },
+  { minX: 34.94, maxX: 35.3, minZ: -7.56, maxZ: -7.2 },
+  { minX: 1.45, maxX: 2.75, minZ: 25.88, maxZ: 26.76 },
 ];
 
 const SUBWAY_FULL_PIT_COLLIDERS: AABBBox[] = SUBWAY_STATIONS.map((sub) => ({
@@ -1323,8 +1402,6 @@ export function getActiveCityColliders(feetY: number, includeCars = true): AABBB
 export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
   ...CITY_COLLIDERS,
   ...SUBWAY_FULL_PIT_COLLIDERS,
-  // Keep pedestrians on perimeter paths around Greenway Park rather than walking through fountain/trellis/gazebo
-  { minX: -30.5, maxX: -19.5, minZ: 18.4, maxZ: 27.2 },
 ];
 
 export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
@@ -1668,8 +1745,8 @@ export const POLICE_PATROLS: PolicePatrolRoute[] = [
       { x: 9.15, z: -24.8 },
       { x: 19.6, z: -24.8 },
       { x: 19.6, z: -15.2 },
-      { x: 18.48, z: -15.2 },
-      { x: 18.48, z: -6.25 },
+      { x: 18.45, z: -15.2 },
+      { x: 18.45, z: -6.25 },
       { x: 38.0, z: -6.25 },
       { x: 38.0, z: 6.25 },
       { x: 9.0, z: 6.25 },
@@ -1892,3 +1969,134 @@ export function resolveCircleCollisions(
 
   return { x: rx, z: rz };
 }
+
+export function isPointClearOfColliders(
+  x: number,
+  z: number,
+  clearance: number,
+  colliders: AABBBox[],
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
+): boolean {
+  if (
+    x < bounds.minX + clearance ||
+    x > bounds.maxX - clearance ||
+    z < bounds.minZ + clearance ||
+    z > bounds.maxZ - clearance
+  ) {
+    return false;
+  }
+  const cSq = clearance * clearance;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    const cx = x < b.minX ? b.minX : x > b.maxX ? b.maxX : x;
+    const cz = z < b.minZ ? b.minZ : z > b.maxZ ? b.maxZ : z;
+    const dx = x - cx;
+    const dz = z - cz;
+    if (dx * dx + dz * dz < cSq) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const STEER_OFFSETS = [0, 0.34, -0.34, 0.7, -0.7, 1.08, -1.08, 1.48, -1.48];
+
+export function steerClearStep(
+  x: number,
+  z: number,
+  targetX: number,
+  targetZ: number,
+  stepDist: number,
+  radius: number,
+  colliders: AABBBox[],
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  detourBias = 1,
+  dynamicCircles: Array<{ x: number; z: number; r: number }> = []
+): { x: number; z: number; dirX: number; dirZ: number; blockedAhead: boolean } {
+  const toX = targetX - x;
+  const toZ = targetZ - z;
+  const distToTarget = Math.hypot(toX, toZ);
+  if (distToTarget < 0.0001 || stepDist <= 0) {
+    return { x, z, dirX: 0, dirZ: 1, blockedAhead: false };
+  }
+
+  const baseAngle = Math.atan2(toX, toZ);
+  const probeNear = Math.min(0.68, Math.max(stepDist, distToTarget));
+  const probeFar = Math.min(1.45, Math.max(stepDist * 2.2, Math.min(distToTarget, 1.45)));
+  const avoidClearance = radius + 0.11;
+
+  let bestScore = -Infinity;
+  let bestAngle = baseAngle;
+  let straightBlocked = false;
+
+  for (let idx = 0; idx < STEER_OFFSETS.length; idx++) {
+    const rawOff = STEER_OFFSETS[idx];
+    const off = rawOff === 0 ? 0 : rawOff * (detourBias >= 0 ? 1 : -1);
+    const ang = baseAngle + off;
+    const ux = Math.sin(ang);
+    const uz = Math.cos(ang);
+
+    const p1x = x + ux * probeNear;
+    const p1z = z + uz * probeNear;
+    const p2x = x + ux * probeFar;
+    const p2z = z + uz * probeFar;
+
+    const clearNear = isPointClearOfColliders(p1x, p1z, avoidClearance, colliders, bounds);
+    const clearFar =
+      probeFar <= probeNear + 0.05 ||
+      isPointClearOfColliders(p2x, p2z, radius + 0.06, colliders, bounds);
+
+    if (idx === 0 && (!clearNear || !clearFar)) {
+      straightBlocked = true;
+    }
+
+    let dynPenalty = 0;
+    for (let j = 0; j < dynamicCircles.length; j++) {
+      const dc = dynamicCircles[j];
+      const d1 = Math.hypot(p1x - dc.x, p1z - dc.z);
+      const minD = radius + dc.r + 0.25;
+      if (d1 < minD) {
+        dynPenalty += (minD - d1) * 4.5;
+      }
+      if (probeFar > probeNear + 0.05) {
+        const d2 = Math.hypot(p2x - dc.x, p2z - dc.z);
+        if (d2 < minD) {
+          dynPenalty += (minD - d2) * 2.0;
+        }
+      }
+    }
+
+    const goalAlign = Math.cos(off);
+    const score =
+      (clearNear ? 6.0 : -8.0) +
+      (clearFar ? 3.2 : -3.0) +
+      goalAlign * 2.4 -
+      Math.abs(off) * 0.45 -
+      dynPenalty;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestAngle = ang;
+    }
+    // Early exit when straight path is completely unobstructed
+    if (idx === 0 && clearNear && clearFar && dynPenalty === 0) {
+      bestAngle = ang;
+      break;
+    }
+  }
+
+  const chosenUx = Math.sin(bestAngle);
+  const chosenUz = Math.cos(bestAngle);
+  const rawNextX = x + chosenUx * stepDist;
+  const rawNextZ = z + chosenUz * stepDist;
+  const resolved = resolveCircleCollisions(rawNextX, rawNextZ, radius, colliders, bounds);
+
+  return {
+    x: resolved.x,
+    z: resolved.z,
+    dirX: chosenUx,
+    dirZ: chosenUz,
+    blockedAhead: straightBlocked,
+  };
+}
+

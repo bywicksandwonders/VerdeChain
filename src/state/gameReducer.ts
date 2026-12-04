@@ -3762,15 +3762,19 @@ export function buyOrEquipWeapon(
     sector: 'operation',
   });
   owned.push(weaponId);
+  const nextAmmo = normalizeWeaponAmmo(next.weaponAmmo, owned);
+  const starterRounds = CALIBER_DEFS[weapon.caliberId]?.packSize ?? 24;
+  nextAmmo[weapon.caliberId] = (nextAmmo[weapon.caliberId] ?? 0) + starterRounds;
 
   return {
     state: {
       ...next,
       ownedWeapons: owned,
       equippedWeaponId: weaponId,
+      weaponAmmo: nextAmmo,
     },
     ok: true,
-    message: `Purchased & equipped ${weapon.name} (${weapon.damage} DMG).`,
+    message: `Purchased & equipped ${weapon.name} (+${starterRounds} ${CALIBER_DEFS[weapon.caliberId].shortLabel} rds in Backpack).`,
   };
 }
 

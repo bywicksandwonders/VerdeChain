@@ -18,9 +18,11 @@ import {
   FACILITY_PORTALS,
   getActiveCityColliders,
   getCityGroundElevation,
+  isPointClearOfColliders,
   PARKED_CAR_SPECS,
   POLICE_PATROLS,
   resolveCircleCollisions,
+  steerClearStep,
   SUBWAY_STATIONS,
   SubwayStationDef,
 } from '../data/cityMap';
@@ -35,7 +37,7 @@ import {
   getGrowPropertyDef,
   STRAINS,
 } from '../data/catalog';
-import { getBagStockSummary, getStreetCopBribeCost } from '../state/gameReducer';
+import { getStreetCopBribeCost } from '../state/gameReducer';
 import {
   getBusinessUnlockTier,
   getEffectiveBuildingLevel,
@@ -143,6 +145,14 @@ interface CombatParticle {
   vy: number;
   vz: number;
   life: number;
+  bouncesLeft?: number;
+  groundY?: number;
+}
+
+interface GorePoolRuntime {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
 }
 
 interface TrafficCarRuntime {
@@ -236,10 +246,12 @@ export interface WorldCallbacks {
   onOutOfReachHint?: (message: string) => void;
   onPointerLockChange?: (locked: boolean) => void;
   onPlayerDamaged?: (damage: number) => void;
-  onHitmanDefeated?: (bountyLTC: number) => void;
+  onHitmanDefeated?: (bountyLTC: number, isHeadshot?: boolean) => void;
   onHitmanAmbush?: (count: number, tierLabel: string) => void;
   onCycleWeapon?: (direction: 1 | -1) => void;
   onWeaponHolsteredFireHint?: () => void;
+  onTryConsumeAmmo?: (weaponId: WeaponId) => boolean;
+  onWeaponOutOfAmmo?: (weaponId: WeaponId) => void;
 }
 
 export class WorldEngine {
@@ -367,6 +379,7 @@ export class WorldEngine {
   private bulletTracers: BulletTracer[] = [];
   private enemyBolts: EnemyBolt[] = [];
   private combatSparks: CombatParticle[] = [];
+  private gorePools: GorePoolRuntime[] = [];
   private hitmanSpawnTimer = 28;
   private fireCooldown = 0;
   private recoilAnimTimer = 0;
@@ -622,7 +635,7 @@ export class WorldEngine {
     this.tick();
   }
 
-  private rebuildFpWeaponViewmodel(weaponId: WeaponId | null) {
+  private rebuildFpWeaponViewmodel(weaponId: WeaponId | null, appearance?: CharacterAppearance) {
     while (this.fpWeaponRoot.children.length > 0) {
       this.fpWeaponRoot.remove(this.fpWeaponRoot.children[0]);
     }
@@ -637,23 +650,40 @@ export class WorldEngine {
       return;
     }
 
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      this.fpWeaponGeos.push(g);
+      return g;
+    };
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      this.fpWeaponMats.push(m);
+      return m;
+    };
+
     const fpGun = buildWeaponMeshGroup(
       weaponDef.weaponClass,
       weaponDef.colorHex,
-      (g) => {
-        this.fpWeaponGeos.push(g);
-        return g;
-      },
-      (m) => {
-        this.fpWeaponMats.push(m);
-        return m;
-      }
+      trackGeo,
+      trackMat
     );
     fpGun.rotation.order = 'YXZ';
-    fpGun.rotation.set(-Math.PI / 2, Math.PI, 0);
-    fpGun.scale.setScalar(1.3);
+    // Point barrel cleanly forward (-Z) in first-person right-hand space
+    fpGun.rotation.set(0, Math.PI, 0);
+    fpGun.scale.setScalar(1.25);
     this.fpWeaponRoot.add(fpGun);
-    this.fpWeaponRoot.position.set(0.25, -0.21, -0.44);
+
+    // Subtle right forearm sleeve + hand gripping the weapon stock/pistol grip
+    const look = appearance ?? sanitizeAppearance(this.latestState.appearance);
+    const sleeveMat = trackMat(new THREE.MeshStandardMaterial({ color: look.outfitColor, roughness: 0.78 }));
+    const skinMat = trackMat(new THREE.MeshStandardMaterial({ color: look.skinTone, roughness: 0.72 }));
+
+    const rightHand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.11, 0.1)), skinMat);
+    rightHand.position.set(0.005, -0.055, 0.055);
+    const rightForearm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.1, 0.28)), sleeveMat);
+    rightForearm.position.set(0.035, -0.1, 0.21);
+    rightForearm.rotation.set(0.24, -0.14, 0);
+    this.fpWeaponRoot.add(rightHand, rightForearm);
+
+    this.fpWeaponRoot.position.set(0.26, -0.21, -0.44);
   }
 
   public updatePlayerAppearance(rawAppearance: CharacterAppearance, weaponId?: WeaponId | null) {
@@ -688,7 +718,7 @@ export class WorldEngine {
     this.rightArm = rig.rightArm;
     this.playerGunGroup = rig.gunGroup;
     this.playerGroup.add(rig.group);
-    this.rebuildFpWeaponViewmodel(resolvedWeapon);
+    this.rebuildFpWeaponViewmodel(resolvedWeapon, appearance);
   }
 
   public setMobileAim(active: boolean) {
@@ -1747,13 +1777,13 @@ export class WorldEngine {
       this.cityGroup.add(hg);
     }
 
-    // Newspaper dispenser boxes cleanly placed away from crosswalks & trees
+    // Newspaper dispenser boxes cleanly placed along curb strips away from crosswalks & trees
     const newsColors = ['#dc2626', '#2563eb', '#eab308'];
     const newsSpots: Array<[number, number, number]> = [
-      [-19.5, 6.3, 0],
-      [-9.2, -6.2, Math.PI],
-      [19.5, -6.3, Math.PI],
-      [9.2, 6.2, 0],
+      [-19.5, 4.7, 0],
+      [-6.4, -4.7, Math.PI],
+      [19.5, -4.7, Math.PI],
+      [6.4, 4.7, 0],
     ];
     newsSpots.forEach(([nx, nz, nrot], idx) => {
       const box = new THREE.Mesh(
@@ -1851,14 +1881,14 @@ export class WorldEngine {
     });
 
     const lampSpots: Array<[number, number, number]> = [
-      [-17.9, 9.2, 1],
-      [-10.1, 9.2, -1],
-      [-17.9, -9.2, 1],
-      [-10.1, -9.2, -1],
-      [10.1, 9.2, 1],
-      [17.9, 9.2, -1],
-      [10.1, -9.2, 1],
-      [17.9, -9.2, -1],
+      [-17.65, 9.2, 1],
+      [-10.35, 9.2, -1],
+      [-17.65, -9.2, 1],
+      [-10.35, -9.2, -1],
+      [10.35, 9.2, 1],
+      [17.65, 9.2, -1],
+      [10.35, -9.2, 1],
+      [17.65, -9.2, -1],
     ];
     for (const [lx, lz, armDir] of lampSpots) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.3, 8), poleMat);
@@ -1989,6 +2019,7 @@ export class WorldEngine {
     const npcHitMat = new THREE.MeshBasicMaterial({ visible: false });
     const distLooks: CharacterAppearance[] = [
       {
+        gender: 'male',
         skinTone: '#d4996a',
         hairOrHat: 'cap',
         hairColor: '#0f172a',
@@ -1998,8 +2029,9 @@ export class WorldEngine {
         outfitColor: '#f59e0b',
       },
       {
+        gender: 'female',
         skinTone: '#f2c9a5',
-        hairOrHat: 'short_hair',
+        hairOrHat: 'long_waves',
         hairColor: '#3f2a1d',
         eyeStyle: 'chill',
         facialHair: 'none',
@@ -2007,6 +2039,7 @@ export class WorldEngine {
         outfitColor: '#a855f7',
       },
       {
+        gender: 'male',
         skinTone: '#84502e',
         hairOrHat: 'beanie',
         hairColor: '#334155',
@@ -2016,11 +2049,12 @@ export class WorldEngine {
         outfitColor: '#0284c7',
       },
       {
+        gender: 'female',
         skinTone: '#b07246',
-        hairOrHat: 'bucket',
+        hairOrHat: 'ponytail',
         hairColor: '#0f172a',
         eyeStyle: 'wide',
-        facialHair: 'stubble',
+        facialHair: 'none',
         glasses: 'round',
         outfitColor: '#10b981',
       },
@@ -2064,7 +2098,7 @@ export class WorldEngine {
       this.distRings.set(spot.distributorId, ring);
     });
 
-    // 7. Patrolling Police Officers (Walk-Up Bribeable)
+    // 7. Patrolling Police Officers (Allied Watch & Hitman Defense + Walk-Up Retainer Bribe)
     const copHitMat = new THREE.MeshBasicMaterial({ visible: false });
     POLICE_PATROLS.forEach((route, idx) => {
       const copGroup = new THREE.Group();
@@ -2078,14 +2112,16 @@ export class WorldEngine {
         reach: 3.4,
       } as InteractMeta;
 
+      const isFemaleCop = idx % 2 === 1;
       const copRig = buildCharacterRig(
         {
-          skinTone: idx % 2 === 0 ? '#eab68d' : '#b07246',
+          gender: isFemaleCop ? 'female' : 'male',
+          skinTone: isFemaleCop ? '#b07246' : '#eab68d',
           hairOrHat: 'cap',
-          hairColor: '#1e3a8a',
+          hairColor: isFemaleCop ? '#1e1b4b' : '#1e3a8a',
           eyeStyle: 'focused',
-          facialHair: idx === 1 ? 'stubble' : 'none',
-          glasses: idx === 2 ? 'aviators' : 'none',
+          facialHair: isFemaleCop ? 'none' : 'stubble',
+          glasses: idx === 0 ? 'aviators' : 'none',
           outfitColor: '#1d4ed8',
         },
         {
@@ -2093,6 +2129,8 @@ export class WorldEngine {
           withLocatorRing: false,
           pantsColor: '#0f172a',
           badgeColor: '#facc15',
+          weaponColor: '#334155',
+          weaponClass: 'pistol',
         }
       );
       this.npcRigs.push(copRig);
@@ -2976,6 +3014,7 @@ export class WorldEngine {
 
     const rig = buildCharacterRig(
       {
+        gender: cit.gender || 'male',
         skinTone: cit.skinTone,
         hairOrHat: cit.hairOrHat || (cit.hasHat ? 'cap' : 'short_hair'),
         hairColor: cit.hairColor,
@@ -3025,8 +3064,15 @@ export class WorldEngine {
         routeNodeIds = path;
         routeIndex = Math.min(path.length - 1, Math.max(1, Math.floor(path.length * (0.28 + (idx % 4) * 0.14))));
         const wp = CITY_SIDEWALK_NODES[path[routeIndex - 1]] || homeNode;
-        startX = wp.x + ((idx % 3) - 1) * 0.28;
-        startZ = wp.z + ((idx % 2) - 0.5) * 0.28;
+        const safeInit = resolveCircleCollisions(
+          wp.x + ((idx % 3) - 1) * 0.24,
+          wp.z + ((idx % 2) - 0.5) * 0.24,
+          0.34,
+          CITIZEN_AVOID_COLLIDERS,
+          CITY_BOUNDS
+        );
+        startX = safeInit.x;
+        startZ = safeInit.z;
         nextTripDelay = 0;
       }
     }
@@ -3141,6 +3187,24 @@ export class WorldEngine {
     const simMult = Math.max(1, this.latestState.simSpeed || 1);
     const stepDt = dt * simMult;
 
+    // Shared dynamic obstacle circles (moving traffic cars, player, patrolling cops, hitmen)
+    const baseDynObstacles: Array<{ x: number; z: number; r: number }> = [];
+    for (let ci = 0; ci < this.trafficCars.length; ci++) {
+      const car = this.trafficCars[ci];
+      baseDynObstacles.push({ x: car.x, z: car.z, r: 1.55 });
+    }
+    if (!this.titleOrbit && this.activeZone === 'city') {
+      baseDynObstacles.push({ x: this.playerX, z: this.playerZ, r: 0.42 });
+    }
+    for (let ci = 0; ci < this.cops.length; ci++) {
+      const cp = this.cops[ci];
+      baseDynObstacles.push({ x: cp.x, z: cp.z, r: 0.36 });
+    }
+    for (let hi = 0; hi < this.hitmen.length; hi++) {
+      const hm = this.hitmen[hi];
+      baseDynObstacles.push({ x: hm.x, z: hm.z, r: 0.4 });
+    }
+
     for (let i = 0; i < this.citizenRuntimes.length; i++) {
       const rt = this.citizenRuntimes[i];
       const profile = savedCitizens.find((c) => c.id === rt.id);
@@ -3167,9 +3231,9 @@ export class WorldEngine {
           const homeNode = CITY_SIDEWALK_NODES[homeNodeId];
           if (homeNode && path.length > 0) {
             const safeStart = resolveCircleCollisions(
-              homeNode.x + ((i % 3) - 1) * 0.24,
-              homeNode.z + ((i % 2) - 0.5) * 0.24,
-              0.32,
+              homeNode.x + ((i % 3) - 1) * 0.2,
+              homeNode.z + ((i % 2) - 0.5) * 0.2,
+              0.34,
               CITIZEN_AVOID_COLLIDERS,
               CITY_BOUNDS
             );
@@ -3226,8 +3290,8 @@ export class WorldEngine {
       }
 
       const isFinalWp = rt.routeIndex >= rt.routeNodeIds.length - 1;
-      const prevWpId = rt.routeIndex > 0 ? rt.routeNodeIds[rt.routeIndex - 1] : null;
-      const prevWp = prevWpId ? CITY_SIDEWALK_NODES[prevWpId] : null;
+      const prevWpId = rt.routeIndex > 0 ? rt.routeIndex - 1 : null;
+      const prevWp = prevWpId !== null ? CITY_SIDEWALK_NODES[rt.routeNodeIds[prevWpId]] : null;
       let offX = 0;
       let offZ = 0;
       if (!isFinalWp && prevWp) {
@@ -3237,13 +3301,46 @@ export class WorldEngine {
         if (segLen > 0.05) {
           const rx = segZ / segLen;
           const rz = -segX / segLen;
-          const laneOffset = 0.28 + rt.lanePref;
-          offX = rx * laneOffset;
-          offZ = rz * laneOffset;
+          const laneOffset = THREE.MathUtils.clamp(rt.lanePref * 0.72, -0.32, 0.32);
+          if (
+            isPointClearOfColliders(
+              wp.x + rx * laneOffset,
+              wp.z + rz * laneOffset,
+              0.42,
+              CITIZEN_AVOID_COLLIDERS,
+              CITY_BOUNDS
+            )
+          ) {
+            offX = rx * laneOffset;
+            offZ = rz * laneOffset;
+          } else if (
+            isPointClearOfColliders(
+              wp.x - rx * laneOffset,
+              wp.z - rz * laneOffset,
+              0.42,
+              CITIZEN_AVOID_COLLIDERS,
+              CITY_BOUNDS
+            )
+          ) {
+            offX = -rx * laneOffset;
+            offZ = -rz * laneOffset;
+          }
         }
       } else {
-        offX = ((i % 3) - 1) * 0.24;
-        offZ = (((i >> 1) % 3) - 1) * 0.24;
+        const candX = ((i % 3) - 1) * 0.16;
+        const candZ = (((i >> 1) % 3) - 1) * 0.16;
+        if (
+          isPointClearOfColliders(
+            wp.x + candX,
+            wp.z + candZ,
+            0.4,
+            CITIZEN_AVOID_COLLIDERS,
+            CITY_BOUNDS
+          )
+        ) {
+          offX = candX;
+          offZ = candZ;
+        }
       }
 
       const tx = wp.x + offX;
@@ -3252,7 +3349,7 @@ export class WorldEngine {
       const dz = tz - rt.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 0.34) {
+      if (dist < 0.38) {
         rt.stuckTimer = 0;
         if (rt.routeIndex < rt.routeNodeIds.length - 1) {
           rt.routeIndex += 1;
@@ -3271,10 +3368,36 @@ export class WorldEngine {
         }
       } else {
         const moveStep = Math.min(dist, rt.speed * stepDt);
-        let nx = rt.x + (dx / dist) * moveStep;
-        let nz = rt.z + (dz / dist) * moveStep;
 
-        // Strong personal-space bubble + lateral passing separation to prevent conga-line clumping
+        // Nearby visible citizens for local personal-space & whisker avoidance
+        const dynCircles = [...baseDynObstacles];
+        for (let j = 0; j < this.citizenRuntimes.length; j++) {
+          if (j === i) continue;
+          const other = this.citizenRuntimes[j];
+          if (!other.group.visible || other.activity === 'at_home') continue;
+          const dOther = Math.hypot(other.x - rt.x, other.z - rt.z);
+          if (dOther < 2.6) {
+            dynCircles.push({ x: other.x, z: other.z, r: 0.3 });
+          }
+        }
+
+        const steered = steerClearStep(
+          rt.x,
+          rt.z,
+          tx,
+          tz,
+          moveStep,
+          0.32,
+          CITIZEN_AVOID_COLLIDERS,
+          CITY_BOUNDS,
+          rt.detourSign,
+          dynCircles
+        );
+
+        let nx = steered.x;
+        let nz = steered.z;
+
+        // Soft personal-space repulsion so passersby never overlap bodies
         for (let j = 0; j < this.citizenRuntimes.length; j++) {
           if (j === i) continue;
           const other = this.citizenRuntimes[j];
@@ -3282,15 +3405,14 @@ export class WorldEngine {
           const ox = nx - other.x;
           const oz = nz - other.z;
           const oDist = Math.hypot(ox, oz);
-          if (oDist > 0.001 && oDist < 1.15) {
-            const push = Math.min(0.24, (1.15 - oDist) * 0.42);
+          if (oDist > 0.001 && oDist < 0.85) {
+            const push = Math.min(0.16, (0.85 - oDist) * 0.35);
             nx += (ox / oDist) * push;
             nz += (oz / oDist) * push;
           }
         }
 
-        // Enforce strict collision avoidance against buildings, subway pits, park & parked cars
-        let resolved = resolveCircleCollisions(
+        const resolved = resolveCircleCollisions(
           nx,
           nz,
           0.32,
@@ -3299,14 +3421,9 @@ export class WorldEngine {
         );
         const moved = Math.hypot(resolved.x - rt.x, resolved.z - rt.z);
 
-        if (moved < moveStep * 0.22) {
+        if (moved < moveStep * 0.2) {
           rt.stuckTimer += stepDt;
-          if (rt.stuckTimer > 0.3) {
-            const tanX = rt.x + (-dz / dist) * rt.detourSign * rt.speed * stepDt;
-            const tanZ = rt.z + (dx / dist) * rt.detourSign * rt.speed * stepDt;
-            resolved = resolveCircleCollisions(tanX, tanZ, 0.32, CITIZEN_AVOID_COLLIDERS, CITY_BOUNDS);
-          }
-          if (rt.stuckTimer > 1.2) {
+          if (rt.stuckTimer > 0.9) {
             rt.detourSign *= -1;
             rt.stuckTimer = 0;
             if (rt.routeIndex < rt.routeNodeIds.length - 1) {
@@ -3332,7 +3449,7 @@ export class WorldEngine {
         rt.x = resolved.x;
         rt.z = resolved.z;
 
-        const targetYaw = Math.atan2(dx, dz);
+        const targetYaw = Math.atan2(steered.dirX, steered.dirZ);
         let yawDiff = targetYaw - rt.yaw;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
@@ -3950,26 +4067,23 @@ export class WorldEngine {
     }
 
     if (lotId === 'greenwayPark') {
-      const d1 = new THREE.Mesh(
-        new THREE.BoxGeometry(1.5, 1.0, 1.0),
+      const moundA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), rubbleMat);
+      moundA.scale.set(1.25, 0.6, 1.0);
+      moundA.position.set(0.0, 0.42, 0.0);
+      const moundB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 0), rubbleMat);
+      moundB.scale.set(1.2, 0.65, 1.0);
+      moundB.position.set(-2.9, 0.36, 0.1);
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.28, 0.85, 8),
+        new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.85 })
+      );
+      barrel.position.set(-0.6, 0.43, 0.55);
+      const dump = new THREE.Mesh(
+        new THREE.BoxGeometry(1.5, 0.9, 1.0),
         new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.85 })
       );
-      d1.position.set(-2.2, 0.5, -1.5);
-      d1.rotation.y = 0.22;
-      const d2 = new THREE.Mesh(
-        new THREE.BoxGeometry(1.4, 0.95, 0.95),
-        new THREE.MeshStandardMaterial({ color: '#3f3f46', roughness: 0.85 })
-      );
-      d2.position.set(2.1, 0.48, 1.4);
-      d2.rotation.y = -0.35;
-      g.add(d1, d2);
-
-      for (let i = 0; i < 6; i++) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 + (i % 3) * 0.16, 0), rubbleMat);
-        rock.position.set(-2.6 + i * 1.1, 0.22, i % 2 === 0 ? 1.2 : -1.0);
-        rock.scale.set(1.2, 0.5, 0.95);
-        g.add(rock);
-      }
+      dump.position.set(0.55, 0.45, -0.35);
+      g.add(moundA, moundB, barrel, dump);
     } else if (lotId === 'newApartments') {
       const shanty1 = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.3, 3.2), tinMat);
       shanty1.position.set(-2.0, 1.15, -1.2);
@@ -3978,9 +4092,9 @@ export class WorldEngine {
       roof1.rotation.z = -0.06;
 
       const shanty2 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, 3.0), plyMat);
-      shanty2.position.set(2.0, 1.05, 1.0);
+      shanty2.position.set(2.0, 1.05, -0.3);
       const roof2 = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.14, 3.3), tinMat);
-      roof2.position.set(2.0, 2.14, 1.0);
+      roof2.position.set(2.0, 2.14, -0.3);
       roof2.rotation.z = 0.08;
 
       const barrel = new THREE.Mesh(
@@ -4276,19 +4390,24 @@ export class WorldEngine {
         }
       }
       if (level >= 3) {
-        const drum = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.75, 1.15, 12), limestoneMat);
-        drum.position.set(0.9, 5.35, 0);
-        const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(1.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-          new THREE.MeshStandardMaterial({ color: '#0ea5e9', metalness: 0.45, roughness: 0.22 })
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.72, 1.05, 8), limestoneMat);
+        drum.position.set(0.9, 5.3, 0);
+        const skylight = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.36, 1.56, 0.62, 8),
+          glassMat
         );
-        dome.position.set(0.9, 5.9, 0);
+        skylight.position.set(0.9, 6.12, 0);
+        const copperCap = new THREE.Mesh(
+          new THREE.ConeGeometry(1.52, 0.78, 8),
+          new THREE.MeshStandardMaterial({ color: '#0f766e', metalness: 0.55, roughness: 0.35 })
+        );
+        copperCap.position.set(0.9, 6.82, 0);
         const lantern = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.32, 0.36, 0.65, 8),
+          new THREE.BoxGeometry(0.42, 0.55, 0.42),
           new THREE.MeshBasicMaterial({ color: '#fde68a' })
         );
-        lantern.position.set(0.9, 7.65, 0);
-        g.add(drum, dome, lantern);
+        lantern.position.set(0.9, 7.36, 0);
+        g.add(drum, skylight, copperCap, lantern);
       }
     } else if (lotId === 'publicSchool') {
       signAccent = '#f59e0b';
@@ -4374,13 +4493,15 @@ export class WorldEngine {
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 2.8, 8), slateMat);
       mast.position.set(-2.5, 6.8, -1.4);
 
-      const globeMat = new THREE.MeshBasicMaterial({ color: '#60a5fa' });
+      const precinctLampMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
       for (const gx of [-1.7, 1.7]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.4, 6), slateMat);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 0.12), slateMat);
         post.position.set(gx, 0.7, 1.75);
-        const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), globeMat);
-        globe.position.set(gx, 1.48, 1.75);
-        g.add(post, globe);
+        const lanternBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.32, 0.26), precinctLampMat);
+        lanternBox.position.set(gx, 1.54, 1.75);
+        const lanternCap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.34), slateMat);
+        lanternCap.position.set(gx, 1.74, 1.75);
+        g.add(post, lanternBox, lanternCap);
       }
 
       const cruiser = new THREE.Group();
@@ -4713,89 +4834,177 @@ export class WorldEngine {
 
     const steelMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.42 });
     const concreteMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.9 });
+    const oakMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#855832', roughness: 0.76 });
+    const pegMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#5c3c22', roughness: 0.85 });
+    const glassCaseMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0.38,
+      metalness: 0.3,
+      roughness: 0.14,
+    });
+    const velvetMat = new THREE.MeshStandardMaterial({ color: '#450a0a', roughness: 0.92 });
     const awningMat = new THREE.MeshStandardMaterial({
       map: this.textures.slumTin,
       normalMap: this.textures.tinNormal,
-      color: '#57534e',
-      roughness: 0.78,
-      metalness: 0.35,
+      color: '#44403c',
+      roughness: 0.75,
+      metalness: 0.4,
     });
-    const crateMat = new THREE.MeshStandardMaterial({ color: '#3f6212', roughness: 0.85, flatShading: true });
+    const crateMat = new THREE.MeshStandardMaterial({ color: '#3f6212', roughness: 0.82, flatShading: true });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.75, roughness: 0.3 });
     const sandbagMat = new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.94, flatShading: true });
-    const amberMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
+    const amberMat = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
 
     const pad = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.08, 2.5), concreteMat);
     pad.position.y = 0.04;
     pad.receiveShadow = true;
 
-    for (const px of [-1.65, 1.65]) {
-      for (const pz of [-1.0, 1.0]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 0.12), steelMat);
-        post.position.set(px, 1.28, pz);
+    for (const px of [-1.68, 1.68]) {
+      for (const pz of [-1.02, 1.02]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), steelMat);
+        post.position.set(px, 1.3, pz);
         post.castShadow = true;
         boothGroup.add(post);
       }
     }
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.3, 2.35, 0.12), steelMat);
-    backWall.position.set(0, 1.22, -1.0);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.36, 2.42, 0.14), steelMat);
+    backWall.position.set(0, 1.25, -1.02);
     backWall.castShadow = true;
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.14, 2.65), awningMat);
-    roof.position.set(0, 2.58, 0.05);
-    roof.rotation.x = 0.08;
-    roof.castShadow = true;
-
-    const sign = this.createSignMesh(
-      spot.shopName.toUpperCase(),
-      'HEAVY SURPLUS · NO PAPERWORK',
-      2.9,
-      0.66,
-      '#1c1917',
-      '#fde68a',
-      '#f97316'
-    );
-    sign.position.set(0, 2.88, 1.15);
-
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.96, 0.58), steelMat);
-    counter.position.set(0, 0.52, 0.78);
-    counter.castShadow = true;
-    for (let sx = -1.25; sx <= 1.25; sx += 0.5) {
-      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.34), sandbagMat);
-      bag.position.set(sx, 0.2, 1.12);
-      boothGroup.add(bag);
+    // Slatted oak pegboard gun rack panel mounted flush on inside back wall
+    const pegboard = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.48, 0.06), pegMat);
+    pegboard.position.set(0, 1.62, -0.92);
+    boothGroup.add(pegboard);
+    for (const railY of [1.14, 1.54, 1.94]) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.05, 0.04), steelMat);
+      slat.position.set(0, railY, -0.88);
+      boothGroup.add(slat);
     }
 
-    const lampBar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.14), amberMat);
-    lampBar.position.set(0, 2.4, 0.75);
-
-    const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.48), crateMat);
-    crateA.position.set(-1.35, 0.28, -0.2);
-    const crateB = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.4, 0.45), crateMat);
-    crateB.position.set(1.38, 0.26, -0.25);
-
-    // Mounted display firearms on pegboard back wall
-    const displaySpecs: Array<{ cls: 'shotgun' | 'rifle' | 'lmg'; col: string; x: number; y: number }> = [
-      { cls: 'shotgun', col: '#d97706', x: -0.95, y: 1.72 },
-      { cls: 'rifle', col: '#94a3b8', x: 0.05, y: 1.74 },
-      { cls: 'lmg', col: '#65a30d', x: 0.95, y: 1.32 },
+    // Properly oriented horizontal wall-mounted firearms (barrels aligned left-to-right along pegboard rails)
+    const wallRackSpecs: Array<{
+      cls: 'shotgun' | 'rifle' | 'dmr' | 'lmg';
+      col: string;
+      x: number;
+      y: number;
+      scale: number;
+    }> = [
+      { cls: 'shotgun', col: '#d97706', x: -0.68, y: 1.98, scale: 1.18 },
+      { cls: 'rifle', col: '#94a3b8', x: 0.62, y: 1.98, scale: 1.12 },
+      { cls: 'dmr', col: '#0ea5e9', x: -0.68, y: 1.58, scale: 1.15 },
+      { cls: 'lmg', col: '#65a30d', x: 0.62, y: 1.58, scale: 1.12 },
     ];
-    for (const sp of displaySpecs) {
+    for (const sp of wallRackSpecs) {
+      for (const hx of [sp.x - 0.24, sp.x + 0.18]) {
+        const hook = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.1), brassMat);
+        hook.position.set(hx, sp.y - 0.04, -0.85);
+        boothGroup.add(hook);
+      }
       const wMesh = buildWeaponMeshGroup(
         sp.cls,
         sp.col,
         (g) => g,
         (m) => m
       );
-      wMesh.position.set(sp.x, sp.y, -0.88);
-      wMesh.rotation.z = Math.PI / 2;
-      wMesh.scale.setScalar(1.25);
+      wMesh.position.set(sp.x - 0.18, sp.y, -0.81);
+      // Barrel points horizontally (+X) with optics upright (+Y)
+      wMesh.rotation.set(0, Math.PI / 2, 0);
+      wMesh.scale.setScalar(sp.scale);
       boothGroup.add(wMesh);
     }
 
-    // Vance "Iron" Krell behind counter
+    // Sloped corrugated roof + readable iron shop sign + recessed lighting strip
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.06, 0.14, 2.7), awningMat);
+    roof.position.set(0, 2.62, 0.04);
+    roof.rotation.x = 0.08;
+    roof.castShadow = true;
+
+    const sign = this.createSignMesh(
+      spot.shopName.toUpperCase(),
+      'IRON & BRASS · FIREARMS & AMMO',
+      2.95,
+      0.66,
+      '#1c1917',
+      '#fde68a',
+      '#f97316'
+    );
+    sign.position.set(0, 2.94, 1.16);
+
+    const lampBar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.07, 0.12), amberMat);
+    lampBar.position.set(0, 2.44, 0.72);
+    const backLamp = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.1), amberMat);
+    backLamp.position.set(0, 2.42, -0.78);
+
+    // Front glass-top pistol display showcase counter + oak frame + velvet pistol trays
+    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.68, 0.62), oakMat);
+    counterBase.position.set(0, 0.38, 0.78);
+    counterBase.castShadow = true;
+    const velvetTray = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.06, 0.48), velvetMat);
+    velvetTray.position.set(0, 0.74, 0.78);
+    const glassTop = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.24, 0.56), glassCaseMat);
+    glassTop.position.set(0, 0.88, 0.78);
+    const trimRail = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.05, 0.62), steelMat);
+    trimRail.position.set(0, 1.01, 0.78);
+    boothGroup.add(counterBase, velvetTray, glassTop, trimRail);
+
+    // Two pistols flat on velvet showcase tray
+    const counterPistols: Array<{ cls: 'pistol' | 'pdw'; col: string; x: number }> = [
+      { cls: 'pistol', col: '#94a3b8', x: -0.78 },
+      { cls: 'pdw', col: '#f59e0b', x: 0.72 },
+    ];
+    for (const cp of counterPistols) {
+      const pMesh = buildWeaponMeshGroup(
+        cp.cls,
+        cp.col,
+        (g) => g,
+        (m) => m
+      );
+      pMesh.position.set(cp.x, 0.8, 0.78);
+      pMesh.rotation.set(0, Math.PI / 2, Math.PI / 2);
+      pMesh.scale.setScalar(1.1);
+      boothGroup.add(pMesh);
+    }
+
+    // Gunsmith workbench & vise on West inside bay + stacked stenciled caliber ammo crates on East side
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.76, 1.05), oakMat);
+    bench.position.set(-1.26, 0.42, -0.36);
+    const vise = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.22), steelMat);
+    vise.position.set(-1.12, 0.88, -0.2);
+    const oilCan = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 8), brassMat);
+    oilCan.position.set(-1.34, 0.88, -0.58);
+
+    const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.5), crateMat);
+    crateA.position.set(1.26, 0.28, -0.34);
+    const ammoTinA = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.2), crateMat);
+    ammoTinA.position.set(1.22, 0.6, -0.34);
+    const ammoBand = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.21), brassMat);
+    ammoBand.position.set(1.22, 0.62, -0.34);
+
+    // Mounted bullseye target silhouette on right post interior
+    const targetBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.52, 0.38),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.85 })
+    );
+    targetBoard.position.set(1.61, 1.48, -0.32);
+    const bullseye = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.1, 0.05, 12),
+      new THREE.MeshBasicMaterial({ color: '#dc2626' })
+    );
+    bullseye.rotation.z = Math.PI / 2;
+    bullseye.position.set(1.59, 1.5, -0.32);
+
+    for (let sx = -1.25; sx <= 1.25; sx += 0.5) {
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.34), sandbagMat);
+      bag.position.set(sx, 0.2, 1.14);
+      boothGroup.add(bag);
+    }
+
+    // Vance "Iron" Krell behind counter holding shotgun in right hand
     const dealerRig = buildCharacterRig(
       {
+        gender: 'male',
         skinTone: '#c68642',
         hairOrHat: 'beanie',
         hairColor: '#292524',
@@ -4816,12 +5025,28 @@ export class WorldEngine {
     dealerRig.group.position.set(0, 0.06, -0.16);
     if (dealerRig.gunGroup) {
       dealerRig.rightArm.rotation.x = -0.35;
-      dealerRig.rightArm.rotation.z = -0.15;
+      dealerRig.rightArm.rotation.z = -0.12;
     }
     this.npcRigs.push(dealerRig);
     this.npcIdleMeshes.push({ obj: dealerRig.group, phase: 0.9 });
 
-    boothGroup.add(pad, backWall, roof, sign, counter, lampBar, crateA, crateB, dealerRig.group);
+    boothGroup.add(
+      pad,
+      backWall,
+      roof,
+      sign,
+      lampBar,
+      backLamp,
+      bench,
+      vise,
+      oilCan,
+      crateA,
+      ammoTinA,
+      ammoBand,
+      targetBoard,
+      bullseye,
+      dealerRig.group
+    );
     this.cityGroup.add(boothGroup);
 
     // Interactive pad & amber ring in front of the alley booth
@@ -6089,13 +6314,15 @@ export class WorldEngine {
     // Crew NPCs inside room
     const empColors = ['#2563eb', '#059669', '#d97706', '#7c3aed'];
     state.employees.forEach((emp, i) => {
+      const isFemale = emp.defId === 'emp_elena' || emp.defId === 'emp_naya' || i % 2 === 1;
       const empRig = buildCharacterRig(
         {
-          skinTone: i % 2 === 0 ? '#d4996a' : '#eab68d',
-          hairOrHat: i % 2 === 0 ? 'beanie' : 'cap',
-          hairColor: '#0f172a',
+          gender: isFemale ? 'female' : 'male',
+          skinTone: isFemale ? (emp.defId === 'emp_naya' ? '#84502e' : '#eab68d') : '#d4996a',
+          hairOrHat: isFemale ? (emp.defId === 'emp_elena' ? 'ponytail' : 'bob_cut') : i % 2 === 0 ? 'beanie' : 'cap',
+          hairColor: isFemale && emp.defId === 'emp_elena' ? '#3f2a1d' : '#0f172a',
           eyeStyle: 'chill',
-          facialHair: i === 0 ? 'stubble' : 'none',
+          facialHair: isFemale ? 'none' : i === 0 ? 'stubble' : 'none',
           glasses: 'none',
           outfitColor: empColors[i % empColors.length],
         },
@@ -6924,18 +7151,20 @@ export class WorldEngine {
           distanceMeters: dist,
         };
       }
-      const bagSummary = getBagStockSummary(this.latestState.bag);
+      const inv = this.latestState.inventory;
+      const vaultUnits =
+        inv.driedFlowerGrams + inv.curedFlowerGrams + inv.oilGrams + inv.ediblesUnits;
       const shiftInfo = getDistributorShiftInfo(distDef.id, this.latestState.dayProgress);
-      const hasBagStock = bagSummary.totalUnits >= 0.5;
+      const hasVaultStock = vaultUnits >= 0.5;
       return {
         type: 'distributor',
         id: `talk_${distDef.id}`,
-        actionText: hasBagStock
-          ? `Sell Bag Stock to ${distDef.name}`
+        actionText: hasVaultStock
+          ? `Sell Vault Stock to ${distDef.name}`
           : `Check In with ${distDef.name}`,
         subText: inReach
           ? `${spot?.spotName || 'Corner'} · ${shiftInfo.badgeLabel}${
-              hasBagStock ? ' · Instant Direct P2P Sales' : ' · Pack Bag [B] indoors to deal'
+              hasVaultStock ? ' · Instant Direct P2P Sales' : ' · Harvest & process stock indoors'
             }`
           : `Walk closer (${dist.toFixed(1)}m) to talk`,
         hovered: true,
@@ -7042,20 +7271,23 @@ export class WorldEngine {
     if (meta.type === 'police_cop') {
       const copId = String(meta.id);
       const curDayFloat = this.latestState.day + this.latestState.dayProgress / 100;
-      const bribedUntil = this.latestState.copBribes?.[copId] ?? 0;
-      const isBribed = bribedUntil > curDayFloat + 0.05;
+      const retainerUntil = this.latestState.retainerPaidUntilDay ?? 0;
+      const copBribedUntil = this.latestState.copBribes?.[copId] ?? 0;
+      const isProtected = retainerUntil > curDayFloat + 0.05 || copBribedUntil > curDayFloat + 0.05;
+      const hoursLeft = Math.max(0, (Math.max(retainerUntil, copBribedUntil) - curDayFloat) * 24);
+      const standing = Math.round(this.latestState.policeStanding ?? 78);
       const cost = getStreetCopBribeCost(this.latestState);
       return {
         type: 'police_cop',
         id: copId,
-        actionText: isBribed
-          ? 'Officer Paid Off (Looking Away)'
-          : `Bribe Patrol Officer (From ${cost.toFixed(3)} LTC)`,
+        actionText: isProtected
+          ? `Precinct Retainer Active (${standing}% Standing)`
+          : `Pay Police Bribe / Retainer (From ${cost.toFixed(3)} LTC)`,
         subText: inReach
-          ? isBribed
-            ? `Safe passage for ${((bribedUntil - curDayFloat) * 24).toFixed(0)}h · Cone disabled`
-            : 'Choose 1-day, 3-day, or 7-day patrol pass'
-          : `Walk closer (${dist.toFixed(1)}m) to slip bribe`,
+          ? isProtected
+            ? `${hoursLeft.toFixed(0)}h street protection left · Cops target Hollow Veil hitmen`
+            : `Standing ${standing}% · Top up precinct protection & hitman defense`
+          : `Walk closer (${dist.toFixed(1)}m) to pay precinct retainer`,
         hovered: true,
         inReach,
         distanceMeters: dist,
@@ -7777,12 +8009,12 @@ export class WorldEngine {
       return;
     }
 
-    const bagSummary = getBagStockSummary(this.latestState.bag);
-    const carryingContraband = bagSummary.hasContraband;
-    const suspicious = carryingContraband || this.latestState.heat >= 60;
+    const standing = this.latestState.policeStanding ?? 78;
+    const curDayFloat = this.latestState.day + this.latestState.dayProgress / 100;
+    const retainerActive = (this.latestState.retainerPaidUntilDay ?? 0) > curDayFloat;
+    const hostileToPlayer = standing < 45 || (this.latestState.heat >= 78 && standing < 65);
     const pLvl = this.getCivicLevel(this.latestState, 'policeStation');
     const precinctShield = pLvl >= 3 ? 0.16 : pLvl === 2 ? 0.32 : pLvl === 1 ? 0.55 : 1.0;
-    const curDayFloat = this.latestState.day + this.latestState.dayProgress / 100;
     const isNightShift = getClockInfo(this.latestState.dayProgress).isNightShift;
     const shiftSpeedMult = isNightShift ? 1.18 : 1.0;
 
@@ -7795,7 +8027,7 @@ export class WorldEngine {
 
       // Check line-of-sight for active Hollow Veil hitmen first so cops defend the street
       let spottedHitman: HitmanRuntime | null = null;
-      let spottedHitmanDist = 22.0;
+      let spottedHitmanDist = 28.0;
       for (const h of this.hitmen) {
         if (h.hp <= 0) continue;
         const hd = Math.hypot(h.x - cop.x, h.z - cop.z);
@@ -7816,15 +8048,17 @@ export class WorldEngine {
         cop.mesh.rotation.y = cop.yaw;
 
         if (cop.fireCooldown <= 0) {
-          cop.fireCooldown = 0.85;
+          cop.fireCooldown = 0.8;
+          // Fire from cop's right-hand service pistol (-X local)
           const origin = new THREE.Vector3(
-            cop.x + Math.sin(cop.yaw) * 0.35,
+            cop.x - Math.cos(cop.yaw) * 0.24 + Math.sin(cop.yaw) * 0.44,
             1.08,
-            cop.z + Math.cos(cop.yaw) * 0.35
+            cop.z + Math.sin(cop.yaw) * 0.24 + Math.cos(cop.yaw) * 0.44
           );
-          const targetPt = new THREE.Vector3(spottedHitman.x, 1.02, spottedHitman.z);
+          const hGroundY = getCityGroundElevation(spottedHitman.x, spottedHitman.z, 0.08);
+          const targetPt = new THREE.Vector3(spottedHitman.x, hGroundY + 1.02, spottedHitman.z);
           this.spawnTracer(origin, targetPt, '#38bdf8');
-          this.spawnImpactSparks(targetPt.x, targetPt.y, targetPt.z, '#38bdf8', 5);
+          this.spawnImpactSparks(targetPt.x, targetPt.y, targetPt.z, '#dc2626', 6);
           ps1Audio.playGunshot('compact_9mm');
 
           spottedHitman.hp = Math.max(0, spottedHitman.hp - 34);
@@ -7834,7 +8068,7 @@ export class WorldEngine {
           spottedHitman.hpFill.position.x = -(1 - ratio) * 0.38;
 
           if (spottedHitman.hp <= 0) {
-            this.spawnImpactSparks(spottedHitman.x, 1.0, spottedHitman.z, '#fbbf24', 10);
+            this.spawnHitmanGore(spottedHitman.x, hGroundY, spottedHitman.z, false);
             const bounty = spottedHitman.bountyLTC;
             this.cityGroup.remove(spottedHitman.group);
             spottedHitman.rig.dispose();
@@ -7845,7 +8079,7 @@ export class WorldEngine {
             spottedHitman.telegraphOrb.geometry.dispose();
             (spottedHitman.telegraphOrb.material as THREE.Material).dispose();
             this.hitmen = this.hitmen.filter((item) => item.id !== spottedHitman!.id);
-            this.callbacks.onHitmanDefeated?.(bounty);
+            this.callbacks.onHitmanDefeated?.(bounty, false);
           }
         }
       } else {
@@ -7858,25 +8092,28 @@ export class WorldEngine {
           cop.wpIndex = (cop.wpIndex + 1) % cop.waypoints.length;
         } else {
           const stepDist = cop.speed * shiftSpeedMult * dt;
-          let resolved = resolveCircleCollisions(
-            cop.x + (dx / dist) * stepDist,
-            cop.z + (dz / dist) * stepDist,
+          const copDyn: Array<{ x: number; z: number; r: number }> = [];
+          for (let ci = 0; ci < this.trafficCars.length; ci++) {
+            copDyn.push({ x: this.trafficCars[ci].x, z: this.trafficCars[ci].z, r: 1.55 });
+          }
+          if (!this.titleOrbit && this.activeZone === 'city') {
+            copDyn.push({ x: this.playerX, z: this.playerZ, r: 0.4 });
+          }
+          const steeredCop = steerClearStep(
+            cop.x,
+            cop.z,
+            target.x,
+            target.z,
+            stepDist,
             0.36,
             CITIZEN_AVOID_COLLIDERS,
-            CITY_BOUNDS
+            CITY_BOUNDS,
+            1,
+            copDyn
           );
-          if (Math.hypot(resolved.x - cop.x, resolved.z - cop.z) < stepDist * 0.25) {
-            resolved = resolveCircleCollisions(
-              cop.x + (-dz / dist) * stepDist,
-              cop.z + (dx / dist) * stepDist,
-              0.36,
-              CITIZEN_AVOID_COLLIDERS,
-              CITY_BOUNDS
-            );
-          }
-          cop.x = resolved.x;
-          cop.z = resolved.z;
-          cop.yaw = Math.atan2(dx, dz);
+          cop.x = steeredCop.x;
+          cop.z = steeredCop.z;
+          cop.yaw = Math.atan2(steeredCop.dirX, steeredCop.dirZ);
         }
 
         cop.walkPhase += dt * 7.6 * shiftSpeedMult;
@@ -7884,7 +8121,7 @@ export class WorldEngine {
         cop.rig.leftLeg.rotation.x = swing;
         cop.rig.rightLeg.rotation.x = -swing;
         cop.rig.leftArm.rotation.x = -swing * 0.65;
-        cop.rig.rightArm.rotation.x = swing * 0.65;
+        cop.rig.rightArm.rotation.x = swing * 0.4;
         cop.rig.group.position.y = Math.abs(Math.sin(cop.walkPhase)) * 0.03;
 
         cop.mesh.position.set(cop.x, getCityGroundElevation(cop.x, cop.z, 0.09), cop.z);
@@ -7897,13 +8134,14 @@ export class WorldEngine {
       }
 
       const isBribed =
+        retainerActive ||
         this.patrolImmunityTimer > 0 ||
         (this.latestState.copBribes?.[cop.id] ?? 0) > curDayFloat;
       cop.bribed = isBribed;
 
       const alertRadius = isNightShift ? 4.8 : 5.4;
       let copSpotted = false;
-      if (!isBribed && suspicious && !spottedHitman) {
+      if (!isBribed && hostileToPlayer && !spottedHitman) {
         const px = this.playerX - cop.x;
         const pz = this.playerZ - cop.z;
         const pDist = Math.hypot(px, pz);
@@ -7934,13 +8172,11 @@ export class WorldEngine {
     }
 
     if (anySpotted) {
-      this.copSuspicion = Math.min(100, this.copSuspicion + dt * 88 * precinctShield);
+      this.copSuspicion = Math.min(100, this.copSuspicion + dt * 76 * precinctShield);
       if (this.copSuspicion >= 100 && !this.bustFired) {
         this.bustFired = true;
         this.callbacks.onPoliceBust(
-          carryingContraband
-            ? 'A street patrol caught contraband inside your Carry Bag!'
-            : 'Patrol units flagged high heat around your block and moved in!'
+          'Your precinct retainer lapsed with police standing critically low!'
         );
       }
     } else {
@@ -7959,6 +8195,12 @@ export class WorldEngine {
 
   public clearHitmen() {
     this.clearProjectilesOnly();
+    for (const pool of this.gorePools) {
+      this.cityGroup.remove(pool.mesh);
+      pool.mesh.geometry.dispose();
+      (pool.mesh.material as THREE.Material).dispose();
+    }
+    this.gorePools = [];
     for (const h of this.hitmen) {
       this.cityGroup.remove(h.group);
       h.rig.dispose();
@@ -8016,6 +8258,86 @@ export class WorldEngine {
     }
   }
 
+  private spawnHitmanGore(x: number, groundY: number, z: number, isHeadshot: boolean) {
+    const chunkCount = isHeadshot ? 20 : 14;
+    const bloodPalette = ['#7f1d1d', '#991b1b', '#b91c1c', '#dc2626', '#450a0a'];
+    const baseBurstY = groundY + (isHeadshot ? 1.38 : 1.0);
+
+    // Visceral arterial chunks + fine crimson splatter droplets
+    for (let i = 0; i < chunkCount; i++) {
+      const isChunk = i % 3 === 0;
+      const sz = isChunk ? 0.09 + Math.random() * 0.07 : 0.045 + Math.random() * 0.04;
+      const geo = isChunk
+        ? new THREE.DodecahedronGeometry(sz, 0)
+        : new THREE.BoxGeometry(sz, sz, sz);
+      const mat = new THREE.MeshStandardMaterial({
+        color: bloodPalette[i % bloodPalette.length],
+        roughness: 0.35,
+        metalness: 0.08,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x + (Math.random() - 0.5) * 0.22, baseBurstY, z + (Math.random() - 0.5) * 0.22);
+      this.scene.add(mesh);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (isHeadshot ? 2.6 : 1.9) + Math.random() * 3.4;
+      this.combatSparks.push({
+        mesh,
+        vx: Math.cos(ang) * spd,
+        vy: (isHeadshot ? 2.8 : 1.9) + Math.random() * 2.8,
+        vz: Math.sin(ang) * spd,
+        life: 0.85 + Math.random() * 0.65,
+        bouncesLeft: isChunk ? 2 : 1,
+        groundY: groundY + 0.03,
+      });
+    }
+
+    // Persistent dark crimson asphalt blood pools that slowly fade
+    const poolCount = isHeadshot ? 3 : 2;
+    for (let p = 0; p < poolCount; p++) {
+      const r = p === 0 ? (isHeadshot ? 0.88 : 0.72) : 0.36 + Math.random() * 0.24;
+      const geo = new THREE.CircleGeometry(r, 14);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: p === 0 ? '#5c0707' : '#7f1d1d',
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const poolMesh = new THREE.Mesh(geo, mat);
+      const ox = p === 0 ? 0 : (Math.random() - 0.5) * 0.9;
+      const oz = p === 0 ? 0 : (Math.random() - 0.5) * 0.9;
+      poolMesh.position.set(x + ox, groundY + 0.025 + p * 0.002, z + oz);
+      this.cityGroup.add(poolMesh);
+      this.gorePools.push({ mesh: poolMesh, life: 12.0, maxLife: 12.0 });
+    }
+  }
+
+  private raySphereIntersectDist(
+    origX: number,
+    origY: number,
+    origZ: number,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number
+  ): number | null {
+    const ocX = origX - cx;
+    const ocY = origY - cy;
+    const ocZ = origZ - cz;
+    const b = ocX * dirX + ocY * dirY + ocZ * dirZ;
+    const c = ocX * ocX + ocY * ocY + ocZ * ocZ - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const sqrtD = Math.sqrt(disc);
+    const t1 = -b - sqrtD;
+    if (t1 > 0.1) return t1;
+    const t2 = -b + sqrtD;
+    return t2 > 0.1 ? t2 : null;
+  }
+
   private spawnTracer(
     start: THREE.Vector3,
     end: THREE.Vector3,
@@ -8050,6 +8372,13 @@ export class WorldEngine {
     }
     if (this.fireCooldown > 0) return false;
 
+    if (this.callbacks.onTryConsumeAmmo && !this.callbacks.onTryConsumeAmmo(weapon.id)) {
+      this.fireCooldown = 0.25;
+      ps1Audio.playError();
+      this.callbacks.onWeaponOutOfAmmo?.(weapon.id);
+      return false;
+    }
+
     this.fireCooldown = weapon.cooldownSec;
     this.recoilAnimTimer = 0.16;
     this.aimHoldTimer = 1.65;
@@ -8059,66 +8388,160 @@ export class WorldEngine {
     this.playerYaw = this.cameraYaw + Math.PI;
     this.playerGroup.rotation.y = this.playerYaw;
 
-    const camDir = new THREE.Vector3();
+    const rayOrigin = new THREE.Vector3();
+    const rayDir = new THREE.Vector3();
     if (useCursorRay) {
       this.hoverRaycaster.setFromCamera(this.pointerNdc, this.camera);
-      camDir.copy(this.hoverRaycaster.ray.direction).normalize();
+      rayOrigin.copy(this.hoverRaycaster.ray.origin);
+      rayDir.copy(this.hoverRaycaster.ray.direction).normalize();
     } else {
-      this.camera.getWorldDirection(camDir);
-      camDir.normalize();
+      rayOrigin.copy(this.camera.position);
+      this.camera.getWorldDirection(rayDir);
+      rayDir.normalize();
     }
 
-    const origin = new THREE.Vector3(
-      this.playerX + Math.sin(this.playerYaw + Math.PI / 2) * 0.18,
-      this.playerY + 1.18,
-      this.playerZ + Math.cos(this.playerYaw + Math.PI / 2) * 0.18
+    // Muzzle flash origin emanates cleanly from player's RIGHT hand in both 1P and 3P views
+    const rightX = Math.cos(this.cameraYaw);
+    const rightZ = -Math.sin(this.cameraYaw);
+    const fwdX = -Math.sin(this.cameraYaw);
+    const fwdZ = -Math.cos(this.cameraYaw);
+    const isFirst = this.settings.cameraMode === 'first';
+    const muzzleOrigin = new THREE.Vector3(
+      this.playerX + rightX * (isFirst ? 0.22 : 0.24) + fwdX * 0.36,
+      this.playerY + (isFirst ? 1.36 : 1.18),
+      this.playerZ + rightZ * (isFirst ? 0.22 : 0.24) + fwdZ * 0.36
     );
 
-    const aimDir = camDir.clone();
-    const minDot = useAimAssist ? 0.84 : useCursorRay ? 0.95 : 0.965;
     let bestTarget: HitmanRuntime | null = null;
-    let bestDist = weapon.range;
-    let bestScore = minDot;
+    let bestHitDist = weapon.range;
+    let bestIsHeadshot = false;
+    let bestHitPt: THREE.Vector3 | null = null;
 
+    // 1. True camera/cursor ray intersection: Head sphere checked BEFORE torso so clean headshots register accurately
     for (const h of this.hitmen) {
-      const toH = new THREE.Vector3(h.x - origin.x, 1.02 - origin.y, h.z - origin.z);
-      const d = toH.length();
-      if (d > weapon.range || d < 0.3) continue;
-      toH.divideScalar(d);
-      const dot = aimDir.dot(toH);
-      if (dot > bestScore) {
-        const blockedDist = this.isSegmentBlockedByBuilding(origin.x, origin.z, h.x, h.z);
-        if (blockedDist === null) {
+      const hGroundY = getCityGroundElevation(h.x, h.z, 0.08);
+      const headT = this.raySphereIntersectDist(
+        rayOrigin.x,
+        rayOrigin.y,
+        rayOrigin.z,
+        rayDir.x,
+        rayDir.y,
+        rayDir.z,
+        h.x,
+        hGroundY + 1.46,
+        h.z,
+        0.25
+      );
+      const chestT = this.raySphereIntersectDist(
+        rayOrigin.x,
+        rayOrigin.y,
+        rayOrigin.z,
+        rayDir.x,
+        rayDir.y,
+        rayDir.z,
+        h.x,
+        hGroundY + 0.98,
+        h.z,
+        0.38
+      );
+      const legsT = this.raySphereIntersectDist(
+        rayOrigin.x,
+        rayOrigin.y,
+        rayOrigin.z,
+        rayDir.x,
+        rayDir.y,
+        rayDir.z,
+        h.x,
+        hGroundY + 0.52,
+        h.z,
+        0.32
+      );
+
+      let candT: number | null = null;
+      let candHead = false;
+      if (headT !== null && (chestT === null || headT <= chestT + 0.24)) {
+        candT = headT;
+        candHead = true;
+      } else if (chestT !== null) {
+        candT = chestT;
+      } else if (legsT !== null) {
+        candT = legsT;
+      }
+
+      if (candT === null) continue;
+      const worldPt = rayOrigin.clone().addScaledVector(rayDir, candT);
+      const muzzleDist = muzzleOrigin.distanceTo(worldPt);
+      if (muzzleDist > weapon.range || muzzleDist >= bestHitDist) continue;
+      if (this.isSegmentBlockedByBuilding(muzzleOrigin.x, muzzleOrigin.z, h.x, h.z) !== null) {
+        continue;
+      }
+      bestTarget = h;
+      bestHitDist = muzzleDist;
+      bestIsHeadshot = candHead;
+      bestHitPt = worldPt;
+    }
+
+    // 2. Touch aim-assist fallback (body shot only; never auto-headshots)
+    if (!bestTarget && useAimAssist) {
+      let bestScore = 0.86;
+      for (const h of this.hitmen) {
+        const hGroundY = getCityGroundElevation(h.x, h.z, 0.08);
+        const toH = new THREE.Vector3(
+          h.x - muzzleOrigin.x,
+          hGroundY + 1.0 - muzzleOrigin.y,
+          h.z - muzzleOrigin.z
+        );
+        const d = toH.length();
+        if (d > weapon.range || d < 0.3) continue;
+        toH.divideScalar(d);
+        const dot = rayDir.dot(toH);
+        if (
+          dot > bestScore &&
+          this.isSegmentBlockedByBuilding(muzzleOrigin.x, muzzleOrigin.z, h.x, h.z) === null
+        ) {
           bestScore = dot;
           bestTarget = h;
-          bestDist = d;
+          bestHitDist = d;
+          bestIsHeadshot = false;
+          bestHitPt = new THREE.Vector3(h.x, hGroundY + 1.0, h.z);
         }
       }
     }
 
-    if (bestTarget) {
-      aimDir
-        .set(bestTarget.x - origin.x, 1.05 - origin.y, bestTarget.z - origin.z)
-        .normalize();
-    }
+    const aimDir = bestHitPt
+      ? bestHitPt.clone().sub(muzzleOrigin).normalize()
+      : rayDir.clone();
+    let hitPoint = muzzleOrigin.clone().addScaledVector(aimDir, weapon.range);
+    const wallDist = this.isSegmentBlockedByBuilding(
+      muzzleOrigin.x,
+      muzzleOrigin.z,
+      hitPoint.x,
+      hitPoint.z
+    );
 
-    let hitPoint = origin.clone().addScaledVector(aimDir, weapon.range);
-    const wallDist = this.isSegmentBlockedByBuilding(origin.x, origin.z, hitPoint.x, hitPoint.z);
-
-    if (bestTarget && (wallDist === null || bestDist <= wallDist)) {
-      hitPoint = new THREE.Vector3(bestTarget.x, 1.04, bestTarget.z);
-      this.spawnTracer(origin, hitPoint, weapon.tracerColor);
-      this.spawnImpactSparks(hitPoint.x, hitPoint.y, hitPoint.z, '#f43f5e', 7);
+    if (bestTarget && bestHitPt && (wallDist === null || bestHitDist <= wallDist)) {
+      hitPoint = bestHitPt;
+      this.spawnTracer(muzzleOrigin, hitPoint, weapon.tracerColor);
+      this.spawnImpactSparks(
+        hitPoint.x,
+        hitPoint.y,
+        hitPoint.z,
+        bestIsHeadshot ? '#991b1b' : '#dc2626',
+        bestIsHeadshot ? 11 : 7
+      );
       ps1Audio.playHitConfirm();
 
-      bestTarget.hp = Math.max(0, bestTarget.hp - weapon.damage);
+      // Headshots are instant-kill; body shots strictly cap below full-HP hitman survivability so no 1-shot body kills occur
+      const dealtDamage = bestIsHeadshot ? Math.max(bestTarget.hp, weapon.damage * 3.0) : weapon.damage;
+      bestTarget.hp = Math.max(0, bestTarget.hp - dealtDamage);
       bestTarget.hitFlashTimer = 0.14;
       const ratio = Math.max(0.02, bestTarget.hp / bestTarget.maxHp);
       bestTarget.hpFill.scale.x = ratio;
       bestTarget.hpFill.position.x = -(1 - ratio) * 0.38;
 
       if (bestTarget.hp <= 0) {
-        this.spawnImpactSparks(bestTarget.x, 1.0, bestTarget.z, '#fbbf24', 10);
+        const hGroundY = getCityGroundElevation(bestTarget.x, bestTarget.z, 0.08);
+        this.spawnHitmanGore(bestTarget.x, hGroundY, bestTarget.z, bestIsHeadshot);
         const bounty = bestTarget.bountyLTC;
         this.cityGroup.remove(bestTarget.group);
         bestTarget.rig.dispose();
@@ -8129,14 +8552,14 @@ export class WorldEngine {
         bestTarget.telegraphOrb.geometry.dispose();
         (bestTarget.telegraphOrb.material as THREE.Material).dispose();
         this.hitmen = this.hitmen.filter((item) => item.id !== bestTarget!.id);
-        this.callbacks.onHitmanDefeated?.(bounty);
+        this.callbacks.onHitmanDefeated?.(bounty, bestIsHeadshot);
       }
     } else {
       if (wallDist !== null) {
-        hitPoint = origin.clone().addScaledVector(aimDir, wallDist);
+        hitPoint = muzzleOrigin.clone().addScaledVector(aimDir, wallDist);
         this.spawnImpactSparks(hitPoint.x, hitPoint.y, hitPoint.z, '#e2e8f0', 4);
       }
-      this.spawnTracer(origin, hitPoint, weapon.tracerColor);
+      this.spawnTracer(muzzleOrigin, hitPoint, weapon.tracerColor);
     }
 
     return true;
@@ -8157,14 +8580,15 @@ export class WorldEngine {
       const offsetPos = resolveCircleCollisions(
         anchor.x + (i % 2 === 0 ? -0.9 : 0.9),
         anchor.z + (i > 1 ? 1.1 : -0.7),
-        0.45,
-        CITY_COLLIDERS_3F,
+        0.44,
+        CITIZEN_AVOID_COLLIDERS,
         CITY_BOUNDS
       );
 
       const group = new THREE.Group();
       const rig = buildCharacterRig(
         {
+          gender: 'male',
           skinTone: '#d4a582',
           hairOrHat: 'buzz',
           hairColor: '#18181b',
@@ -8199,7 +8623,7 @@ export class WorldEngine {
         new THREE.SphereGeometry(0.085, 6, 6),
         new THREE.MeshBasicMaterial({ color: '#fb7185' })
       );
-      telegraphOrb.position.set(0.28, 0.96, 0.34);
+      telegraphOrb.position.set(-0.28, 0.96, 0.34);
       telegraphOrb.visible = false;
 
       group.add(rig.group, hpBg, hpFill, telegraphOrb);
@@ -8295,10 +8719,10 @@ export class WorldEngine {
         h.rig.rightArm.rotation.x = -1.35;
         if (h.windupTimer === 0) {
           h.telegraphOrb.visible = false;
-          // Fire crimson bolt toward player
-          const bx = h.x + Math.sin(h.yaw) * 0.45;
-          const by = 1.05;
-          const bz = h.z + Math.cos(h.yaw) * 0.45;
+          // Fire crimson bolt from hitman's right hand (-X local) toward player
+          const bx = h.x - Math.cos(h.yaw) * 0.24 + Math.sin(h.yaw) * 0.44;
+          const by = getCityGroundElevation(h.x, h.z, 0.08) + 1.05;
+          const bz = h.z + Math.sin(h.yaw) * 0.24 + Math.cos(h.yaw) * 0.44;
           const tx = this.playerX - bx;
           const ty = (this.playerY + 1.0) - by;
           const tz = this.playerZ - bz;
@@ -8326,36 +8750,25 @@ export class WorldEngine {
         }
       } else if (!inShootRange && dist > 1.35) {
         const step = h.speed * dt;
-        const ux = dx / (dist || 1);
-        const uz = dz / (dist || 1);
-        let resolved = resolveCircleCollisions(
-          h.x + ux * step,
-          h.z + uz * step,
-          0.44,
-          CITY_COLLIDERS_3F,
-          CITY_BOUNDS
-        );
-        if (Math.hypot(resolved.x - h.x, resolved.z - h.z) < step * 0.3) {
-          const altA = resolveCircleCollisions(
-            h.x - uz * step,
-            h.z + ux * step,
-            0.44,
-            CITY_COLLIDERS_3F,
-            CITY_BOUNDS
-          );
-          const altB = resolveCircleCollisions(
-            h.x + uz * step,
-            h.z - ux * step,
-            0.44,
-            CITY_COLLIDERS_3F,
-            CITY_BOUNDS
-          );
-          const dA = Math.hypot(this.playerX - altA.x, this.playerZ - altA.z);
-          const dB = Math.hypot(this.playerX - altB.x, this.playerZ - altB.z);
-          resolved = dA <= dB ? altA : altB;
+        const hitmanDyn: Array<{ x: number; z: number; r: number }> = [];
+        for (let ci = 0; ci < this.trafficCars.length; ci++) {
+          hitmanDyn.push({ x: this.trafficCars[ci].x, z: this.trafficCars[ci].z, r: 1.55 });
         }
-        h.x = resolved.x;
-        h.z = resolved.z;
+        const steeredHit = steerClearStep(
+          h.x,
+          h.z,
+          this.playerX,
+          this.playerZ,
+          step,
+          0.42,
+          CITIZEN_AVOID_COLLIDERS,
+          CITY_BOUNDS,
+          hi % 2 === 0 ? 1 : -1,
+          hitmanDyn
+        );
+        h.x = steeredHit.x;
+        h.z = steeredHit.z;
+        h.yaw = Math.atan2(steeredHit.dirX, steeredHit.dirZ);
 
         h.walkPhase += dt * 8.5;
         const swing = Math.sin(h.walkPhase) * 0.46;
@@ -8416,15 +8829,43 @@ export class WorldEngine {
     for (let i = this.combatSparks.length - 1; i >= 0; i--) {
       const p = this.combatSparks[i];
       p.life -= dt;
-      p.vy -= 9.5 * dt;
+      p.vy -= 11.5 * dt;
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
+      if (p.groundY !== undefined && p.mesh.position.y <= p.groundY) {
+        p.mesh.position.y = p.groundY;
+        if ((p.bouncesLeft ?? 0) > 0) {
+          p.bouncesLeft = (p.bouncesLeft ?? 0) - 1;
+          p.vy = Math.abs(p.vy) * 0.38;
+          p.vx *= 0.52;
+          p.vz *= 0.52;
+        } else {
+          p.vx *= 0.72;
+          p.vz *= 0.72;
+          p.vy = 0;
+        }
+      }
       if (p.life <= 0) {
         this.scene.remove(p.mesh);
         p.mesh.geometry.dispose();
         (p.mesh.material as THREE.Material).dispose();
         this.combatSparks.splice(i, 1);
+      }
+    }
+
+    for (let i = this.gorePools.length - 1; i >= 0; i--) {
+      const pool = this.gorePools[i];
+      pool.life -= dt;
+      const mat = pool.mesh.material as THREE.MeshBasicMaterial;
+      if (pool.life < 3.0) {
+        mat.opacity = Math.max(0, (pool.life / 3.0) * 0.88);
+      }
+      if (pool.life <= 0) {
+        this.cityGroup.remove(pool.mesh);
+        pool.mesh.geometry.dispose();
+        mat.dispose();
+        this.gorePools.splice(i, 1);
       }
     }
 
@@ -8587,17 +9028,19 @@ export class WorldEngine {
                 distanceMeters: d,
               };
             } else if (distDef) {
-              const bagSummary = getBagStockSummary(this.latestState.bag);
+              const inv = this.latestState.inventory;
+              const vaultUnits =
+                inv.driedFlowerGrams + inv.curedFlowerGrams + inv.oilGrams + inv.ediblesUnits;
               const shiftInfo = getDistributorShiftInfo(distDef.id, this.latestState.dayProgress);
-              const hasBagStock = bagSummary.totalUnits >= 0.5;
+              const hasVaultStock = vaultUnits >= 0.5;
               best = {
                 type: 'distributor',
                 id: `talk_${distDef.id}`,
-                actionText: hasBagStock
-                  ? `Sell Bag Stock to ${distDef.name}`
+                actionText: hasVaultStock
+                  ? `Sell Vault Stock to ${distDef.name}`
                   : `Check In with ${distDef.name}`,
                 subText: `${spot.spotName} · ${shiftInfo.badgeLabel}${
-                  hasBagStock ? ' · Instant Direct P2P Sales' : ' · Pack Bag [B] indoors to deal'
+                  hasVaultStock ? ' · Instant Direct P2P Sales' : ' · Harvest & process stock indoors'
                 }`,
                 hovered: false,
                 inReach: true,
@@ -9545,6 +9988,24 @@ export class WorldEngine {
     this.citizenCreatedMats.forEach((m) => m.dispose());
     this.citizenCreatedMats = [];
     this.clearHitmen();
+    for (const pool of this.gorePools) {
+      this.cityGroup.remove(pool.mesh);
+      pool.mesh.geometry.dispose();
+      (pool.mesh.material as THREE.Material).dispose();
+    }
+    this.gorePools = [];
+    for (const s of this.combatSparks) {
+      this.scene.remove(s.mesh);
+      s.mesh.geometry.dispose();
+      (s.mesh.material as THREE.Material).dispose();
+    }
+    this.combatSparks = [];
+    for (const t of this.bulletTracers) {
+      this.scene.remove(t.line);
+      t.line.geometry.dispose();
+      (t.line.material as THREE.Material).dispose();
+    }
+    this.bulletTracers = [];
     this.copAlertTexture?.dispose();
     this.copAlertTexture = null;
     this.clearGroup(this.cityCitizensGroup);

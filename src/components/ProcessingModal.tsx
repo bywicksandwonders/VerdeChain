@@ -2,7 +2,6 @@ import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
-  Backpack,
   Coins,
   Flame,
   FlaskConical,
@@ -12,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import { BASE_PRICES_LTC, STRAINS } from '../data/catalog';
-import { BAG_MAX_SLOTS, getBagStockSummary } from '../state/gameReducer';
 import { GameState } from '../types/game';
 
 interface ProcessingModalProps {
@@ -71,7 +69,6 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
     inventory.curedFlowerGrams >= 0.5 ||
     inventory.oilGrams >= 0.5 ||
     inventory.ediblesUnits >= 1;
-  const bagSummary = getBagStockSummary(state.bag);
 
   const cureTiers = buildGramTiers(inventory.driedFlowerGrams);
   const pressTiers = buildGramTiers(inventory.trimGrams);
@@ -390,48 +387,23 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
                 </div>
               </div>
 
-              {/* Vault -> Carry Bag + Direct Sell Bar */}
+              {/* Vault Direct Sell Bar */}
               <div className="p-3 rounded border border-slate-800 bg-[#151a24] flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2 text-[11px] text-slate-300 min-w-0 flex-1">
                   <Coins className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
                     Rates: Flower {BASE_PRICES_LTC.driedFlower.toFixed(3)} · Cured{' '}
                     {BASE_PRICES_LTC.curedFlower.toFixed(3)} · Oil {BASE_PRICES_LTC.oil.toFixed(3)}/g ·
-                    Edibles {BASE_PRICES_LTC.edibles.toFixed(3)}/u. Pack your Carry Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS}) to sell on streets.
+                    Edibles {BASE_PRICES_LTC.edibles.toFixed(3)}/u. Stock goes straight to your Vault for buyers.
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
-                  {onAutoPackBag && (
-                    <button
-                      type="button"
-                      disabled={!hasVaultSellables || bagSummary.freeSlots === 0}
-                      onClick={onAutoPackBag}
-                      className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded flex items-center gap-1.5 whitespace-nowrap ${
-                        hasVaultSellables && bagSummary.freeSlots > 0
-                          ? 'bg-[#345D9D] hover:bg-[#3f6eb8] text-white'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      Auto-Pack Bag
-                    </button>
-                  )}
-                  {onOpenBag && (
-                    <button
-                      type="button"
-                      onClick={onOpenBag}
-                      className="min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-100 flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Backpack className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS})
-                    </button>
-                  )}
                   {onOpenBuyers && (
                     <button
                       type="button"
                       onClick={onOpenBuyers}
                       className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded flex items-center gap-1 whitespace-nowrap ${
-                        bagSummary.hasContraband
+                        hasVaultSellables
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       }`}

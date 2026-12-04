@@ -79,7 +79,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className={
         compact
-          ? 'fixed top-[60px] right-2.5 z-20 flex flex-col items-end gap-1 select-none'
+          ? 'fixed top-[54px] right-2.5 z-20 flex flex-col items-end gap-1 select-none'
           : 'fixed bottom-4 left-4 z-20 hidden sm:flex flex-col gap-1.5 select-none'
       }
     >
@@ -93,7 +93,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
       {waypoint && (
         <div
           className={`px-2 py-0.5 rounded border border-amber-600/70 bg-[#1a1409]/95 text-[10px] font-mono tabular-nums text-amber-200 flex items-center justify-between gap-1.5 pointer-events-none ${
-            compact ? 'max-w-[126px]' : 'max-w-[184px]'
+            compact ? 'max-w-[114px]' : 'max-w-[184px]'
           }`}
         >
           <span className="flex items-center gap-1 truncate">
@@ -112,7 +112,7 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
         }}
         title="Open Full Tactical District Map (M)"
         className={`${
-          compact ? 'w-[126px]' : 'w-[184px]'
+          compact ? 'w-[114px]' : 'w-[184px]'
         } text-left rounded-lg border border-slate-700 hover:border-emerald-500/70 bg-[#0d1118]/95 p-1 shadow-xl transition-colors group`}
       >
         <div className="relative">

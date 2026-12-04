@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { getClockInfo } from '../state/timeSystem';
 import {
+  BribeDurationDays,
+  CaliberId,
   CityBusinessId,
   CityUpgradeId,
   GameState,
@@ -49,6 +51,7 @@ interface ComputerOSProps {
   onBuySupply: (type: 'pot' | 'soil' | 'seed', strainId?: StrainId, qty?: number) => void;
   onBuyUpgrade: (upgradeKey: string, siteId?: GrowPropertyId) => void;
   onBuyOrEquipWeapon?: (weaponId: WeaponId | null) => void;
+  onBuyWeaponAmmo?: (caliberId: CaliberId, packs?: number) => void;
   onBuyMedkit?: () => void;
   onSellDirect: (
     distributorId: string,
@@ -63,6 +66,7 @@ interface ComputerOSProps {
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
+  onPayPoliceRetainer?: (days: BribeDurationDays) => void;
   onCreateSave: (name: string) => void;
   onOverwriteSave: (slotId: string) => void;
   onLoadSave: (slot: SaveSlot) => void;
@@ -98,6 +102,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onBuySupply,
   onBuyUpgrade,
   onBuyOrEquipWeapon,
+  onBuyWeaponAmmo,
   onBuyMedkit,
   onSellDirect,
   onHireEmployee,
@@ -108,6 +113,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onBuyBusiness,
   onUpgradeBusiness,
   onBuyCityUpgrade,
+  onPayPoliceRetainer,
   onCreateSave,
   onOverwriteSave,
   onLoadSave,
@@ -212,6 +218,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onBuyUpgrade={onBuyUpgrade}
                     onSwitchSite={onSwitchSite}
                     onBuyOrEquipWeapon={onBuyOrEquipWeapon}
+                    onBuyWeaponAmmo={onBuyWeaponAmmo}
                     onBuyMedkit={onBuyMedkit}
                   />
                 )}
@@ -238,6 +245,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onBuyBusiness={onBuyBusiness}
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
+                    onPayPoliceRetainer={onPayPoliceRetainer}
                     onOpenEconomy={() => setApp('economy')}
                   />
                 )}

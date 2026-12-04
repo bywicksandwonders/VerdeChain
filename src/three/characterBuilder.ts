@@ -412,18 +412,22 @@ export function buildCharacterRig(
     })
   );
 
-  // Legs + Sneakers
-  const legGeo = trackGeo(new THREE.BoxGeometry(0.155, 0.46, 0.175));
+  const isFemale = appearance.gender === 'female';
+  const armX = isFemale ? 0.255 : 0.285;
+  const legX = isFemale ? 0.095 : 0.1;
+
+  // Legs + Sneakers (character faces +Z -> left is +X, right is -X)
+  const legGeo = trackGeo(new THREE.BoxGeometry(isFemale ? 0.148 : 0.155, 0.46, isFemale ? 0.168 : 0.175));
   const leftLeg = new THREE.Mesh(legGeo, pantsMat);
-  leftLeg.position.set(-0.1, 0.29, 0);
+  leftLeg.position.set(legX, 0.29, 0);
   leftLeg.castShadow = true;
 
   const rightLeg = new THREE.Mesh(legGeo, pantsMat);
-  rightLeg.position.set(0.1, 0.29, 0);
+  rightLeg.position.set(-legX, 0.29, 0);
   rightLeg.castShadow = true;
 
-  const bootGeo = trackGeo(new THREE.BoxGeometry(0.165, 0.08, 0.23));
-  const soleGeo = trackGeo(new THREE.BoxGeometry(0.17, 0.025, 0.24));
+  const bootGeo = trackGeo(new THREE.BoxGeometry(isFemale ? 0.156 : 0.165, 0.08, 0.23));
+  const soleGeo = trackGeo(new THREE.BoxGeometry(isFemale ? 0.16 : 0.17, 0.025, 0.24));
   for (const leg of [leftLeg, rightLeg]) {
     const shoe = new THREE.Mesh(bootGeo, bootMat);
     shoe.position.set(0, -0.23, 0.025);
@@ -433,33 +437,59 @@ export function buildCharacterRig(
   }
 
   // Torso + Jacket Collar + Zipper Seam + Waist Trim
-  const torso = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.43, 0.54, 0.25)),
-    jacketMat
-  );
-  torso.position.y = 0.79;
-  torso.castShadow = true;
+  const torsoGroup = new THREE.Group();
+  if (isFemale) {
+    const chestTorso = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.37, 0.30, 0.23)),
+      jacketMat
+    );
+    chestTorso.position.y = 0.91;
+    chestTorso.castShadow = true;
+
+    const waistSegment = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.32, 0.15, 0.205)),
+      jacketMat
+    );
+    waistSegment.position.y = 0.70;
+    waistSegment.castShadow = true;
+
+    const hipSegment = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.395, 0.125, 0.245)),
+      jacketMat
+    );
+    hipSegment.position.y = 0.58;
+    hipSegment.castShadow = true;
+    torsoGroup.add(chestTorso, waistSegment, hipSegment);
+  } else {
+    const torso = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.43, 0.54, 0.25)),
+      jacketMat
+    );
+    torso.position.y = 0.79;
+    torso.castShadow = true;
+    torsoGroup.add(torso);
+  }
 
   const waistTrim = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.445, 0.07, 0.265)),
+    trackGeo(new THREE.BoxGeometry(isFemale ? 0.405 : 0.445, 0.065, isFemale ? 0.255 : 0.265)),
     jacketTrimMat
   );
-  waistTrim.position.y = 0.55;
+  waistTrim.position.y = 0.545;
 
   const collar = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.3, 0.09, 0.26)),
+    trackGeo(new THREE.BoxGeometry(isFemale ? 0.265 : 0.3, 0.088, isFemale ? 0.24 : 0.26)),
     jacketTrimMat
   );
   collar.position.set(0, 1.07, -0.01);
 
   const zipper = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.028, 0.48, 0.02)),
+    trackGeo(new THREE.BoxGeometry(0.024, 0.48, 0.02)),
     buckleMat
   );
-  zipper.position.set(0, 0.79, 0.128);
+  zipper.position.set(0, 0.79, isFemale ? 0.118 : 0.128);
 
   const neck = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.065, 0.075, 0.1, 6)),
+    trackGeo(new THREE.CylinderGeometry(isFemale ? 0.056 : 0.065, isFemale ? 0.066 : 0.075, 0.1, 6)),
     skinShadeMat
   );
   neck.position.set(0, 1.09, 0);
@@ -496,13 +526,15 @@ export function buildCharacterRig(
     }
   }
 
-  // Arms + Cuffs + Hands
-  const armGeo = trackGeo(new THREE.BoxGeometry(0.125, 0.41, 0.14));
-  const cuffGeo = trackGeo(new THREE.BoxGeometry(0.132, 0.05, 0.148));
-  const handGeo = trackGeo(new THREE.BoxGeometry(0.105, 0.09, 0.11));
+  // Arms + Cuffs + Hands (Left = +X, Right = -X)
+  const armW = isFemale ? 0.108 : 0.125;
+  const armD = isFemale ? 0.124 : 0.14;
+  const armGeo = trackGeo(new THREE.BoxGeometry(armW, 0.41, armD));
+  const cuffGeo = trackGeo(new THREE.BoxGeometry(armW + 0.008, 0.05, armD + 0.008));
+  const handGeo = trackGeo(new THREE.BoxGeometry(isFemale ? 0.092 : 0.105, 0.09, isFemale ? 0.098 : 0.11));
 
   const leftArm = new THREE.Mesh(armGeo, jacketMat);
-  leftArm.position.set(-0.285, 0.79, 0);
+  leftArm.position.set(armX, 0.79, 0);
   leftArm.castShadow = true;
   const leftCuff = new THREE.Mesh(cuffGeo, jacketTrimMat);
   leftCuff.position.set(0, -0.19, 0);
@@ -511,7 +543,7 @@ export function buildCharacterRig(
   leftArm.add(leftCuff, leftHand);
 
   const rightArm = new THREE.Mesh(armGeo, jacketMat);
-  rightArm.position.set(0.285, 0.79, 0);
+  rightArm.position.set(-armX, 0.79, 0);
   rightArm.castShadow = true;
   const rightCuff = new THREE.Mesh(cuffGeo, jacketTrimMat);
   rightCuff.position.set(0, -0.19, 0);
@@ -558,19 +590,19 @@ export function buildCharacterRig(
       trackGeo(new THREE.BoxGeometry(0.055, 0.62, 0.27)),
       leatherMat
     );
-    strap.position.set(-0.02, 0.77, 0);
-    strap.rotation.z = -0.52;
+    strap.position.set(0.02, 0.77, 0);
+    strap.rotation.z = 0.52;
     const bag = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.11, 0.24, 0.24)),
       leatherMat
     );
-    bag.position.set(-0.24, 0.56, -0.04);
+    bag.position.set(0.24, 0.56, -0.04);
     bag.castShadow = true;
     const flap = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.12, 0.09, 0.25)),
       buckleMat
     );
-    flap.position.set(-0.245, 0.63, -0.04);
+    flap.position.set(0.245, 0.63, -0.04);
     group.add(strap, bag, flap);
   } else if (activeAccessory === 'coffee') {
     const cupMat = trackMat(
@@ -639,12 +671,14 @@ export function buildCharacterRig(
   // Mouth
   const mouthMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: darkenHex(appearance.skinTone, 0.52),
-      roughness: 0.8,
+      color: isFemale
+        ? new THREE.Color(appearance.skinTone).lerp(new THREE.Color('#be4b62'), 0.55)
+        : darkenHex(appearance.skinTone, 0.52),
+      roughness: isFemale ? 0.52 : 0.8,
     })
   );
   const mouth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.095, 0.02, 0.016)),
+    trackGeo(new THREE.BoxGeometry(isFemale ? 0.084 : 0.095, isFemale ? 0.024 : 0.02, 0.016)),
     mouthMat
   );
   mouth.position.set(0, -0.082, 0.136);
@@ -682,7 +716,8 @@ export function buildCharacterRig(
     const pupilGeo = trackGeo(
       new THREE.BoxGeometry(0.028, Math.min(eyeH, 0.034), 0.018)
     );
-    const browGeo = trackGeo(new THREE.BoxGeometry(0.064, 0.018, 0.02));
+    const browGeo = trackGeo(new THREE.BoxGeometry(0.064, isFemale ? 0.014 : 0.018, 0.02));
+    const lashGeo = isFemale ? trackGeo(new THREE.BoxGeometry(0.022, 0.012, 0.016)) : null;
 
     for (const side of [-1, 1]) {
       const ex = side * 0.062;
@@ -698,48 +733,56 @@ export function buildCharacterRig(
         brow.rotation.z = -side * 0.06;
       }
       headGroup.add(sclera, pupil, brow);
+      if (lashGeo) {
+        const lash = new THREE.Mesh(lashGeo, pupilMat);
+        lash.position.set(side * 0.092, 0.046, 0.137);
+        lash.rotation.z = side * 0.28;
+        headGroup.add(lash);
+      }
     }
   }
 
   // Facial Hair
-  const beardMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: appearance.facialHair === 'stubble' ? darkenHex(appearance.skinTone, 0.7) : appearance.hairColor,
-      roughness: 0.9,
-      flatShading: true,
-    })
-  );
-  if (appearance.facialHair === 'stubble') {
-    const jawStubble = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.274, 0.085, 0.255)),
-      beardMat
+  if (!isFemale && appearance.facialHair !== 'none') {
+    const beardMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: appearance.facialHair === 'stubble' ? darkenHex(appearance.skinTone, 0.7) : appearance.hairColor,
+        roughness: 0.9,
+        flatShading: true,
+      })
     );
-    jawStubble.position.set(0, -0.095, 0.012);
-    headGroup.add(jawStubble);
-  } else if (appearance.facialHair === 'goatee') {
-    const stache = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.11, 0.022, 0.024)),
-      beardMat
-    );
-    stache.position.set(0, -0.056, 0.138);
-    const chin = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.105, 0.075, 0.045)),
-      beardMat
-    );
-    chin.position.set(0, -0.11, 0.128);
-    headGroup.add(stache, chin);
-  } else if (appearance.facialHair === 'full_beard') {
-    const beardBase = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.285, 0.115, 0.265)),
-      beardMat
-    );
-    beardBase.position.set(0, -0.095, 0.016);
-    const stache = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.14, 0.028, 0.032)),
-      beardMat
-    );
-    stache.position.set(0, -0.054, 0.14);
-    headGroup.add(beardBase, stache);
+    if (appearance.facialHair === 'stubble') {
+      const jawStubble = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.274, 0.085, 0.255)),
+        beardMat
+      );
+      jawStubble.position.set(0, -0.095, 0.012);
+      headGroup.add(jawStubble);
+    } else if (appearance.facialHair === 'goatee') {
+      const stache = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.11, 0.022, 0.024)),
+        beardMat
+      );
+      stache.position.set(0, -0.056, 0.138);
+      const chin = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.105, 0.075, 0.045)),
+        beardMat
+      );
+      chin.position.set(0, -0.11, 0.128);
+      headGroup.add(stache, chin);
+    } else if (appearance.facialHair === 'full_beard') {
+      const beardBase = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.285, 0.115, 0.265)),
+        beardMat
+      );
+      beardBase.position.set(0, -0.095, 0.016);
+      const stache = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.14, 0.028, 0.032)),
+        beardMat
+      );
+      stache.position.set(0, -0.054, 0.14);
+      headGroup.add(beardBase, stache);
+    }
   }
 
   // Glasses / Eyewear
@@ -904,6 +947,123 @@ export function buildCharacterRig(
     );
     buzzCap.position.set(0, 0.144, -0.004);
     headGroup.add(buzzCap);
+  } else if (appearance.hairOrHat === 'long_waves') {
+    const crown = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.305, 0.082, 0.305)),
+      hairMat
+    );
+    crown.position.set(0, 0.156, -0.006);
+    const bangsL = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.125, 0.046, 0.058)),
+      hairMat
+    );
+    bangsL.position.set(0.068, 0.136, 0.132);
+    bangsL.rotation.z = -0.14;
+    const bangsR = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.125, 0.046, 0.058)),
+      hairMat
+    );
+    bangsR.position.set(-0.068, 0.136, 0.132);
+    bangsR.rotation.z = 0.14;
+    const backCascade = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.312, 0.42, 0.072)),
+      hairTrimMat
+    );
+    backCascade.position.set(0, -0.075, -0.154);
+    const sideTressGeo = trackGeo(new THREE.BoxGeometry(0.056, 0.36, 0.165));
+    for (const side of [-1, 1]) {
+      const sideTress = new THREE.Mesh(sideTressGeo, hairMat);
+      sideTress.position.set(side * 0.154, -0.045, -0.042);
+      headGroup.add(sideTress);
+    }
+    headGroup.add(crown, bangsL, bangsR, backCascade);
+  } else if (appearance.hairOrHat === 'ponytail') {
+    const crown = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.296, 0.072, 0.298)),
+      hairMat
+    );
+    crown.position.set(0, 0.152, -0.006);
+    const sweptFront = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.256, 0.036, 0.064)),
+      hairMat
+    );
+    sweptFront.position.set(0, 0.146, 0.122);
+    const backWrap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.285, 0.16, 0.045)),
+      hairTrimMat
+    );
+    backWrap.position.set(0, 0.055, -0.15);
+    const scrunchy = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.028, 8)),
+      jacketMat
+    );
+    scrunchy.rotation.x = Math.PI / 2;
+    scrunchy.position.set(0, 0.088, -0.172);
+    const tail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.105, 0.29, 0.09)),
+      hairMat
+    );
+    tail.position.set(0, -0.03, -0.222);
+    tail.rotation.x = -0.26;
+    const tailTip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.08, 0.11, 0.068)),
+      hairTrimMat
+    );
+    tailTip.position.set(0, -0.175, -0.258);
+    tailTip.rotation.x = -0.22;
+    headGroup.add(crown, sweptFront, backWrap, scrunchy, tail, tailTip);
+  } else if (appearance.hairOrHat === 'bob_cut') {
+    const crown = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.308, 0.078, 0.308)),
+      hairMat
+    );
+    crown.position.set(0, 0.154, -0.004);
+    const fringe = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.262, 0.042, 0.055)),
+      hairMat
+    );
+    fringe.position.set(0, 0.132, 0.132);
+    const backBob = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.308, 0.225, 0.062)),
+      hairTrimMat
+    );
+    backBob.position.set(0, 0.022, -0.154);
+    const sideBobGeo = trackGeo(new THREE.BoxGeometry(0.054, 0.215, 0.255));
+    for (const side of [-1, 1]) {
+      const sideBob = new THREE.Mesh(sideBobGeo, hairMat);
+      sideBob.position.set(side * 0.154, 0.024, -0.008);
+      headGroup.add(sideBob);
+    }
+    headGroup.add(crown, fringe, backBob);
+  } else if (appearance.hairOrHat === 'braided_bun') {
+    const crown = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.295, 0.07, 0.298)),
+      hairMat
+    );
+    crown.position.set(0, 0.152, -0.006);
+    const braidBand = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.305, 0.036, 0.065)),
+      hairTrimMat
+    );
+    braidBand.position.set(0, 0.158, 0.065);
+    const backCover = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.285, 0.175, 0.045)),
+      hairTrimMat
+    );
+    backCover.position.set(0, 0.048, -0.152);
+    const bunBase = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.078, 0.088, 0.082, 8)),
+      hairMat
+    );
+    bunBase.rotation.x = Math.PI / 2;
+    bunBase.position.set(0, 0.105, -0.185);
+    const bunCap = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.056, 0.072, 0.044, 8)),
+      hairTrimMat
+    );
+    bunCap.rotation.x = Math.PI / 2;
+    bunCap.position.set(0, 0.105, -0.228);
+    headGroup.add(crown, braidBand, backCover, bunBase, bunCap);
   }
 
   if (isCultHitman) {
@@ -991,7 +1151,7 @@ export function buildCharacterRig(
   group.add(
     leftLeg,
     rightLeg,
-    torso,
+    torsoGroup,
     waistTrim,
     collar,
     zipper,

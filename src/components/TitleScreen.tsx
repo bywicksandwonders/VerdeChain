@@ -69,10 +69,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.22, ease: PS1_EASE }}
-        className="w-full max-w-4xl max-h-[94dvh] rounded-2xl border border-slate-700/90 bg-[#10141c] shadow-2xl overflow-y-auto md:overflow-hidden flex flex-col md:grid md:grid-cols-12 os-scroll"
+        className="w-full max-w-4xl max-h-[94dvh] rounded-2xl border border-slate-700/90 bg-[#10141c] shadow-2xl overflow-y-auto sm:overflow-hidden flex flex-col sm:grid sm:grid-cols-12 os-scroll"
       >
         {/* Left Navigation Column */}
-        <div className="md:col-span-4 p-4 sm:p-5 bg-[#131822] border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between gap-4 md:overflow-y-auto os-scroll shrink-0">
+        <div className="sm:col-span-5 md:col-span-4 p-3.5 sm:p-4 md:p-5 bg-[#131822] border-b sm:border-b-0 sm:border-r border-slate-800 flex flex-col justify-between gap-3 sm:max-h-[92dvh] sm:overflow-y-auto os-scroll shrink-0">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-emerald-400">
               <Sprout className="w-5 h-5 shrink-0" />
@@ -196,7 +196,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Right Detail Panel */}
-        <div className="md:col-span-8 p-4 sm:p-6 bg-[#0e1219] flex flex-col min-h-0 md:max-h-[85vh] md:overflow-y-auto os-scroll">
+        <div className="sm:col-span-7 md:col-span-8 p-3.5 sm:p-5 md:p-6 bg-[#0e1219] flex flex-col min-h-0 sm:max-h-[92dvh] sm:overflow-y-auto os-scroll">
           {view === 'menu' && (
             <motion.div
               key="title-menu"

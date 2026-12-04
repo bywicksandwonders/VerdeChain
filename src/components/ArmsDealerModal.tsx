@@ -1,22 +1,25 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, Crosshair, HeartPulse, ShieldAlert, X } from 'lucide-react';
+import { Backpack, Check, Crosshair, HeartPulse, Package, ShieldAlert, X } from 'lucide-react';
 import {
   ARMS_DEALER_SPOT,
 } from '../data/cityMap';
 import {
   ARMS_DEALER_WEAPON_IDS,
+  CALIBER_DEFS,
+  CALIBER_ORDER,
   MEDKIT_COST_LTC,
   MEDKIT_HEAL_AMOUNT,
   WEAPONS,
 } from '../data/weapons';
-import { GameState, WeaponClass, WeaponId } from '../types/game';
+import { CaliberId, GameState, WeaponClass, WeaponId } from '../types/game';
 
 interface ArmsDealerModalProps {
   open: boolean;
   onClose: () => void;
   state: GameState;
   onBuyOrEquipWeapon: (weaponId: WeaponId | null) => void;
+  onBuyWeaponAmmo?: (caliberId: CaliberId, packs?: number) => void;
   onBuyMedkit: () => void;
 }
 
@@ -36,6 +39,7 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
   onClose,
   state,
   onBuyOrEquipWeapon,
+  onBuyWeaponAmmo,
   onBuyMedkit,
 }) => {
   const hp = Math.round(state.playerHP ?? 100);
@@ -43,6 +47,7 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
   const hpPct = Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100));
   const canHeal = hp < maxHp && state.balanceLTC >= MEDKIT_COST_LTC + 0.0003;
   const ownedWeapons = state.ownedWeapons || ['compact_9mm'];
+  const ammoMap = state.weaponAmmo || {};
 
   return (
     <AnimatePresence>
@@ -86,7 +91,7 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
                   {ARMS_DEALER_SPOT.shopName}
                 </h2>
                 <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                  &ldquo;Keep the heavy iron slung low till you line up the shot. No serials, LTC direct.&rdquo;
+                  &ldquo;Keep spare iron and matching rounds packed in your Backpack. Headshots drop cult shooters cold.&rdquo;
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -153,6 +158,63 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
                 </div>
               </div>
 
+              {/* Caliber Ammunition Crates (Backpack Stock) */}
+              <div className="p-3 rounded-lg border border-slate-800 bg-[#141923] space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5" />
+                    Backpack Caliber Ammunition
+                  </span>
+                  <span className="font-mono text-slate-400 flex items-center gap-1">
+                    <Backpack className="w-3 h-3 text-emerald-400" />
+                    Required to fire
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {CALIBER_ORDER.map((calId) => {
+                    const cal = CALIBER_DEFS[calId];
+                    const ownedRounds = ammoMap[calId] ?? 0;
+                    const canAffordAmmo =
+                      Boolean(onBuyWeaponAmmo) && state.balanceLTC >= cal.packCostLTC + 0.0003;
+                    return (
+                      <div
+                        key={calId}
+                        className="p-2.5 rounded border border-slate-800 bg-[#10141c] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                            <span
+                              className="w-2 h-2 rounded-sm shrink-0"
+                              style={{ backgroundColor: cal.ammoBoxColor }}
+                            />
+                            <span className="truncate">{cal.shortLabel}</span>
+                          </div>
+                          <div className="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5">
+                            In Bag:{' '}
+                            <span className={ownedRounds > 0 ? 'text-emerald-300' : 'text-rose-400'}>
+                              {ownedRounds} rds
+                            </span>{' '}
+                            · +{cal.packSize}/pack
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canAffordAmmo}
+                          onClick={() => onBuyWeaponAmmo?.(calId, 1)}
+                          className={`min-h-[32px] px-2.5 py-1 rounded text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                            canAffordAmmo
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          +{cal.packSize} · {cal.packCostLTC.toFixed(2)} Ł
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Heavy Weapons Rack */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
@@ -165,6 +227,8 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
 
                 {ARMS_DEALER_WEAPON_IDS.map((wid) => {
                   const w = WEAPONS[wid];
+                  const cal = CALIBER_DEFS[w.caliberId];
+                  const rounds = ammoMap[w.caliberId] ?? 0;
                   const owned = ownedWeapons.includes(wid);
                   const equipped = state.equippedWeaponId === wid;
                   const affordable = state.balanceLTC >= w.costLTC + 0.0003;
@@ -244,7 +308,9 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
                         <span>·</span>
                         <span>Range {w.range}m</span>
                         <span>·</span>
-                        <span className="text-slate-300">{w.subtitle}</span>
+                        <span className={rounds > 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                          {cal.shortLabel} ({rounds} rds)
+                        </span>
                       </div>
                     </div>
                   );

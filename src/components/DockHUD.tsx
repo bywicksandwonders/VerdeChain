@@ -18,6 +18,7 @@ import {
   Repeat,
   Save,
   Scissors,
+  Shield,
   Smartphone,
   Sprout,
   Target,
@@ -29,8 +30,7 @@ import { getGrowPropertyDef, STRAINS } from '../data/catalog';
 import { getVenueById } from '../data/venues';
 import { getEquippedWeaponDef } from '../data/weapons';
 import {
-  BAG_MAX_SLOTS,
-  getBagStockSummary,
+  getBackpackSummary,
   getHeatBreakdown,
   getUnlockedSites,
 } from '../state/gameReducer';
@@ -134,7 +134,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   const activeProp = state.activeSiteId ? getGrowPropertyDef(state.activeSiteId) : null;
   const unlockedOpsCount = getUnlockedSites(state).length;
   const clock = getClockInfo(state.dayProgress);
-  const bagSummary = getBagStockSummary(state.bag);
+  const backpack = getBackpackSummary(state);
   const playerHP = Math.max(0, Math.round(state.playerHP ?? 100));
   const maxHP = Math.max(1, Math.round(state.maxPlayerHP ?? 100));
   const hpPct = Math.min(100, Math.round((playerHP / maxHP) * 100));
@@ -144,6 +144,17 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   const hpTextColor =
     hpPct <= 25 ? 'text-rose-400' : hpPct <= 55 ? 'text-amber-300' : 'text-emerald-300';
   const equippedWeapon = getEquippedWeaponDef(state.equippedWeaponId);
+  const equippedRounds = backpack.equippedRounds;
+  const equippedEmpty = Boolean(equippedWeapon) && equippedRounds <= 0;
+  const policeStanding = Math.round(state.policeStanding ?? 78);
+  const curDayFloat = state.day + state.dayProgress / 100;
+  const retainerActive = (state.retainerPaidUntilDay ?? 0) > curDayFloat + 0.02;
+  const copStandingColor =
+    policeStanding >= 65
+      ? 'text-sky-300'
+      : policeStanding >= 45
+      ? 'text-amber-300'
+      : 'text-rose-400';
 
   const heatStatus =
     state.heat < 35 ? 'Low-Key' : state.heat < 70 ? 'Elevated' : 'Critical';
@@ -167,9 +178,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
     state.inventory.driedFlowerGrams +
     state.inventory.curedFlowerGrams +
     state.inventory.oilGrams;
-  const bagTooltip = bagSummary.hasContraband
-    ? `Bag: ${bagSummary.driedFlower}g flower · ${bagSummary.curedFlower}g cured · ${bagSummary.oil}g oil · ${bagSummary.edibles} edibles | Vault: ${vaultGrams.toFixed(1)}g`
-    : `Carry Bag empty · Vault: ${vaultGrams.toFixed(1)}g & ${state.inventory.ediblesUnits} edibles`;
+  const bagTooltip = `Backpack: ${backpack.ownedWeapons.length} firearms · ${backpack.totalRounds} rounds | Vault: ${vaultGrams.toFixed(1)}g & ${state.inventory.ediblesUnits} edibles`;
 
   const activeStrain = STRAINS[state.selectedSeed] || STRAINS.northern_brick;
   const activeSeedCount = state.inventory.seeds[state.selectedSeed] || 0;
@@ -218,7 +227,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.2, ease: PS1_EASE }}
         className={`fixed top-2.5 left-2.5 sm:top-4 sm:left-4 z-20 flex flex-col items-start gap-1.5 ${
-          isMobileMode ? 'max-w-[calc(100vw-9.5rem)]' : 'max-w-[calc(100vw-11rem)] sm:max-w-[calc(100vw-2rem)]'
+          isMobileMode ? 'max-w-[calc(100vw-9.5rem)]' : 'max-w-[calc(100vw-12rem)] sm:max-w-[min(740px,calc(100vw-2rem))]'
         }`}
       >
         <div className="flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg max-w-full overflow-x-auto os-scroll">
@@ -256,7 +265,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
 
           <div className="h-7 w-px bg-slate-800 shrink-0" />
 
-          <div className="font-mono tabular-nums shrink-0 min-w-[84px] sm:min-w-[104px]">
+          <div className="font-mono tabular-nums shrink-0 min-w-[104px] sm:min-w-[126px]">
             <div className="flex items-center justify-between gap-1.5 text-[11px]">
               <span className={`flex items-center gap-1 font-semibold ${hpTextColor}`}>
                 <HeartPulse className={`w-3 h-3 shrink-0 ${isRegeneratingHP ? 'animate-pulse text-emerald-400' : ''}`} />
@@ -271,14 +280,18 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onCycleWeapon(1);
                 }}
-                className={`text-[10px] truncate max-w-[78px] px-1 rounded transition-colors ${
+                className={`text-[10px] truncate max-w-[110px] px-1.5 rounded transition-colors ${
                   equippedWeapon
-                    ? 'text-amber-300 bg-amber-950/50 hover:bg-amber-900/60'
+                    ? equippedEmpty
+                      ? 'text-rose-300 bg-rose-950/60 hover:bg-rose-900/70'
+                      : 'text-amber-300 bg-amber-950/50 hover:bg-amber-900/60'
                     : 'text-slate-400 bg-slate-800/80 hover:bg-slate-800'
                 }`}
                 title="Cycle Holstered / Sidearms (Scroll Wheel or Q)"
               >
-                {equippedWeapon ? equippedWeapon.name : 'Holstered'}
+                {equippedWeapon
+                  ? `${equippedWeapon.name.split(' ')[0]} · ${equippedEmpty ? 'EMPTY' : `${equippedRounds}r`}`
+                  : 'Holstered'}
               </button>
             </div>
             <div className="h-1.5 w-full rounded-sm bg-slate-800 overflow-hidden mt-1">
@@ -286,6 +299,25 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                 className={`h-full transition-all duration-150 ${hpColor}`}
                 style={{ width: `${hpPct}%` }}
               />
+            </div>
+          </div>
+
+          <div className="h-7 w-px bg-slate-800 shrink-0" />
+
+          <div
+            className="font-mono tabular-nums shrink-0 text-[10px] leading-tight"
+            title={
+              retainerActive
+                ? `Precinct Retainer Active · Cops shoot hitmen on sight (${policeStanding}% Standing)`
+                : `Police Standing ${policeStanding}% · Pay Precinct Retainer in Civic Hub or talk to any officer`
+            }
+          >
+            <div className={`flex items-center gap-1 font-semibold ${copStandingColor}`}>
+              <Shield className="w-3 h-3 shrink-0" />
+              <span>Cops {policeStanding}%</span>
+            </div>
+            <div className={retainerActive ? 'text-emerald-400' : 'text-slate-400'}>
+              {retainerActive ? 'Retainer ON' : 'Friendly'}
             </div>
           </div>
 
@@ -300,14 +332,14 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                 }}
                 title={bagTooltip}
                 className={`px-2 py-1 rounded font-mono tabular-nums text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                  bagSummary.hasContraband
+                  equippedWeapon
                     ? 'bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/70 text-amber-200'
                     : 'bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-slate-200'
                 }`}
               >
                 <Backpack className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 <span>
-                  Bag {bagSummary.usedSlots}/{BAG_MAX_SLOTS}
+                  Pack {backpack.ownedWeapons.length}w · {backpack.totalRounds}r
                 </span>
               </button>
             </>
@@ -394,6 +426,69 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
+        {/* Mobile Compact Objective / District Task Strip */}
+        {isMobileMode && showObjectives && (
+          <div className="w-full max-w-[260px] pointer-events-auto">
+            {!taskOverview ? (
+              <div className="px-2.5 py-1 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg">
+                <div className="text-[10px] font-mono text-emerald-400 flex items-center gap-1 truncate">
+                  <Target className="w-3 h-3 shrink-0" />
+                  <span className="truncate">
+                    Goal {activeObjective.step}/{activeObjective.totalSteps}: {activeObjective.title}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-slate-700/90 bg-[#10141c]/95 shadow-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleTasksCollapsed();
+                  }}
+                  className="px-2.5 py-1 flex items-center justify-between gap-2 text-left w-full"
+                >
+                  <span className="text-[10px] font-mono text-amber-300 flex items-center gap-1 truncate">
+                    <Target className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      Tasks ({taskOverview.completedCount}/{taskOverview.totalCount})
+                    </span>
+                  </span>
+                  {tasksCollapsed ? (
+                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronUp className="w-3 h-3 text-slate-400 shrink-0" />
+                  )}
+                </button>
+                {!tasksCollapsed && taskOverview.currentTask && (
+                  <div className="px-2.5 pb-1.5 pt-1 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-200 truncate">
+                      {taskOverview.currentTask.title}
+                    </span>
+                    {taskOverview.currentTask.waypoint && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onPinTaskWaypoint({
+                            x: taskOverview.currentTask!.waypoint!.x,
+                            z: taskOverview.currentTask!.waypoint!.z,
+                            label: taskOverview.currentTask!.waypoint!.label,
+                            color: '#f59e0b',
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-semibold flex items-center gap-0.5 shrink-0"
+                      >
+                        <Navigation className="w-2.5 h-2.5" />
+                        GPS
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </motion.div>
 
       {/* Top-Right Controls Bar + Guided Objective / District Tasks Tracker */}
@@ -402,11 +497,11 @@ export const DockHUD: React.FC<DockHUDProps> = ({
         animate={{ opacity: 1, x: 0 }}
         transition={{ duration: 0.2, ease: PS1_EASE }}
         className={`fixed top-2.5 right-2.5 sm:top-4 sm:right-4 z-20 flex flex-col items-end gap-2 ${
-          isMobileMode ? 'max-w-[164px]' : 'max-w-[300px] sm:max-w-[380px]'
+          isMobileMode ? 'max-w-[172px]' : 'max-w-[calc(100vw-1.5rem)]'
         }`}
       >
-        <div className="flex items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border border-slate-800 bg-[#10141c]/95 text-[11px] text-slate-300 shadow-lg">
-          <div className="hidden xl:flex items-center gap-1.5 whitespace-nowrap font-mono">
+        <div className="flex items-center justify-end flex-wrap gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border border-slate-800 bg-[#10141c]/95 text-[10px] text-slate-300 shadow-lg max-w-full">
+          <div className="hidden 2xl:flex items-center gap-1.5 whitespace-nowrap font-mono pr-1 border-r border-slate-800">
             <span className="text-emerald-400">WASD</span>
             <span>Walk</span>
             <span className="text-slate-600">·</span>
@@ -420,21 +515,17 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             <span className="text-emerald-400">E</span>
             <span>Act</span>
             <span className="text-slate-600">·</span>
-            <span className="text-amber-300">Scroll</span>
-            <span>Arm</span>
+            <span className="text-amber-300">Scroll/Click</span>
+            <span>Gun</span>
             <span className="text-slate-600">·</span>
             <span className="text-amber-300">RMB</span>
             <span>Aim</span>
-            <span className="text-slate-600">·</span>
-            <span className="text-rose-400">Click</span>
-            <span>Fire</span>
             <span className="text-slate-600">·</span>
             <span className="text-emerald-400">B</span>
             <span>Bag</span>
             <span className="text-slate-600">·</span>
             <span className="text-emerald-400">P</span>
             <span>Phone</span>
-            <span className="text-slate-700 mx-0.5">|</span>
           </div>
           <button
             type="button"
@@ -443,7 +534,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               onToggleCameraMode();
             }}
             className={`flex items-center justify-center gap-1 rounded font-mono font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              isMobileMode ? 'min-h-[40px] min-w-[40px] px-2' : 'px-2 py-0.5'
+              isMobileMode ? 'min-h-[38px] min-w-[38px] px-2' : 'px-2 py-0.5 text-[11px]'
             } ${
               cameraMode === 'third'
                 ? 'bg-[#345D9D] hover:bg-[#3f6eb8] text-white'
@@ -462,7 +553,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               onOpenMap();
             }}
             className={`flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              isMobileMode ? 'min-h-[40px] min-w-[40px] px-2' : 'px-2 py-0.5'
+              isMobileMode ? 'min-h-[38px] min-w-[38px] px-2' : 'px-2 py-0.5 text-[11px]'
             }`}
             title="Tactical District Map (M)"
             aria-label="Open District Map"
@@ -478,7 +569,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               onOpenPause();
             }}
             className={`flex items-center justify-center gap-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              isMobileMode ? 'min-h-[40px] min-w-[40px] px-2' : 'px-2 py-0.5'
+              isMobileMode ? 'min-h-[38px] min-w-[38px] px-2' : 'px-2 py-0.5 text-[11px]'
             }`}
             title="Pause Menu (Esc)"
             aria-label="Pause Game"
@@ -496,7 +587,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.17, ease: PS1_EASE }}
-              className="hidden sm:block w-full px-3.5 py-2.5 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg space-y-1"
+              className="hidden sm:block w-[300px] sm:w-[348px] max-w-full px-3.5 py-2.5 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg space-y-1"
             >
               <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-wider">
                 <span className="text-emerald-400 flex items-center gap-1 truncate">
@@ -519,7 +610,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.17, ease: PS1_EASE }}
-              className="hidden sm:block w-full rounded-lg border border-slate-700/90 bg-[#10141c]/95 shadow-lg overflow-hidden"
+              className="hidden sm:block w-[300px] sm:w-[348px] max-w-full rounded-lg border border-slate-700/90 bg-[#10141c]/95 shadow-lg overflow-hidden"
             >
               <button
                 type="button"
@@ -606,74 +697,10 @@ export const DockHUD: React.FC<DockHUDProps> = ({
         </AnimatePresence>
       </motion.div>
 
-      {/* Mobile Compact Objective / District Task Strip */}
-      {isMobileMode && showObjectives && (
-        <div className="fixed top-[108px] left-2.5 z-20 max-w-[calc(100vw-9.5rem)] pointer-events-auto">
-          {!taskOverview ? (
-            <div className="px-2.5 py-1.5 rounded-lg border border-slate-800 bg-[#10141c]/95 shadow-lg">
-              <div className="text-[10px] font-mono text-emerald-400 flex items-center gap-1 truncate">
-                <Target className="w-3 h-3 shrink-0" />
-                <span>
-                  Goal {activeObjective.step}/{activeObjective.totalSteps}: {activeObjective.title}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-lg border border-slate-700/90 bg-[#10141c]/95 shadow-lg overflow-hidden">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onToggleTasksCollapsed();
-                }}
-                className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-left w-full"
-              >
-                <span className="text-[10px] font-mono text-amber-300 flex items-center gap-1 truncate">
-                  <Target className="w-3 h-3 shrink-0" />
-                  <span className="truncate">
-                    Tasks ({taskOverview.completedCount}/{taskOverview.totalCount})
-                  </span>
-                </span>
-                {tasksCollapsed ? (
-                  <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-                ) : (
-                  <ChevronUp className="w-3 h-3 text-slate-400 shrink-0" />
-                )}
-              </button>
-              {!tasksCollapsed && taskOverview.currentTask && (
-                <div className="px-2.5 pb-1.5 pt-1 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-slate-200 truncate">
-                    {taskOverview.currentTask.title}
-                  </span>
-                  {taskOverview.currentTask.waypoint && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onPinTaskWaypoint({
-                          x: taskOverview.currentTask!.waypoint!.x,
-                          z: taskOverview.currentTask!.waypoint!.z,
-                          label: taskOverview.currentTask!.waypoint!.label,
-                          color: '#f59e0b',
-                        });
-                      }}
-                      className="px-2 py-1 rounded bg-amber-600 text-white text-[10px] font-semibold flex items-center gap-0.5 shrink-0"
-                    >
-                      <Navigation className="w-2.5 h-2.5" />
-                      GPS
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Toast + Nearby Prompt Corridor */}
       {isMobileMode ? (
         <>
-          <div className="fixed bottom-[154px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 pointer-events-none max-w-[90vw]">
+          <div className="fixed bottom-[104px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 pointer-events-none max-w-[52vw]">
             <AnimatePresence>
               {toastMessage && (
                 <motion.div
@@ -682,7 +709,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 4 }}
                   transition={{ duration: 0.16, ease: PS1_EASE }}
-                  className="px-3.5 py-1.5 rounded-md border border-slate-700 bg-[#10141c]/95 text-xs text-slate-100 shadow-lg max-w-[88vw] truncate"
+                  className="px-3 py-1 rounded-md border border-slate-700 bg-[#10141c]/95 text-[11px] text-slate-100 shadow-lg max-w-full truncate"
                 >
                   {toastMessage}
                 </motion.div>
@@ -691,15 +718,15 @@ export const DockHUD: React.FC<DockHUDProps> = ({
           </div>
 
           {/* Left-Thumb Floating Virtual Analog Joystick */}
-          <div className="fixed bottom-4 left-3 z-20 pb-safe flex flex-col items-start gap-1.5">
+          <div className="fixed bottom-2.5 left-2.5 z-20 pb-safe flex flex-col items-start gap-1">
             <MobileJoystick
               onMove={onVirtualMove}
               onSprintChange={onTouchSprintChange}
             />
           </div>
 
-          {/* Right-Thumb Action Hub & Primary Buttons */}
-          <div className="fixed bottom-3 right-3 z-20 pb-safe flex flex-col items-end gap-2 max-w-[66vw]">
+          {/* Right-Thumb Action Hub & Primary Buttons (tuned for mobile horizontal play) */}
+          <div className="fixed bottom-2 right-2.5 z-20 pb-safe flex flex-col items-end gap-1 max-w-[68vw]">
             <AnimatePresence>
               {nearbyPrompt && (
                 <motion.button
@@ -713,14 +740,14 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                     e.currentTarget.blur();
                     onTriggerPrompt();
                   }}
-                  className={`min-h-[48px] max-w-full px-3.5 py-2 rounded-xl border-2 shadow-2xl flex items-center gap-2.5 active:scale-[0.97] transition-transform ${
+                  className={`min-h-[40px] max-w-full px-3 py-1.5 rounded-xl border-2 shadow-2xl flex items-center gap-2 active:scale-[0.97] transition-transform ${
                     nearbyPrompt.inReach === false
                       ? 'border-amber-500/85 bg-[#1a150b]/95'
                       : 'border-emerald-400/90 bg-[#0d1f18]/95'
                   }`}
                 >
                   <span
-                    className={`px-2 py-1 rounded-md font-mono font-bold text-xs whitespace-nowrap shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded font-mono font-bold text-[11px] whitespace-nowrap shrink-0 ${
                       nearbyPrompt.inReach === false
                         ? 'bg-amber-500 text-[#181004]'
                         : 'bg-emerald-500 text-[#04140d]'
@@ -731,7 +758,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                       : 'ACT'}
                   </span>
                   <div className="text-left min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">
+                    <div className="text-[11px] font-semibold text-white truncate">
                       {nearbyPrompt.actionText}
                     </div>
                     {nearbyPrompt.subText && (
@@ -759,7 +786,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                       e.currentTarget.blur();
                       onCycleSeed();
                     }}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[11px] font-medium text-slate-100 flex items-center gap-1.5 max-w-[175px]"
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[11px] font-medium text-slate-100 flex items-center gap-1.5 max-w-[170px]"
                   >
                     <span
                       className="w-2.5 h-2.5 rounded-[2px] border border-white/25 shrink-0"
@@ -776,14 +803,14 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                       e.currentTarget.blur();
                       setMobileToolsOpen((o) => !o);
                     }}
-                    className="min-h-[38px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[10px] font-mono text-slate-300"
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[10px] font-mono text-slate-300 whitespace-nowrap"
                   >
                     {mobileToolsOpen ? 'Tools ▼' : 'Tools ▲'}
                   </button>
                 </div>
 
                 {mobileToolsOpen && (
-                  <div className="p-1.5 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-xl grid grid-cols-3 gap-1">
+                  <div className="p-1 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-xl flex flex-wrap justify-end gap-1 max-w-full">
                     {(
                       [
                         { id: 'auto', label: 'Smart', icon: Wrench },
@@ -803,7 +830,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                             e.currentTarget.blur();
                             onSelectTool(t.id);
                           }}
-                          className={`min-h-[38px] px-2 py-1 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap ${
+                          className={`min-h-[32px] px-2 py-0.5 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap ${
                             state.selectedTool === t.id
                               ? 'bg-emerald-600 text-white'
                               : 'bg-slate-800/80 text-slate-300'
@@ -819,17 +846,17 @@ export const DockHUD: React.FC<DockHUDProps> = ({
               </div>
             )}
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-end flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onJump();
                 }}
-                className="min-h-[48px] px-3 py-2 rounded-xl border border-emerald-500/60 bg-emerald-950/90 active:bg-emerald-800 active:scale-[0.97] text-emerald-200 font-mono font-bold text-xs shadow-xl flex items-center gap-1 whitespace-nowrap"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-emerald-500/60 bg-emerald-950/90 active:bg-emerald-800 active:scale-[0.97] text-emerald-200 font-mono font-bold text-[11px] shadow-xl flex items-center gap-1 whitespace-nowrap"
                 aria-label="Jump"
               >
-                <ArrowUp className="w-4 h-4 shrink-0 text-emerald-400" />
+                <ArrowUp className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 <span>JUMP</span>
               </button>
               <button
@@ -838,7 +865,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onCycleWeapon(1);
                 }}
-                className="min-h-[48px] px-3 py-2 rounded-xl border border-slate-700 bg-[#10141c]/95 active:bg-slate-800 text-slate-200 font-mono text-[11px] shadow-xl flex items-center gap-1 whitespace-nowrap"
+                className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-700 bg-[#10141c]/95 active:bg-slate-800 text-slate-200 font-mono text-[11px] shadow-xl flex items-center gap-1 whitespace-nowrap"
                 title="Switch Holstered / Sidearm"
               >
                 <Repeat className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -851,7 +878,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                     e.currentTarget.blur();
                     onToggleMobileAim();
                   }}
-                  className={`min-h-[48px] px-3 py-2 rounded-xl border font-mono font-bold text-xs shadow-xl flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border font-mono font-bold text-[11px] shadow-xl flex items-center gap-1 whitespace-nowrap transition-colors ${
                     mobileAimActive
                       ? 'border-amber-400 bg-amber-600 text-white'
                       : 'border-slate-700 bg-[#10141c]/95 text-amber-300'
@@ -868,26 +895,34 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onFireWeapon();
                 }}
-                className={`min-h-[48px] px-4 py-2 rounded-xl border font-mono font-bold text-xs shadow-2xl flex items-center gap-1.5 whitespace-nowrap transition-transform ${
+                className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border font-mono font-bold text-[11px] shadow-2xl flex items-center gap-1.5 whitespace-nowrap transition-transform ${
                   equippedWeapon
-                    ? 'border-rose-400/70 bg-rose-600/95 active:bg-rose-500 active:scale-[0.97] text-white'
+                    ? equippedEmpty
+                      ? 'border-amber-500/70 bg-amber-950/90 text-amber-200'
+                      : 'border-rose-400/70 bg-rose-600/95 active:bg-rose-500 active:scale-[0.97] text-white'
                     : 'border-slate-700 bg-slate-800/90 text-slate-400'
                 }`}
                 aria-label={equippedWeapon ? `Fire ${equippedWeapon.name}` : 'Draw sidearm first'}
               >
-                <Crosshair className="w-4 h-4 shrink-0" />
-                <span>{equippedWeapon ? 'SHOOT' : 'UNARMED'}</span>
+                <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {equippedWeapon
+                    ? equippedEmpty
+                      ? '0 ROUNDS'
+                      : `SHOOT (${equippedRounds})`
+                    : 'UNARMED'}
+                </span>
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-2xl">
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-2xl">
               <button
                 type="button"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onToggleSpeed();
                 }}
-                className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center justify-center gap-1 whitespace-nowrap ${
+                className={`min-h-[36px] min-w-[40px] px-2 py-1 rounded-lg text-[11px] font-mono font-semibold flex items-center justify-center gap-1 whitespace-nowrap ${
                   state.simSpeed === 2
                     ? 'bg-amber-600 text-white'
                     : 'bg-slate-800 text-slate-200'
@@ -902,15 +937,15 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onOpenBag();
                 }}
-                className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center justify-center gap-1 whitespace-nowrap ${
-                  bagSummary.hasContraband
+                className={`min-h-[36px] min-w-[40px] px-2 py-1 rounded-lg text-[11px] font-mono font-semibold flex items-center justify-center gap-1 whitespace-nowrap ${
+                  equippedWeapon
                     ? 'bg-amber-900/80 border border-amber-600 text-amber-100'
                     : 'bg-slate-800 text-slate-200'
                 }`}
               >
                 <Backpack className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                 <span>
-                  {bagSummary.usedSlots}/{BAG_MAX_SLOTS}
+                  {backpack.ownedWeapons.length}w · {backpack.totalRounds}r
                 </span>
               </button>
               <button
@@ -919,7 +954,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onOpenPhone();
                 }}
-                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 active:bg-emerald-500 text-white flex items-center gap-1.5 whitespace-nowrap"
+                className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 active:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
               >
                 <Smartphone className="w-3.5 h-3.5 shrink-0" />
                 Phone
@@ -930,7 +965,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onQuickSave();
                 }}
-                className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#345D9D] active:bg-[#3f6eb8] text-white flex items-center justify-center gap-1 whitespace-nowrap"
+                className="min-h-[36px] min-w-[38px] px-2 py-1 rounded-lg text-[11px] font-medium bg-[#345D9D] active:bg-[#3f6eb8] text-white flex items-center justify-center gap-1 whitespace-nowrap"
               >
                 <Save className="w-3.5 h-3.5 shrink-0" />
               </button>
@@ -1018,9 +1053,9 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: PS1_EASE }}
-            className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-20 flex flex-col items-end max-w-[290px] sm:max-w-[300px]"
+            className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-20 flex flex-col items-end w-[336px] max-w-[calc(100vw-1.5rem)]"
           >
-            <div className="flex items-end gap-1.5 flex-wrap justify-end">
+            <div className="flex items-end gap-1.5 flex-wrap justify-end w-full">
               {state.activeZone === 'interior' && (
                 <button
                   type="button"
@@ -1028,7 +1063,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                     e.currentTarget.blur();
                     onCycleSeed();
                   }}
-                  className={`px-3 py-1 border border-slate-700 bg-[#10141c]/95 hover:bg-[#18202c] text-[11px] font-medium text-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-2.5 py-1 border border-slate-700 bg-[#10141c]/95 hover:bg-[#18202c] text-[11px] font-medium text-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     hudCollapsed ? 'rounded-md shadow-lg' : 'rounded-t-md border-b-0'
                   }`}
                   title="Switch active seed strain (works anytime inside grow room)"
@@ -1037,7 +1072,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                     className="w-2.5 h-2.5 rounded-[2px] border border-white/25 shrink-0"
                     style={{ backgroundColor: activeStrain.colorHex }}
                   />
-                  <span className="truncate max-w-[140px]">
+                  <span className="truncate max-w-[136px]">
                     Strain: {activeStrain.name} ({activeSeedCount})
                   </span>
                   <Repeat className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -1050,7 +1085,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onToggleHud();
                 }}
-                className={`px-3 py-1 border border-slate-800 bg-[#10141c]/95 text-[11px] font-medium text-slate-400 hover:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-2.5 py-1 border border-slate-800 bg-[#10141c]/95 text-[11px] font-medium text-slate-400 hover:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   hudCollapsed ? 'rounded-md shadow-lg' : 'rounded-t-md border-b-0'
                 }`}
               >
@@ -1074,10 +1109,10 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 12 }}
                   transition={{ duration: 0.17, ease: PS1_EASE }}
-                  className="px-2 py-1.5 rounded-xl rounded-tr-none border border-slate-800 bg-[#10141c]/95 shadow-2xl flex flex-col items-end gap-1.5 max-w-full"
+                  className="w-full p-2 rounded-xl rounded-tr-none border border-slate-800 bg-[#10141c]/95 shadow-2xl flex flex-col gap-1.5 overflow-hidden"
                 >
                   {state.activeZone === 'interior' && (
-                    <div className="flex items-center gap-1 flex-wrap justify-end pb-1 border-b border-slate-800/80 w-full">
+                    <div className="grid grid-cols-3 gap-1 pb-1.5 border-b border-slate-800/80 w-full">
                       {(
                         [
                           { id: 'auto', label: 'Smart', icon: Wrench },
@@ -1097,22 +1132,23 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                               e.currentTarget.blur();
                               onSelectTool(t.id);
                             }}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                            className={`px-1.5 py-1 rounded text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                               state.selectedTool === t.id
                                 ? 'bg-emerald-600 text-white'
-                                : 'text-slate-300 hover:bg-slate-800'
+                                : 'bg-slate-800/60 text-slate-300 hover:bg-slate-800'
                             }`}
                           >
                             <Icon className="w-2.5 h-2.5 shrink-0" />
-                            <span>{t.label}</span>
+                            <span className="truncate">{t.label}</span>
                           </button>
                         );
                       })}
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1 flex-wrap justify-end w-full">
-                    <div className="flex items-center gap-0.5 pr-1 border-r border-slate-800 select-none shrink-0">
+                  {/* Row 1: Directional Walkpad + Active Seed Cultivar */}
+                  <div className="flex items-center gap-1.5 w-full min-w-0">
+                    <div className="flex items-center gap-0.5 pr-1.5 border-r border-slate-800 select-none shrink-0">
                       {(
                         [
                           ['←', -1, 0],
@@ -1131,7 +1167,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                           }}
                           onPointerLeave={() => onVirtualMove(0, 0)}
                           onPointerCancel={() => onVirtualMove(0, 0)}
-                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-[11px] font-mono text-slate-200 flex items-center justify-center"
+                          className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-[11px] font-mono text-slate-200 flex items-center justify-center"
                           title="Hold to Walk"
                         >
                           {arrow}
@@ -1145,7 +1181,7 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                         onSelectSeed(e.target.value as StrainId);
                         e.currentTarget.blur();
                       }}
-                      className="max-w-[94px] px-1.5 py-0.5 text-[10px] bg-[#171c26] border border-slate-700 rounded text-slate-200 focus:outline-none truncate shrink-0"
+                      className="flex-1 min-w-0 px-2 py-1 text-[10px] bg-[#171c26] border border-slate-700 rounded text-slate-200 focus:outline-none truncate"
                       title="Active Seed Cultivar"
                     >
                       {(Object.keys(STRAINS) as StrainId[]).map((sid) => (
@@ -1154,89 +1190,100 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                         </option>
                       ))}
                     </select>
+                  </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onCycleWeapon(1);
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 hover:bg-slate-700 text-amber-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
-                        title="Cycle Holstered / Sidearms (Scroll Wheel or Q)"
-                      >
-                        <Repeat className="w-2.5 h-2.5 shrink-0" />
-                        {equippedWeapon ? equippedWeapon.name.split(' ')[0] : 'Holster'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onFireWeapon();
-                        }}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold flex items-center gap-0.5 whitespace-nowrap shrink-0 ${
-                          equippedWeapon
-                            ? 'bg-rose-700 hover:bg-rose-600 text-white'
-                            : 'bg-slate-800 text-slate-400'
-                        }`}
-                        title={equippedWeapon ? `Fire ${equippedWeapon.name} (Click / F)` : 'Scroll to Draw Sidearm'}
-                      >
-                        <Crosshair className="w-2.5 h-2.5 shrink-0" />
-                        {equippedWeapon ? 'Fire' : 'Unarmed'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onToggleSpeed();
-                        }}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold flex items-center gap-0.5 whitespace-nowrap shrink-0 ${
-                          state.simSpeed === 2
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                        }`}
-                        title="Simulation Speed"
-                      >
-                        <FastForward className="w-2.5 h-2.5 shrink-0" />
-                        {state.simSpeed}x
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onOpenBag();
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
-                        title="Open Carry Bag (B)"
-                      >
-                        <Backpack className="w-2.5 h-2.5 shrink-0" />
-                        {bagSummary.usedSlots}/{BAG_MAX_SLOTS}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onOpenPhone();
-                        }}
-                        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap shrink-0"
-                        title="Open Smartphone (P)"
-                      >
-                        <Smartphone className="w-2.5 h-2.5 shrink-0" />
-                        Phone
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          onQuickSave();
-                        }}
-                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#345D9D] hover:bg-[#3f6eb8] text-white flex items-center gap-0.5 whitespace-nowrap shrink-0"
-                        title="Quick Save Checkpoint"
-                      >
-                        <Save className="w-2.5 h-2.5 shrink-0" />
-                        Save
-                      </button>
-                    </div>
+                  {/* Row 2: Combat & System Actions (cleanly wrapped inside container bounds) */}
+                  <div className="flex items-center justify-end flex-wrap gap-1 w-full">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onCycleWeapon(1);
+                      }}
+                      className="px-2 py-1 rounded text-[10px] font-mono bg-slate-800 hover:bg-slate-700 text-amber-300 flex items-center gap-1 whitespace-nowrap"
+                      title="Cycle Holstered / Sidearms (Scroll Wheel or Q)"
+                    >
+                      <Repeat className="w-2.5 h-2.5 shrink-0" />
+                      <span>{equippedWeapon ? equippedWeapon.name.split(' ')[0] : 'Holster'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onFireWeapon();
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-mono font-semibold flex items-center gap-1 whitespace-nowrap ${
+                        equippedWeapon
+                          ? equippedEmpty
+                            ? 'bg-amber-900/90 text-amber-200'
+                            : 'bg-rose-700 hover:bg-rose-600 text-white'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                      title={equippedWeapon ? `Fire ${equippedWeapon.name} (Click / F)` : 'Scroll to Draw Sidearm'}
+                    >
+                      <Crosshair className="w-2.5 h-2.5 shrink-0" />
+                      <span>
+                        {equippedWeapon
+                          ? equippedEmpty
+                            ? 'Empty'
+                            : `Fire (${equippedRounds})`
+                          : 'Unarmed'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onToggleSpeed();
+                      }}
+                      className={`px-2 py-1 rounded text-[10px] font-mono font-semibold flex items-center gap-1 whitespace-nowrap ${
+                        state.simSpeed === 2
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      }`}
+                      title="Simulation Speed"
+                    >
+                      <FastForward className="w-2.5 h-2.5 shrink-0" />
+                      <span>{state.simSpeed}x</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onOpenBag();
+                      }}
+                      className="px-2 py-1 rounded text-[10px] font-mono font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 flex items-center gap-1 whitespace-nowrap"
+                      title="Open Tactical Backpack (B)"
+                    >
+                      <Backpack className="w-2.5 h-2.5 shrink-0" />
+                      <span>
+                        {backpack.ownedWeapons.length}w · {backpack.totalRounds}r
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onOpenPhone();
+                      }}
+                      className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
+                      title="Open Smartphone (P)"
+                    >
+                      <Smartphone className="w-2.5 h-2.5 shrink-0" />
+                      <span>Phone</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onQuickSave();
+                      }}
+                      className="px-2 py-1 rounded text-[10px] font-medium bg-[#345D9D] hover:bg-[#3f6eb8] text-white flex items-center gap-1 whitespace-nowrap"
+                      title="Quick Save Checkpoint"
+                    >
+                      <Save className="w-2.5 h-2.5 shrink-0" />
+                      <span>Save</span>
+                    </button>
                   </div>
                 </motion.div>
               )}

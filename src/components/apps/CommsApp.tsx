@@ -9,8 +9,6 @@ import {
   STRAINS,
 } from '../../data/catalog';
 import {
-  BAG_MAX_SLOTS,
-  getBagStockSummary,
   getHighestUnlockedTierIndex,
   getUnlockedSites,
 } from '../../state/gameReducer';
@@ -96,9 +94,6 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   const thread = state.messages[activeDist.id] || [];
 
   const totalCrewEmpire = unlockedSites.reduce((sum, s) => sum + s.employees.length, 0);
-  const bagSummary = getBagStockSummary(state.bag);
-
-  const getBagQty = (prod: SellableProduct) => bagSummary[prod];
 
   const getVaultQty = (prod: SellableProduct) => {
     if (prod === 'driedFlower') return state.inventory.driedFlowerGrams;
@@ -140,7 +135,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
         <div className="min-w-0">
           <div className="text-sm font-semibold text-slate-100 truncate">Encrypted Network</div>
           <div className="text-[11px] text-slate-400 truncate">
-            Deals pull from your Carry Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS}) · Shift windows +15%
+            Deals pull directly from your Growhouse Vault · Shift windows +15%
           </div>
         </div>
         <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0">
@@ -264,13 +259,13 @@ export const CommsApp: React.FC<CommsAppProps> = ({
               )}
             </div>
 
-            {/* Direct Counter: Sells Carry Bag items */}
+            {/* Direct Counter: Sells Growhouse Vault stock */}
             {distUnlocked && (
               <div className="p-3 rounded border border-slate-800 bg-[#151a24] space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                     <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    Direct Drop · Sell Carry Bag ({bagSummary.usedSlots}/{BAG_MAX_SLOTS})
+                    Direct Drop · Sell Growhouse Vault
                   </span>
                   {onOpenBag && (
                     <button
@@ -279,19 +274,18 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                       className="px-2 py-1 text-[11px] font-mono rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 flex items-center gap-1"
                     >
                       <Backpack className="w-3 h-3" />
-                      Manage Bag
+                      Backpack
                     </button>
                   )}
                 </div>
 
                 <div className="space-y-1.5">
                   {allProducts.map((prod) => {
-                    const bagQty = getBagQty(prod);
                     const vaultQty = getVaultQty(prod);
                     const minUnit = prod === 'edibles' ? 1 : 0.5;
-                    const canSell = bagQty >= minUnit;
+                    const canSell = vaultQty >= minUnit;
                     const isSpecialty = prod === activeDist.preferredProduct;
-                    const quickQty = Math.min(bagQty, 5);
+                    const quickQty = Math.min(vaultQty, 5);
                     const unitRate =
                       BASE_PRICES_LTC[prod] *
                       (isSpecialty ? activeDist.payoutMultiplier : 1.0) *
@@ -315,14 +309,11 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                             )}
                           </div>
                           <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                            Bag:{' '}
+                            Vault:{' '}
                             <span className={canSell ? 'text-emerald-300 font-semibold' : 'text-slate-300'}>
-                              {bagQty.toFixed(prod === 'edibles' ? 0 : 1)}
+                              {vaultQty.toFixed(prod === 'edibles' ? 0 : 1)}
                               {productShort[prod].unit}
                             </span>
-                            {' · '}
-                            Vault: {vaultQty.toFixed(prod === 'edibles' ? 0 : 1)}
-                            {productShort[prod].unit}
                             {' · '}
                             {unitRate.toFixed(4)} LTC/{productShort[prod].unit}
                           </div>
@@ -330,7 +321,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
 
                         {canSell ? (
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {bagQty > quickQty && (
+                            {vaultQty > quickQty && (
                               <button
                                 type="button"
                                 onClick={() => onSellDirect(activeDist.id, prod, quickQty)}
@@ -345,12 +336,12 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                               onClick={() => onSellDirect(activeDist.id, prod)}
                               className="min-h-[34px] px-2.5 py-1 text-[11px] font-mono font-semibold rounded bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap"
                             >
-                              Sell Bag (+{calcDirectPayout(prod, bagQty).toFixed(3)} LTC)
+                              Sell All (+{calcDirectPayout(prod, vaultQty).toFixed(3)} LTC)
                             </button>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-amber-300/80 whitespace-nowrap shrink-0">
-                            {vaultQty >= minUnit ? 'In Vault — Pack indoors' : 'None carried'}
+                          <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                            No Vault stock
                           </span>
                         )}
                       </div>

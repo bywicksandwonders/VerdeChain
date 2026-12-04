@@ -29,8 +29,14 @@ import {
   GROWTH_TIER_LABELS,
   isBusinessUnlockedByGrowth,
 } from '../../state/cityMetrics';
-import { getCityCivicModifiers } from '../../state/gameReducer';
-import { CitizenHomeId, CityBusinessId, CityUpgradeId, GameState } from '../../types/game';
+import { getCityCivicModifiers, getPoliceRetainerOptions } from '../../state/gameReducer';
+import {
+  BribeDurationDays,
+  CitizenHomeId,
+  CityBusinessId,
+  CityUpgradeId,
+  GameState,
+} from '../../types/game';
 
 interface CivicCityAppProps {
   state: GameState;
@@ -38,6 +44,7 @@ interface CivicCityAppProps {
   onBuyBusiness: (businessId: CityBusinessId) => void;
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
+  onPayPoliceRetainer?: (days: BribeDurationDays) => void;
   onOpenEconomy?: () => void;
 }
 
@@ -70,6 +77,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   onBuyBusiness,
   onUpgradeBusiness,
   onBuyCityUpgrade,
+  onPayPoliceRetainer,
   onOpenEconomy,
 }) => {
   const [tab, setTab] = useState<CivicTab>(initialBusinessId ? 'storefronts' : 'overview');
@@ -82,6 +90,11 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   }, [initialBusinessId]);
 
   const civic = getCityCivicModifiers(state);
+  const retainerOptions = getPoliceRetainerOptions(state);
+  const policeStanding = Math.round(state.policeStanding ?? 78);
+  const curDayFloat = state.day + state.dayProgress / 100;
+  const retainerDaysLeft = Math.max(0, (state.retainerPaidUntilDay ?? 0) - curDayFloat);
+  const retainerActive = retainerDaysLeft > 0.02;
   const owned = state.ownedBusinesses || ({} as GameState['ownedBusinesses']);
   const upgrades = state.cityUpgrades || ({} as GameState['cityUpgrades']);
   const civicLevels = state.civicLevels || ({} as GameState['civicLevels']);
@@ -234,6 +247,67 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Metro Precinct Protection & Bribe Retainer */}
+            <div className="p-3 rounded-lg border border-sky-800/70 bg-[#141b27] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs font-semibold text-sky-200 flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>Metro Precinct Protection &amp; Retainer</span>
+                </div>
+                <span
+                  className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
+                    policeStanding >= 65
+                      ? 'text-emerald-400'
+                      : policeStanding >= 45
+                      ? 'text-amber-300'
+                      : 'text-rose-400'
+                  }`}
+                >
+                  Standing {policeStanding}%{retainerActive ? ` · ${retainerDaysLeft.toFixed(1)}d Active` : ''}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded bg-slate-900 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    policeStanding >= 65
+                      ? 'bg-sky-400'
+                      : policeStanding >= 45
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${policeStanding}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Patrol officers support district reconstruction and shoot Hollow Veil hitmen on sight. Keep a regular Precinct Retainer paid to maintain high standing and guaranteed street protection.
+              </p>
+              {onPayPoliceRetainer && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {retainerOptions.map((opt) => {
+                    const affordable = state.balanceLTC >= opt.costLTC + 0.0002;
+                    return (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        disabled={!affordable}
+                        onClick={() => onPayPoliceRetainer(opt.days)}
+                        className={`p-2 rounded border text-left transition-colors ${
+                          affordable
+                            ? 'border-sky-700/70 bg-[#101622] hover:bg-[#192335] text-slate-100'
+                            : 'border-slate-800 bg-[#0d1118] text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold truncate">{opt.days}d Retainer</div>
+                        <div className="text-[10px] font-mono tabular-nums text-sky-300">
+                          {opt.costLTC.toFixed(3)} Ł · -{opt.heatReduction}% Heat
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Your Enterprise vs Greater Economy */}
