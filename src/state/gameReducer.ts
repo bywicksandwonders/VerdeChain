@@ -63,6 +63,7 @@ import {
   GrowPropertyId,
   GrowSlot,
   GrowTool,
+  LifetimeStats,
   OwnedBusinessState,
   PlantStage,
   SellableProduct,
@@ -194,10 +195,15 @@ export function consumeWeaponAmmo(
     return { state, fired: false };
   }
   ammo[calId] = Math.max(0, ammo[calId] - 1);
+  const prevStats = state.stats || createDefaultStats();
   return {
     state: {
       ...state,
       weaponAmmo: ammo,
+      stats: {
+        ...prevStats,
+        shotsFired: prevStats.shotsFired + 1,
+      },
     },
     fired: true,
   };
@@ -299,7 +305,7 @@ export function resolvePropertyId(id: string | null | undefined): GrowPropertyId
   if (id && id in TIER_DEFAULT_PROPERTY) {
     return TIER_DEFAULT_PROPERTY[id as FacilityTierId];
   }
-  return 'prop_oak_basement';
+  return 'prop_childhood_home';
 }
 
 export function createSiteState(
@@ -391,6 +397,7 @@ export function createDefaultDistrictTasksState(): DistrictTasksState {
 
 export function createDefaultBuildingUpgrades(): Record<string, number> {
   return {
+    b_home_1: 0,
     b_sw_1: 0,
     b_sw_4: 0,
     b_nw_4: 0,
@@ -402,6 +409,68 @@ export function createDefaultBuildingUpgrades(): Record<string, number> {
     b_ne_1: 0,
     b_ne_4: 0,
     b_se_1: 0,
+  };
+}
+
+export function createDefaultStats(): LifetimeStats {
+  return {
+    totalGramsSold: 0,
+    totalLtcEarned: 0,
+    totalLtcSpent: 0,
+    plantsHarvested: 0,
+    batchesTrimmed: 0,
+    shotsFired: 0,
+    hitmenKilled: 0,
+    raidsSurvived: 0,
+    bribesPaidLTC: 0,
+    kidsEducated: 0,
+    patientsTreated: 0,
+    libraryCheckouts: 0,
+    parkVisitors: 0,
+    firesPrevented: 0,
+  };
+}
+
+export function computeDerivedLifetimeStats(state: GameState) {
+  const s = state.stats || createDefaultStats();
+  const civic = getCityCivicModifiers(state);
+  const poundsSold = +(s.totalGramsSold / 453.59237).toFixed(3);
+  const bUpgrades = state.buildingUpgrades || createDefaultBuildingUpgrades();
+  const buildingsRenovatedCount = BUILDING_RENOVATIONS.reduce(
+    (acc, r) => acc + ((bUpgrades[r.buildingId] ?? 0) >= 1 ? 1 : 0),
+    0
+  );
+  const buildingLevelsTotal = civic.buildingLevelsTotal;
+  const civicLevels = state.civicLevels || createDefaultCivicLevels();
+  const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
+  const civicBuiltCount = CITY_UPGRADES.reduce(
+    (acc, u) => acc + ((civicLevels[u.id] ?? (upgrades[u.id] ? 1 : 0)) >= 1 ? 1 : 0),
+    0
+  );
+  const ownedBusinessCount = civic.ownedCount;
+  const economicContributionLTC = +(
+    civic.totalStimulatedLTC + (state.pnl?.revenueLTC ?? 0) * 0.35
+  ).toFixed(4);
+  const netLtcFlow = +(s.totalLtcEarned - s.totalLtcSpent).toFixed(4);
+
+  return {
+    ...s,
+    poundsSold,
+    netLtcFlow,
+    buildingsRenovatedCount,
+    totalRenovatableBuildings: BUILDING_RENOVATIONS.length,
+    buildingLevelsTotal,
+    civicBuiltCount,
+    totalCivicProjects: CITY_UPGRADES.length,
+    ownedBusinessCount,
+    totalCityBusinesses: CITY_BUSINESSES.length,
+    jobsFunded: civic.jobsFunded,
+    slumTransformationPct: civic.slumTransformationPct,
+    vitalityScore: civic.vitalityScore,
+    economicContributionLTC,
+    directSpendStimulusLTC: civic.directSpendStimulusLTC,
+    cumulativeSpilloverLTC: civic.cumulativeSpilloverLTC,
+    civicInvestedLTC: +(state.pnl?.civicInvestedLTC ?? 0).toFixed(4),
   };
 }
 
@@ -707,12 +776,64 @@ export function hydrateGameState(raw: GameState): GameState {
       ? raw.retainerPaidUntilDay
       : +(curDayFloat + 1.5).toFixed(3);
 
+  const baseStats = createDefaultStats();
+  const legacyEarned = +(
+    (raw.pnl?.revenueLTC ?? 0) + (raw.pnl?.businessRevenueLTC ?? 0)
+  ).toFixed(4);
+  const legacySpent = +(
+    (raw.pnl?.seedSoilCostLTC ?? 0) +
+    (raw.pnl?.upgradesCostLTC ?? 0) +
+    (raw.pnl?.rentCostLTC ?? 0) +
+    (raw.pnl?.wagesCostLTC ?? 0) +
+    (raw.pnl?.bribesCostLTC ?? 0) +
+    (raw.pnl?.civicInvestedLTC ?? 0) +
+    (raw.pnl?.networkFeesLTC ?? 0)
+  ).toFixed(4);
+  const hydratedStats: LifetimeStats = {
+    totalGramsSold:
+      typeof raw.stats?.totalGramsSold === 'number'
+        ? raw.stats.totalGramsSold
+        : +((raw.pnl?.revenueLTC ?? 0) / 0.018).toFixed(1),
+    totalLtcEarned:
+      typeof raw.stats?.totalLtcEarned === 'number' ? raw.stats.totalLtcEarned : legacyEarned,
+    totalLtcSpent:
+      typeof raw.stats?.totalLtcSpent === 'number' ? raw.stats.totalLtcSpent : legacySpent,
+    plantsHarvested:
+      typeof raw.stats?.plantsHarvested === 'number' ? raw.stats.plantsHarvested : 0,
+    batchesTrimmed:
+      typeof raw.stats?.batchesTrimmed === 'number' ? raw.stats.batchesTrimmed : 0,
+    shotsFired:
+      typeof raw.stats?.shotsFired === 'number' ? raw.stats.shotsFired : 0,
+    hitmenKilled:
+      typeof raw.stats?.hitmenKilled === 'number'
+        ? raw.stats.hitmenKilled
+        : raw.story?.hitmenDefeated ?? 0,
+    raidsSurvived:
+      typeof raw.stats?.raidsSurvived === 'number' ? raw.stats.raidsSurvived : 0,
+    bribesPaidLTC:
+      typeof raw.stats?.bribesPaidLTC === 'number'
+        ? raw.stats.bribesPaidLTC
+        : raw.pnl?.bribesCostLTC ?? 0,
+    kidsEducated:
+      typeof raw.stats?.kidsEducated === 'number' ? raw.stats.kidsEducated : 0,
+    patientsTreated:
+      typeof raw.stats?.patientsTreated === 'number'
+        ? raw.stats.patientsTreated
+        : raw.story?.clinicVisits ?? baseStats.patientsTreated,
+    libraryCheckouts:
+      typeof raw.stats?.libraryCheckouts === 'number' ? raw.stats.libraryCheckouts : 0,
+    parkVisitors:
+      typeof raw.stats?.parkVisitors === 'number' ? raw.stats.parkVisitors : 0,
+    firesPrevented:
+      typeof raw.stats?.firesPrevented === 'number' ? raw.stats.firesPrevented : 0,
+  };
+
   const hydrated: GameState = {
     ...raw,
     activeZone: resolvedZone === 'interior' && !activeId ? 'city' : resolvedZone,
     cityPos: safeCityPos,
     cityY: typeof raw.cityY === 'number' ? raw.cityY : 0.08,
-    interiorPos: activeId ? hydratedSites[activeId].interiorPos : { x: 0, z: 2.3 },
+    interiorPos: activeId ? hydratedSites[activeId].interiorPos : { x: 0, z: 2.85 },
     activeVenueId: resolvedZone === 'venue' ? raw.activeVenueId || null : null,
     venuePos: raw.venuePos || { x: 0, z: 2.8 },
     venuePerkUsedDay: { ...(raw.venuePerkUsedDay || {}) },
@@ -744,6 +865,7 @@ export function hydrateGameState(raw: GameState): GameState {
       civicInvestedLTC: raw.pnl?.civicInvestedLTC ?? 0,
       networkFeesLTC: raw.pnl?.networkFeesLTC ?? 0.0001,
     },
+    stats: hydratedStats,
     ownedBusinesses: hydratedOwnedBiz,
     cityUpgrades: mergedUpgrades,
     civicLevels: hydratedCivicLevels,
@@ -851,7 +973,8 @@ export function createInitialGameState(): GameState {
   const sectors = JSON.parse(JSON.stringify(INITIAL_ECONOMY_SECTORS));
   sectors.operation.inflowLTC = 1.5;
 
-  const sites = createDefaultSites(null);
+  const sites = createDefaultSites('prop_childhood_home');
+  const homeSite = sites.prop_childhood_home;
 
   return {
     version: 4,
@@ -859,22 +982,22 @@ export function createInitialGameState(): GameState {
     dayProgress: 0,
     simSpeed: 1,
     paused: false,
-    activeZone: 'city',
-    cityPos: { x: -22.5, z: 5.8 },
-    cityY: 0.08,
-    interiorPos: { x: 0, z: 2.3 },
+    activeZone: 'interior',
+    cityPos: { x: -45.2, z: 27.6 },
+    cityY: 0.09,
+    interiorPos: { ...homeSite.interiorPos },
     activeVenueId: null,
     venuePos: { x: 0, z: 2.8 },
     venuePerkUsedDay: {},
     facilityTier: 'basement',
-    activeSiteId: null,
+    activeSiteId: 'prop_childhood_home',
     sites,
     lastRentPaidDay: 1,
     heat: 4,
     playerHP: 100,
     maxPlayerHP: 100,
     outOfCombatSeconds: 15,
-    equippedWeaponId: 'compact_9mm',
+    equippedWeaponId: null,
     ownedWeapons: ['compact_9mm'],
     weaponAmmo: createDefaultWeaponAmmo(['compact_9mm']),
     policeStanding: 78,
@@ -883,13 +1006,13 @@ export function createInitialGameState(): GameState {
     selectedTool: 'auto',
     selectedSeed: 'northern_brick',
     appearance: loadSavedAppearance(),
-    growSlots: [],
-    upgrades: createDefaultUpgrades(),
+    growSlots: homeSite.growSlots,
+    upgrades: homeSite.upgrades,
     inventory: {
-      emptyPots: 4,
-      soilBags: 4,
+      emptyPots: 2,
+      soilBags: 2,
       seeds: {
-        northern_brick: 4,
+        northern_brick: 2,
         emerald_kush: 0,
         silver_haze: 0,
         violet_diesel: 0,
@@ -919,7 +1042,7 @@ export function createInitialGameState(): GameState {
         {
           id: 'msg_init_1',
           sender: 'Dante "Corner"',
-          body: 'Welcome to the district. Pick your first grow site before planting—214 Oak Basement (0.00 LTC deposit), Westside Abandoned Subway (0.15 LTC, 22% stealth), or Foundry Cellar (0.30 LTC, 5 bays). Walk to any door or open Phone -> Leases, grow 4 pots, and ping me when 16g is ready.',
+          body: 'Welcome home to 208 Maple Rowhouse. Your childhood house fits 2 starter pots rent-free—get both Northern Brick bays planted and watered, dry and trim your first harvest, and ping me when flower is ready. Once you stack LTC, rent 214 Oak Duplex Basement or Westside Subway in Phone -> Leases and fix up the rowhouse exterior outside.',
           day: 1,
           isPlayer: false,
         },
@@ -985,11 +1108,11 @@ export function createInitialGameState(): GameState {
       {
         id: 'rip_init',
         day: 1,
-        sourceTxLabel: 'Self-Custody Treasury Ready',
+        sourceTxLabel: 'Childhood House Ops Online',
         amountLTC: 1.5,
-        path: ['Cold Storage', 'Electrum-LTC Node', 'Street Operations'],
+        path: ['Cold Storage', '208 Maple Rowhouse', 'Street Operations'],
         summary:
-          '1.5000 LTC loaded into your cold wallet with starter pots, soil, and seeds. Scout the city and lease your first grow location.',
+          '1.5000 LTC loaded into your cold wallet with 2 starter pots, soil, and Northern Brick seeds at 208 Maple Rowhouse.',
       },
     ],
     streetDemandMultiplier: 1.0,
@@ -1005,6 +1128,7 @@ export function createInitialGameState(): GameState {
       civicInvestedLTC: 0,
       networkFeesLTC: 0.0001,
     },
+    stats: createDefaultStats(),
     ownedBusinesses: createDefaultOwnedBusinesses(),
     cityUpgrades: createDefaultCityUpgrades(),
     civicLevels: createDefaultCivicLevels(),
@@ -1564,6 +1688,13 @@ export function recordTransaction(
     };
   }
 
+  const stats = { ...(state.stats || createDefaultStats()) };
+  if (isIncoming && opts.amountLTC > 0) {
+    stats.totalLtcEarned = +(stats.totalLtcEarned + opts.amountLTC).toFixed(4);
+  } else if (!isIncoming) {
+    stats.totalLtcSpent = +(stats.totalLtcSpent + Math.abs(opts.amountLTC) + fee).toFixed(4);
+  }
+
   return {
     ...state,
     balanceLTC: newBalance,
@@ -1571,6 +1702,7 @@ export function recordTransaction(
     transactions: [tx, ...state.transactions].slice(0, 60),
     utxos: utxos.filter((u) => u.amountLTC > 0.00001).slice(0, 12),
     pnl,
+    stats,
     ...economyUpdate,
   };
 }
@@ -1655,11 +1787,17 @@ export function payRaidBribe(
     category: 'bribe',
     sector: 'enforcement',
   });
+  const raidStats = next.stats || createDefaultStats();
   next = {
     ...next,
     paused: false,
     heat: Math.max(4, next.heat - tier.heatReduction),
     copBribes: nextBribes,
+    stats: {
+      ...raidStats,
+      raidsSurvived: raidStats.raidsSurvived + 1,
+      bribesPaidLTC: +(raidStats.bribesPaidLTC + cost).toFixed(4),
+    },
     raid: { active: false, reason: '', bribeCostLTC: 0, heatAtRaid: 0 },
   };
   return {
@@ -1713,12 +1851,17 @@ export function payPoliceRetainer(
     category: 'bribe',
     sector: 'enforcement',
   });
+  const retStats = next.stats || createDefaultStats();
   next = {
     ...next,
     heat: Math.max(2, next.heat - tier.heatReduction),
     policeStanding: nextStanding,
     retainerPaidUntilDay: nextUntil,
     copBribes: nextBribes,
+    stats: {
+      ...retStats,
+      bribesPaidLTC: +(retStats.bribesPaidLTC + cost).toFixed(4),
+    },
   };
   return {
     state: next,
@@ -1758,11 +1901,16 @@ export function bribeStreetCop(
     category: 'bribe',
     sector: 'enforcement',
   });
+  const copStats = next.stats || createDefaultStats();
   next = {
     ...next,
     heat: Math.max(2, next.heat - tier.heatReduction),
     policeStanding: nextStanding,
     retainerPaidUntilDay: nextUntil,
+    stats: {
+      ...copStats,
+      bribesPaidLTC: +(copStats.bribesPaidLTC + cost).toFixed(4),
+    },
     copBribes: {
       ...(next.copBribes || {}),
       [copId]: +(curDayFloat + tier.days).toFixed(3),
@@ -1821,6 +1969,9 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
   let totalDailyRent = 0;
   let totalDailyWages = 0;
   let totalEmptyBaysAcrossEmpire = 0;
+
+  let crewPlantsHarvested = 0;
+  let crewBatchesTrimmed = 0;
 
   const nextSites = { ...state.sites };
 
@@ -1930,6 +2081,7 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
           const res = performPotInteraction(tempState, readyBay.index, 'harvest');
           workSlots = res.state.growSlots;
           sharedInv = res.state.inventory;
+          crewPlantsHarvested += 1;
           assignedBayIndex = readyBay.index;
           lastTaskLabel = `Harvested Bay #${readyBay.index + 1}`;
         } else if (sharedInv.wetBudGrams >= 1) {
@@ -1960,6 +2112,7 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
             driedFlowerGrams: +(sharedInv.driedFlowerGrams + flowerOut).toFixed(1),
             trimGrams: +(sharedInv.trimGrams + trimOut).toFixed(1),
           };
+          crewBatchesTrimmed += 1;
           delivered = +(delivered + flowerOut + trimOut).toFixed(1);
           assignedBayIndex = -1;
           lastTaskLabel = `Trimmed ${flowerOut.toFixed(1)}g bud + ${trimOut.toFixed(1)}g trim`;
@@ -2093,6 +2246,16 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     policeStanding = Math.max(12, +(policeStanding - decayRate * dt).toFixed(2));
   }
 
+  const baseTickStats = state.stats || createDefaultStats();
+  const nextTickStats: LifetimeStats =
+    crewPlantsHarvested > 0 || crewBatchesTrimmed > 0
+      ? {
+          ...baseTickStats,
+          plantsHarvested: baseTickStats.plantsHarvested + crewPlantsHarvested,
+          batchesTrimmed: baseTickStats.batchesTrimmed + crewBatchesTrimmed,
+        }
+      : baseTickStats;
+
   let nextState: GameState = syncActiveSiteToRoot({
     ...state,
     day,
@@ -2106,11 +2269,34 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     retainerPaidUntilDay: retainerUntil,
     blockHeight,
     transactions,
+    stats: nextTickStats,
   });
 
-  // 6. Daily rent, wages, and storefront settlements
+  // 6. Daily rent, wages, civic social impact, and storefront settlements
   if (newDayTriggered) {
     nextState.activeOrders = [];
+    const cLvl = nextState.civicLevels || createDefaultCivicLevels();
+    const cUp = nextState.cityUpgrades || createDefaultCityUpgrades();
+    const civicLvl = (id: CityUpgradeId) => cLvl[id] ?? (cUp[id] ? 1 : 0);
+    const schoolLvl = civicLvl('publicSchool');
+    const hospLvl = civicLvl('communityHospital');
+    const libLvl = civicLvl('publicLibrary');
+    const parkLvl = civicLvl('greenwayPark');
+    const fireLvl = civicLvl('fireStation');
+    if (schoolLvl > 0 || hospLvl > 0 || libLvl > 0 || parkLvl > 0 || fireLvl > 0) {
+      const ds = nextState.stats || createDefaultStats();
+      nextState = {
+        ...nextState,
+        stats: {
+          ...ds,
+          kidsEducated: ds.kidsEducated + (schoolLvl > 0 ? [35, 75, 130][Math.min(2, schoolLvl - 1)] : 0),
+          patientsTreated: ds.patientsTreated + (hospLvl > 0 ? [18, 42, 85][Math.min(2, hospLvl - 1)] : 0),
+          libraryCheckouts: ds.libraryCheckouts + (libLvl > 0 ? [40, 85, 150][Math.min(2, libLvl - 1)] : 0),
+          parkVisitors: ds.parkVisitors + (parkLvl > 0 ? [55, 120, 220][Math.min(2, parkLvl - 1)] : 0),
+          firesPrevented: ds.firesPrevented + (fireLvl > 0 ? [1, 2, 4][Math.min(2, fireLvl - 1)] : 0),
+        },
+      };
+    }
 
     const unlockedCount = getUnlockedSites(nextState).length;
     if (totalDailyRent > 0) {
@@ -2525,8 +2711,16 @@ export function performPotInteraction(
       qualityScore: 1.0,
     };
 
+    const prevStats = state.stats || createDefaultStats();
+    const harvestedState = wrap(slots);
     return {
-      state: wrap(slots),
+      state: {
+        ...harvestedState,
+        stats: {
+          ...prevStats,
+          plantsHarvested: prevStats.plantsHarvested + 1,
+        },
+      },
       feedback: `Harvested ${grams}g wet ${strain.name}! Send it to the Dry Rack.`,
       sfx: 'harvest',
     };
@@ -2570,6 +2764,7 @@ export function trimBatchInActiveSite(state: GameState, batchId: string): GameSt
   if (!batch || batch.stage !== 'ready_to_trim') return state;
   const flowerOut = +(batch.grams * 0.62).toFixed(1);
   const trimOut = +(batch.grams * 0.34).toFixed(1);
+  const prevStats = state.stats || createDefaultStats();
   return updateSiteAndSync(
     {
       ...state,
@@ -2577,6 +2772,10 @@ export function trimBatchInActiveSite(state: GameState, batchId: string): GameSt
         ...state.inventory,
         driedFlowerGrams: +(state.inventory.driedFlowerGrams + flowerOut).toFixed(1),
         trimGrams: +(state.inventory.trimGrams + trimOut).toFixed(1),
+      },
+      stats: {
+        ...prevStats,
+        batchesTrimmed: prevStats.batchesTrimmed + 1,
       },
     },
     state.activeSiteId,
@@ -2598,6 +2797,7 @@ export function trimAllBatchesInActiveSite(state: GameState): GameState {
     totalFlower += b.grams * 0.62;
     totalTrim += b.grams * 0.34;
   }
+  const prevStats = state.stats || createDefaultStats();
   return updateSiteAndSync(
     {
       ...state,
@@ -2605,6 +2805,10 @@ export function trimAllBatchesInActiveSite(state: GameState): GameState {
         ...state.inventory,
         driedFlowerGrams: +(state.inventory.driedFlowerGrams + totalFlower).toFixed(1),
         trimGrams: +(state.inventory.trimGrams + totalTrim).toFixed(1),
+      },
+      stats: {
+        ...prevStats,
+        batchesTrimmed: prevStats.batchesTrimmed + readyList.length,
       },
     },
     state.activeSiteId,
@@ -2949,12 +3153,19 @@ export function sellProductDirect(
     [dist.id]: Math.min(100, (state.distributorTrust[dist.id] || 0) + 3),
   };
 
+  const saleStats = state.stats || createDefaultStats();
+  const gramsEquivalent = product === 'edibles' ? sellQty * 2 : sellQty;
+
   let next = recordTransaction(
     {
       ...state,
       inventory: nextInv,
       distributorTrust: trust,
       heat: Math.min(100, state.heat + heatGain),
+      stats: {
+        ...saleStats,
+        totalGramsSold: +(saleStats.totalGramsSold + gramsEquivalent).toFixed(1),
+      },
       districtTasks: {
         ...(state.districtTasks || createDefaultDistrictTasksState()),
         startupCompleted: true,
@@ -3220,6 +3431,22 @@ export function buyCityDistrictUpgrade(
     }
   );
 
+  // Opening-day civic impact milestone so stats reflect newly built institutions immediately
+  if (curLevel === 0) {
+    const cs = next.stats || createDefaultStats();
+    next = {
+      ...next,
+      stats: {
+        ...cs,
+        kidsEducated: cs.kidsEducated + (upgradeId === 'publicSchool' ? 24 : 0),
+        patientsTreated: cs.patientsTreated + (upgradeId === 'communityHospital' ? 14 : 0),
+        libraryCheckouts: cs.libraryCheckouts + (upgradeId === 'publicLibrary' ? 30 : 0),
+        parkVisitors: cs.parkVisitors + (upgradeId === 'greenwayPark' ? 40 : 0),
+        firesPrevented: cs.firesPrevented + (upgradeId === 'fireStation' ? 1 : 0),
+      },
+    };
+  }
+
   const evalRes = evaluateDistrictTasks(next);
   next = evalRes.state;
   next = { ...next, story: syncStoryProgress(next).story };
@@ -3318,6 +3545,8 @@ function isDistrictTaskSatisfied(state: GameState, taskId: string): boolean {
   const getCivicLvl = (id: CityUpgradeId) => civicLevels[id] ?? (upgrades[id] ? 1 : 0);
 
   switch (taskId) {
+    case 'task_renovate_home':
+      return (state.buildingUpgrades?.b_home_1 ?? 0) >= 1;
     case 'task_renovate_duplex':
       return (state.buildingUpgrades?.b_sw_1 ?? 0) >= 1;
     case 'task_buy_bodega':
@@ -3671,11 +3900,21 @@ export function recordCitizenPurchase(
     Math.min(demandCeil, +(state.streetDemandMultiplier + amountLTC * 0.015).toFixed(3))
   );
 
+  const nextStats = state.stats || createDefaultStats();
+  const updatedStats: LifetimeStats =
+    playerMarginLTC > 0
+      ? {
+          ...nextStats,
+          totalLtcEarned: +(nextStats.totalLtcEarned + playerMarginLTC).toFixed(4),
+        }
+      : nextStats;
+
   return {
     ...state,
     balanceLTC: nextBalance,
     utxos: nextUtxos,
     pnl: nextPnl,
+    stats: updatedStats,
     citizens: nextCitizens,
     citizenTransactions: [tx, ...(state.citizenTransactions || [])].slice(0, 40),
     ownedBusinesses: nextOwned,
@@ -3860,6 +4099,7 @@ export function applyPlayerCombatDamage(
     },
   };
 
+  const cStats = state.story ? state.stats || createDefaultStats() : createDefaultStats();
   return {
     state: {
       ...state,
@@ -3871,6 +4111,10 @@ export function applyPlayerCombatDamage(
       playerHP: state.maxPlayerHP,
       outOfCombatSeconds: 15,
       story: nextStory,
+      stats: {
+        ...cStats,
+        patientsTreated: cStats.patientsTreated + 1,
+      },
     },
     downed: true,
   };
@@ -3899,12 +4143,17 @@ export function rewardHitmanDefeat(
     sector: 'operation',
   });
   const baseStory = next.story || createDefaultStoryState();
+  const prevStats = next.stats || createDefaultStats();
   next = {
     ...next,
     heat: Math.max(2, +(next.heat - 3).toFixed(1)),
     story: {
       ...baseStory,
       hitmenDefeated: (baseStory.hitmenDefeated ?? 0) + 1,
+    },
+    stats: {
+      ...prevStats,
+      hitmenKilled: prevStats.hitmenKilled + 1,
     },
   };
   const sync = syncStoryProgress(next);

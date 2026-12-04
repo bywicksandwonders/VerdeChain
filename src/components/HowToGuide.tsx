@@ -138,14 +138,14 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'property',
     shortTitle: '05 · Multi-Site Ops',
-    title: '12 Properties, Subways & Stacked Multi-Level Ops',
+    title: 'Childhood House & 12 Rentable Grow Sites',
     icon: Building2,
     summary:
-      'Pick your starter grow op first, then expand across 12 ground, abandoned subway, and 2F/3F stacked rooftop properties—all running simultaneously.',
+      'Start inside your 2-bay childhood house at 208 Maple Rowhouse, then lease additional basements, abandoned subways, and 2F/3F lofts—all running simultaneously.',
     steps: [
       {
-        heading: 'Choose Your Starter Grow Op First',
-        body: 'You start on Oak Boulevard with 1.50 LTC and zero leased properties. Inspect any Tier 1 amber doorway—214 Oak Duplex Basement (free), Westside Abandoned Subway (high stealth), or Foundry Boiler Cellar (5 starter bays)—or open Phone [P] -> Leases.',
+        heading: 'Begin at 208 Maple Rowhouse (2 Starter Bays)',
+        body: 'You start inside your childhood rowhouse with 1.50 LTC and 2 rent-free grow bays. Plant both Northern Brick pots, build cash flow, and repair your rowhouse facade outside—then rent 214 Oak Duplex Basement, Westside Abandoned Subway, or Foundry Boiler Cellar via Phone [P] -> Leases.',
       },
       {
         heading: '3 Distinct Options Across All 4 Price Tiers',
@@ -153,7 +153,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
       {
         heading: 'Shared Vault & Per-Site Hardware/Crew',
-        body: 'Every site keeps its own plants, drying racks, hardware upgrades, and crew running in real time, while finished product flows into your Shared Growhouse Vault ready for Carry Bag loading.',
+        body: 'Every site keeps its own plants, drying racks, hardware upgrades, and crew running in real time, while finished product flows into your Shared Growhouse Vault ready for quick sales.',
       },
     ],
   },

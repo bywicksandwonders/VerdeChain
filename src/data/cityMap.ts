@@ -185,6 +185,26 @@ export const CITY_BUILDINGS: CityBuilding[] = [
   // BLOCK 1 — WESTSIDE SLUMS (SW: x -48..-17.5, z 4..38)
   // ============================================
   {
+    id: 'b_home_1',
+    name: '208 Maple Rowhouse',
+    x: -45.2,
+    z: 32.2,
+    w: 5.0,
+    h: 7.4,
+    d: 5.8,
+    color: '#634136',
+    upgradedColor: '#c77a5e',
+    roofColor: '#271c19',
+    accentColor: '#34d399',
+    slumStyle: 'brick',
+    archStyle: 'brownstone_stoop',
+    signText: '208 MAPLE ST',
+    signSubtext: 'EST. 1964 · PRIVATE RESIDENCE',
+    signBg: '#1c2520',
+    signFg: '#a7f3d0',
+    signFacing: 'north',
+  },
+  {
     id: 'b_sw_1',
     name: 'Duplex Basement Front',
     x: -24.3,
@@ -199,7 +219,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'duplex_porch',
     signText: '214 OAK DUPLEX',
-    signSubtext: 'BASEMENT ACCESS · UNIT B',
+    signSubtext: 'APARTMENTS A & B',
     signBg: '#1c2520',
     signFg: '#a7f3d0',
     signFacing: 'north',
@@ -279,7 +299,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'concrete',
     archStyle: 'tenement_fire_escape',
     signText: 'CANAL NET CAFE',
-    signSubtext: 'HORIZON TOWER RESIDENCES',
+    signSubtext: 'HORIZON TERRACE RESIDENCES',
     signBg: '#0c2742',
     signFg: '#bae6fd',
     signFacing: 'north',
@@ -323,7 +343,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'club_marquee',
     signText: 'VESPERA LOUNGE',
-    signSubtext: 'PRIVATE CLUB · LOCKUP',
+    signSubtext: 'COCKTAILS · JAZZ · LATE NIGHT',
     signBg: '#2e1065',
     signFg: '#e9d5ff',
     signFacing: 'south',
@@ -363,7 +383,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'concrete',
     archStyle: 'tenement_fire_escape',
     signText: 'FOUNDRY LOFTS',
-    signSubtext: 'HIGH-RISE APTS #9',
+    signSubtext: '904 WEST FOUNDRY ROW',
     signBg: '#1e293b',
     signFg: '#e2e8f0',
     signFacing: 'east',
@@ -383,7 +403,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'industrial_sawtooth',
     signText: 'FOUNDRY PRESS',
-    signSubtext: 'OFFSET PRINT & CELLAR',
+    signSubtext: 'COMMERCIAL PRINTING CO.',
     signBg: '#292524',
     signFg: '#fde68a',
     signFacing: 'south',
@@ -402,8 +422,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     accentColor: '#38bdf8',
     slumStyle: 'brick',
     archStyle: 'tenement_fire_escape',
-    signText: 'FOUNDRY LOFTS 2F',
-    signSubtext: 'STACKED APTS · UNIT 2B',
+    signText: 'FOUNDRY ANNEX',
+    signSubtext: 'BRICKWORKS LOFTS · 412 W',
     signBg: '#172554',
     signFg: '#bae6fd',
     signFacing: 'south',
@@ -423,7 +443,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'brick',
     archStyle: 'tenement_fire_escape',
     signText: 'FOUNDRY HARDWARE',
-    signSubtext: 'SKYLINE TOWER · TOOLS & APTS',
+    signSubtext: 'TOOLS · LUMBER · PLUMBING',
     signBg: '#431407',
     signFg: '#fed7aa',
     signFacing: 'east',
@@ -590,8 +610,8 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     accentColor: '#38bdf8',
     slumStyle: 'concrete',
     archStyle: 'modern_office',
-    signText: 'MIDTOWN BIZ CENTER',
-    signSubtext: '2F SUITES · 3F PENTHOUSE',
+    signText: 'MIDTOWN EXCHANGE',
+    signSubtext: 'COMMERCE & BROKERAGE',
     signBg: '#0f172a',
     signFg: '#bae6fd',
     signFacing: 'south',
@@ -699,7 +719,7 @@ export const CITY_BUILDINGS: CityBuilding[] = [
     slumStyle: 'concrete',
     archStyle: 'bunker_concrete',
     signText: 'APEX COLD STORAGE',
-    signSubtext: 'SUB-LEVEL CRYO VAULTS',
+    signSubtext: 'REFRIGERATED FREIGHT · BAY 01',
     signBg: '#0f172a',
     signFg: '#a5f3fc',
     signFacing: 'north',
@@ -770,7 +790,7 @@ export const CIVIC_SLUM_LOTS: CivicSlumLot[] = [
   {
     upgradeId: 'greenwayPark',
     name: 'Greenway Community Park',
-    slumName: 'SW Rubble & Dumpster Lot',
+    slumName: 'SW Neglected Park Lot',
     x: -25.0,
     z: 22.8,
     w: 10.6,
@@ -1339,7 +1359,9 @@ export const ARMS_DEALER_SPOT: ArmsDealerSpot = {
 };
 
 const ARMS_BOOTH_COLLIDERS: AABBBox[] = [
-  { minX: -34.65, maxX: -30.95, minZ: -21.05, maxZ: -18.55 },
+  { minX: -34.85, maxX: -30.75, minZ: -21.15, maxZ: -18.55 },
+  // Privacy fence & cargo crates concealing the unmarked alley container (entry open around x=-30.2..-26.4 & West x=-37)
+  { minX: -35.8, maxX: -32.2, minZ: -16.25, maxZ: -15.35 },
 ];
 
 const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
@@ -1405,7 +1427,20 @@ export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
 ];
 
 export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
-  // Tier 1 Starters
+  // Childhood Home + Tier 1 Starters
+  prop_childhood_home: {
+    propertyId: 'prop_childhood_home',
+    tierId: 'basement',
+    kind: 'street',
+    x: -45.2,
+    y: 0.09,
+    z: 29.24,
+    spawnOutX: -45.2,
+    spawnOutY: 0.09,
+    spawnOutZ: 27.6,
+    facing: Math.PI,
+    buildingId: 'b_home_1',
+  },
   prop_oak_basement: {
     propertyId: 'prop_oak_basement',
     tierId: 'basement',
@@ -1826,6 +1861,14 @@ export const CITY_SECTORS: CitySectorDef[] = [
 ];
 
 export const BUILDING_RENOVATION_SPOTS: BuildingRenovationSpot[] = [
+  {
+    buildingId: 'b_home_1',
+    x: -43.2,
+    z: 28.1,
+    facadeX: -45.2,
+    facadeZ: 29.28,
+    facing: Math.PI,
+  },
   {
     buildingId: 'b_sw_1',
     x: -25.65,

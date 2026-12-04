@@ -47,7 +47,7 @@ export function getActiveObjective(state: GameState): ActiveObjective {
       totalSteps,
       title: 'Lease Your First Grow Op',
       detail:
-        'Explore 3 Tier-1 starter ops (Oak Basement 0.00 LTC, Westside Subway 0.15 LTC, Foundry Cellar 0.30 LTC) via any "FOR LEASE" door or Phone [P] -> Leases.',
+        'Explore Tier-1 ops (214 Oak Basement, Westside Subway, Foundry Cellar) via any "FOR LEASE" door or Phone [P] -> Leases.',
     };
   }
 
@@ -64,8 +64,8 @@ export function getActiveObjective(state: GameState): ActiveObjective {
     return {
       step: 2,
       totalSteps,
-      title: 'Plant & Water a Pot',
-      detail: 'Aim at a Grow Bay and press [E] to place Pot, Soil, Seed, and Water once.',
+      title: 'Plant & Water 2 Starter Pots',
+      detail: 'Aim at your 2 Grow Bays at 208 Maple Rowhouse and press [E] to Pot, Soil, Seed & Water.',
     };
   }
 

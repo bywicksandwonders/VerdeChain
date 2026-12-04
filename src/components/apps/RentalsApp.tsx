@@ -65,24 +65,33 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto os-scroll p-3 space-y-3">
-        {unlockedSites.length === 0 ? (
+        {unlockedSites.length <= 1 && state.sites?.prop_childhood_home?.unlocked ? (
+          <div className="p-2.5 rounded border border-emerald-700/60 bg-emerald-950/25 flex items-start gap-2 text-[11px] text-emerald-100 leading-snug">
+            <MapPin className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold text-emerald-300">
+                Childhood House Active (208 Maple Rowhouse · 2 Bays):
+              </span>{' '}
+              Grow rent-free at home, then expand by leasing 214 Oak Duplex Basement, Westside
+              Subway, or Tier 2–4 properties below. All unlocked sites run simultaneously.
+            </div>
+          </div>
+        ) : unlockedSites.length === 0 ? (
           <div className="p-3 rounded border border-amber-600/70 bg-amber-950/30 flex items-start gap-2 text-[11px] text-amber-100 leading-snug">
             <MapPin className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <span className="font-semibold text-amber-300">
                 Choose your starter grow op!
               </span>{' '}
-              You start with zero properties and 1.50 LTC. Pick any Tier 1 space below—street
-              cellar (free), sunken abandoned subway (high stealth), or Foundry boiler cellar (5 bays)—or
-              walk up to any amber door on the map.
+              Pick any Tier 1 space below or walk up to any amber door on the map.
             </div>
           </div>
         ) : (
           <div className="p-2.5 rounded border border-blue-800/50 bg-[#131b2b] flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
             <Info className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-slate-100">Own & operate every site at once:</span>{' '}
-              Leasing a new property never replaces earlier facilities. All unlocked street doors,
+              <span className="font-semibold text-slate-100">Own &amp; operate every site at once:</span>{' '}
+              Leasing a new property never replaces earlier facilities. All unlocked houses,
               subways, and stacked lofts keep running simultaneously while sharing your empire stash.
             </div>
           </div>

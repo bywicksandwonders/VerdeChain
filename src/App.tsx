@@ -10,6 +10,7 @@ import { BuildingModalTarget, BuildingUpgradeModal } from './components/Building
 import { CityMapModal } from './components/CityMapModal';
 import { ComputerOS } from './components/ComputerOS';
 import { DockHUD } from './components/DockHUD';
+import { IntroFlyoverOverlay } from './components/IntroFlyoverOverlay';
 import { PauseModal } from './components/PauseModal';
 import { PhoneOS } from './components/PhoneOS';
 import { ProcessingModal } from './components/ProcessingModal';
@@ -21,6 +22,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import { FACILITY_PORTALS } from './data/cityMap';
 import { getGrowPropertyDef, STRAINS } from './data/catalog';
+import { STORY_FLYOVER_SCRIPT } from './data/story';
 import { getVenueById } from './data/venues';
 import {
   deleteCloudSlot,
@@ -113,7 +115,13 @@ import {
 } from './types/game';
 
 export default function App() {
-  const [screen, setScreen] = useState<'title' | 'playing'>('title');
+  const [screen, setScreen] = useState<'title' | 'intro' | 'playing'>('title');
+  const [introElapsedSec, setIntroElapsedSec] = useState(0);
+  const [introTotalSec, setIntroTotalSec] = useState(14.5);
+  const [introVoiceReady, setIntroVoiceReady] = useState(false);
+  const introAudioRef = useRef<HTMLAudioElement | null>(null);
+  const introAudioUrlRef = useRef<string | null>(null);
+  const introAbortRef = useRef<AbortController | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [gameState, setGameState] = useState<GameState>(() => createInitialGameState());
@@ -400,7 +408,7 @@ export default function App() {
             setPhoneApp('rentals');
             setPhoneOpen(true);
           } else {
-            const siteId = (prompt.id as GrowPropertyId) || cur.activeSiteId || 'prop_oak_basement';
+            const siteId = (prompt.id as GrowPropertyId) || cur.activeSiteId || 'prop_childhood_home';
             const prop = getGrowPropertyDef(siteId);
             const next = enterFacilitySite(cur, siteId);
             ps1Audio.playDoor();
@@ -410,8 +418,8 @@ export default function App() {
           }
         } else if (prompt.type === 'exit_facility') {
           const portal =
-            FACILITY_PORTALS[cur.activeSiteId || 'prop_oak_basement'] ||
-            FACILITY_PORTALS.prop_oak_basement;
+            FACILITY_PORTALS[cur.activeSiteId || 'prop_childhood_home'] ||
+            FACILITY_PORTALS.prop_childhood_home;
           ps1Audio.playDoor();
           setGameState((prev) => ({
             ...prev,
@@ -729,6 +737,7 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setTitleOrbit(screen === 'title');
+    engineRef.current?.setIntroFlyover(screen === 'intro');
     engineRef.current?.setInputDisabled(overlayBlocksMovement);
     if (overlayBlocksMovement) {
       setMobileAimActive(false);
@@ -1505,26 +1514,162 @@ export default function App() {
     }));
   };
 
-  const handleNewGame = () => {
-    const fresh = createInitialGameState();
-    ps1Audio.playClick();
-    setGameState(fresh);
+  const cleanupIntroAudio = useCallback(() => {
+    if (introAbortRef.current) {
+      introAbortRef.current.abort();
+      introAbortRef.current = null;
+    }
+    if (introAudioRef.current) {
+      introAudioRef.current.pause();
+      introAudioRef.current.onended = null;
+      introAudioRef.current.onerror = null;
+      introAudioRef.current.src = '';
+      introAudioRef.current = null;
+    }
+    if (introAudioUrlRef.current) {
+      URL.revokeObjectURL(introAudioUrlRef.current);
+      introAudioUrlRef.current = null;
+    }
+    setIntroVoiceReady(false);
+  }, []);
+
+  const finishIntroToMaple = useCallback(() => {
+    cleanupIntroAudio();
+    const cur = stateRef.current;
+    const spawnPos =
+      cur.activeZone === 'interior'
+        ? cur.interiorPos
+        : cur.activeZone === 'venue'
+        ? cur.venuePos
+        : cur.cityPos;
+
+    engineRef.current?.setIntroFlyover(false);
     engineRef.current?.setTitleOrbit(false);
-    engineRef.current?.updatePlayerAppearance(fresh.appearance, fresh.equippedWeaponId);
+    engineRef.current?.updatePlayerAppearance(cur.appearance, cur.equippedWeaponId);
     engineRef.current?.clearHitmen();
-    engineRef.current?.teleportPlayer('city', fresh.cityPos.x, fresh.cityPos.z, undefined, fresh.cityY ?? 0.08);
+    engineRef.current?.teleportPlayer(
+      cur.activeZone,
+      spawnPos.x,
+      spawnPos.z,
+      0,
+      cur.activeZone === 'city' ? cur.cityY ?? 0.09 : undefined
+    );
     engineRef.current?.clearInputs();
     setScreen('playing');
+    showToast('Welcome to 208 Maple Rowhouse. Plant your 2 starter pots or press [Q] to draw.');
+  }, [cleanupIntroAudio, showToast]);
+
+  useEffect(() => {
+    if (introAudioRef.current) {
+      introAudioRef.current.muted = settings.muted;
+    }
+  }, [settings.muted]);
+
+  useEffect(() => {
+    if (screen !== 'intro') return;
+    let startedAt = performance.now();
+    let lastSec = 0;
+    const interval = window.setInterval(() => {
+      const audio = introAudioRef.current;
+      let nextElapsed = (performance.now() - startedAt) / 1000;
+      if (audio && !audio.paused && audio.duration && Number.isFinite(audio.duration)) {
+        nextElapsed = audio.currentTime;
+        if (audio.duration > 14.5) {
+          setIntroTotalSec(audio.duration);
+        }
+      } else {
+        startedAt = performance.now() - (lastSec + 0.1) * 1000;
+        nextElapsed = lastSec + 0.1;
+      }
+      lastSec = nextElapsed;
+      setIntroElapsedSec(nextElapsed);
+      if (nextElapsed >= introTotalSec && (!audio || audio.paused || audio.ended)) {
+        finishIntroToMaple();
+      }
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [screen, introTotalSec, finishIntroToMaple]);
+
+  useEffect(() => {
+    return () => {
+      cleanupIntroAudio();
+    };
+  }, [cleanupIntroAudio]);
+
+  const handleNewGame = () => {
+    cleanupIntroAudio();
+    const baseFresh = createInitialGameState();
+    const fresh: GameState = {
+      ...baseFresh,
+      story: {
+        ...baseFresh.story,
+        introSeen: true,
+      },
+    };
+    ps1Audio.playClick();
+    stateRef.current = fresh;
+    setGameState(fresh);
+    setIntroElapsedSec(0);
+    setIntroTotalSec(14.5);
     setPauseOpen(false);
     setPhoneOpen(false);
     setPcOpen(false);
     setProcessingOpen(false);
     setMapOpen(false);
     setBagOpen(false);
+    setArmsDealerOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
-    showToast('Choose and lease your first grow op! Inspect any door or open Phone [P] -> Leases.');
+
+    engineRef.current?.setTitleOrbit(false);
+    engineRef.current?.updatePlayerAppearance(fresh.appearance, fresh.equippedWeaponId);
+    engineRef.current?.clearHitmen();
+    engineRef.current?.setIntroFlyover(true);
+    setScreen('intro');
+
+    // Request FineVoice.ai ("Rhythm Kade") with Gemini TTS fallback
+    const controller = new AbortController();
+    introAbortRef.current = controller;
+    const audio = new Audio();
+    audio.muted = settings.muted;
+    introAudioRef.current = audio;
+
+    void fetch('/api/tts/intro', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: STORY_FLYOVER_SCRIPT }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('TTS unavailable');
+        const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
+        if (controller.signal.aborted || !data?.audioBase64) return;
+        const binStr = window.atob(data.audioBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: data.mimeType || 'audio/mpeg' });
+        const url = URL.createObjectURL(blob);
+        introAudioUrlRef.current = url;
+        audio.src = url;
+        audio.onloadedmetadata = () => {
+          if (audio.duration && Number.isFinite(audio.duration)) {
+            setIntroTotalSec(Math.max(14.5, audio.duration));
+          }
+        };
+        audio.onended = () => {
+          finishIntroToMaple();
+        };
+        setIntroVoiceReady(true);
+        await audio.play().catch(() => {
+          // If browser blocks autoplay, silent captioned flyover still runs cleanly
+        });
+      })
+      .catch(() => {
+        // Silent captioned flyover runs cleanly when TTS key is absent or request aborted
+      });
   };
 
   const activeObjective = useMemo(() => getActiveObjective(gameState), [gameState]);
@@ -1566,6 +1711,20 @@ export default function App() {
             onDeleteSave={handleDeleteSave}
             onExportSave={exportSaveToJson}
             onImportSave={handleImportSave}
+          />
+        )}
+
+        {screen === 'intro' && (
+          <IntroFlyoverOverlay
+            elapsedSec={introElapsedSec}
+            totalSec={introTotalSec}
+            muted={settings.muted}
+            hasVoiceAudio={introVoiceReady}
+            onToggleMute={handleToggleMute}
+            onSkip={() => {
+              ps1Audio.playClick();
+              finishIntroToMaple();
+            }}
           />
         )}
 

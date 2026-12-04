@@ -120,6 +120,9 @@ export interface PS1TexturePack {
   slumGraffitiBrick: THREE.CanvasTexture;
   slumGraffitiTin: THREE.CanvasTexture;
   slumGraffitiConcrete: THREE.CanvasTexture;
+  slumGraffitiBrickVariants: THREE.CanvasTexture[];
+  slumGraffitiTinVariants: THREE.CanvasTexture[];
+  slumGraffitiConcreteVariants: THREE.CanvasTexture[];
   windowPaneBroken: THREE.CanvasTexture;
   civicLimestone: THREE.CanvasTexture;
   courtSurface: THREE.CanvasTexture;
@@ -133,6 +136,8 @@ export interface PS1TexturePack {
   interiorPlaster: THREE.CanvasTexture;
   terrazzoFloor: THREE.CanvasTexture;
   cofferedCeiling: THREE.CanvasTexture;
+  forSaleSign: THREE.CanvasTexture;
+  renovatedSign: THREE.CanvasTexture;
   createSignBoardTexture: (
     title: string,
     subtext?: string,
@@ -700,13 +705,19 @@ export function createPS1TexturePack(): PS1TexturePack {
     }
   });
 
-  // Helper to paint gritty grime streaks + authentic street tags onto Lv.0 neglected walls
-  const paintDecayAndGraffiti = (ctx: CanvasRenderingContext2D, s: number, tagSeed: number) => {
+  // Helper to paint gritty grime streaks + 6 distinct street-art/graffiti styles onto Lv.0 neglected walls
+  const paintDecayAndGraffiti = (
+    ctx: CanvasRenderingContext2D,
+    s: number,
+    variantIdx: number,
+    materialSeed: number
+  ) => {
+    const seed = variantIdx * 17 + materialSeed * 31;
     // Water-damage drips & soot stains
     for (let i = 0; i < 14; i++) {
-      const gx = Math.floor(hash2D(i + tagSeed, 41) * s);
-      const gw = 4 + Math.floor(hash2D(i + tagSeed, 43) * 14);
-      const gh = 28 + Math.floor(hash2D(i + tagSeed, 47) * 90);
+      const gx = Math.floor(hash2D(i + seed, 41) * s);
+      const gw = 4 + Math.floor(hash2D(i + seed, 43) * 14);
+      const gh = 26 + Math.floor(hash2D(i + seed, 47) * 92);
       const gGrad = ctx.createLinearGradient(0, 0, 0, gh);
       gGrad.addColorStop(0, 'rgba(12, 12, 14, 0.36)');
       gGrad.addColorStop(1, 'rgba(12, 12, 14, 0)');
@@ -721,124 +732,259 @@ export function createPS1TexturePack(): PS1TexturePack {
     ctx.fillRect(0, s * 0.62, s, s * 0.38);
 
     // Cracks
-    ctx.strokeStyle = 'rgba(15, 15, 18, 0.58)';
+    ctx.strokeStyle = 'rgba(15, 15, 18, 0.56)';
     ctx.lineWidth = 2;
     for (let c = 0; c < 4; c++) {
-      let cx = 24 + Math.floor(hash2D(c + tagSeed, 83) * (s - 48));
-      let cy = 24 + Math.floor(hash2D(c + tagSeed, 89) * (s - 64));
+      let cx = 20 + Math.floor(hash2D(c + seed, 83) * (s - 40));
+      let cy = 20 + Math.floor(hash2D(c + seed, 89) * (s - 60));
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       for (let seg = 0; seg < 4; seg++) {
-        cx += (hash2D(c * 7 + seg, tagSeed) - 0.5) * 28;
-        cy += 12 + hash2D(c * 11 + seg, tagSeed) * 16;
+        cx += (hash2D(c * 7 + seg, seed) - 0.5) * 28;
+        cy += 12 + hash2D(c * 11 + seg, seed) * 16;
         ctx.lineTo(cx, cy);
       }
       ctx.stroke();
     }
 
-    // Spray-paint graffiti scrawls & drips (kept mid-wall so repeats read naturally)
-    const sprayPalettes = [
-      ['#e11d48', '#fb7185'],
-      ['#22d3ee', '#0284c7'],
-      ['#a3e635', '#4d7c0f'],
-      ['#f97316', '#facc15'],
-    ];
-    const [colA, colB] = sprayPalettes[tagSeed % sprayPalettes.length];
+    const style = ((variantIdx % 6) + 6) % 6;
     ctx.save();
-    ctx.translate(s * 0.52, s * 0.54);
-    ctx.rotate(((tagSeed % 3) - 1) * 0.08);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(-64, 14);
-    ctx.bezierCurveTo(-36, -24, -12, 24, 14, -14);
-    ctx.bezierCurveTo(32, -28, 44, 18, 66, -6);
-    ctx.stroke();
 
-    ctx.strokeStyle = colA;
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.strokeStyle = colB;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Paint drips from tag
-    ctx.fillStyle = colA;
-    for (let d = -50; d <= 52; d += 26) {
-      const dh = 10 + ((Math.abs(d) + tagSeed * 7) % 18);
-      ctx.fillRect(d, 8, 2.5, dh);
+    if (style === 0) {
+      // Crimson/pink spray throw-up + stencil crown
+      ctx.translate(s * 0.5, s * 0.56);
+      ctx.rotate(-0.07);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.moveTo(-64, 14);
+      ctx.bezierCurveTo(-36, -24, -12, 24, 14, -14);
+      ctx.bezierCurveTo(32, -28, 44, 18, 66, -6);
+      ctx.stroke();
+      ctx.strokeStyle = '#e11d48';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      // 3-point crown above tag
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-22, -28);
+      ctx.lineTo(-26, -46);
+      ctx.lineTo(-8, -36);
+      ctx.lineTo(2, -52);
+      ctx.lineTo(12, -36);
+      ctx.lineTo(28, -46);
+      ctx.lineTo(24, -28);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = '#e11d48';
+      for (const d of [-46, -10, 22, 50]) {
+        ctx.fillRect(d, 10, 2.5, 14 + (Math.abs(d) % 13));
+      }
+    } else if (style === 1) {
+      // Cyan & cobalt jagged wildstyle lettering + diagonal slash
+      ctx.translate(s * 0.48, s * 0.52);
+      ctx.rotate(0.06);
+      const drawStroke = (color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        // Sharp angular 'V C' + arrow
+        ctx.moveTo(-62, -22);
+        ctx.lineTo(-42, 22);
+        ctx.lineTo(-22, -22);
+        ctx.moveTo(22, -18);
+        ctx.lineTo(-8, -18);
+        ctx.lineTo(-10, 18);
+        ctx.lineTo(22, 18);
+        ctx.moveTo(32, 4);
+        ctx.lineTo(68, -16);
+        ctx.lineTo(54, -20);
+        ctx.moveTo(68, -16);
+        ctx.lineTo(60, -2);
+        ctx.stroke();
+      };
+      drawStroke('rgba(0,0,0,0.55)', 10);
+      drawStroke('#0284c7', 6);
+      drawStroke('#67e8f9', 2);
+    } else if (style === 2) {
+      // Lime & acid-yellow bubble throw-up shapes + paint splatters
+      ctx.translate(s * 0.52, s * 0.58);
+      for (const [bx, by, rx, ry, rot] of [
+        [-40, 0, 22, 28, -0.1],
+        [-2, -4, 24, 30, 0.05],
+        [38, 2, 22, 26, 0.12],
+      ]) {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(rot);
+        ctx.fillStyle = '#65a30d';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#bef264';
+        ctx.beginPath();
+        ctx.ellipse(-5, -8, rx * 0.35, ry * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#facc15';
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(-60 + i * 17, 26 + ((i * 7) % 14), 3, 8 + (i % 9));
+      }
+    } else if (style === 3) {
+      // Wheatpaste tattered poster + crossed-out purple tag + buff-paint roller patch
+      ctx.fillStyle = 'rgba(100, 92, 82, 0.55)';
+      ctx.fillRect(26, 48, 92, 68);
+      ctx.fillStyle = '#e7e5e4';
+      ctx.fillRect(142, 92, 54, 72);
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(148, 102, 42, 22);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(148, 130, 32, 10);
+      ctx.fillRect(148, 146, 38, 6);
+      // Purple scrawl over buff patch
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(32, 104);
+      ctx.lineTo(54, 62);
+      ctx.lineTo(74, 100);
+      ctx.lineTo(96, 60);
+      ctx.lineTo(118, 96);
+      ctx.stroke();
+    } else if (style === 4) {
+      // Gritty amber stencil emblem + minimal drip tag (clean contrast on brick/tin)
+      ctx.translate(s * 0.38, s * 0.46);
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.78)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(-16, -6, 32, 12);
+      ctx.fillRect(-6, -16, 12, 32);
+      // Quick black marker scribble corner
+      ctx.strokeStyle = 'rgba(24, 24, 27, 0.78)';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(42, 32);
+      ctx.quadraticCurveTo(68, 8, 94, 34);
+      ctx.quadraticCurveTo(106, 44, 120, 22);
+      ctx.stroke();
+    } else {
+      // Teal & magenta double-strike underline tag in lower third
+      ctx.translate(s * 0.5, s * 0.68);
+      ctx.rotate(0.05);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(-70, 0);
+      ctx.lineTo(-44, -24);
+      ctx.lineTo(-22, 6);
+      ctx.lineTo(4, -26);
+      ctx.lineTo(28, 4);
+      ctx.lineTo(58, -18);
+      ctx.stroke();
+      ctx.strokeStyle = '#14b8a6';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = '#f43f5e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-74, 14);
+      ctx.quadraticCurveTo(0, 4, 68, 16);
+      ctx.stroke();
     }
     ctx.restore();
   };
 
-  const slumGraffitiBrick = createPs2Canvas(256, (ctx, s) => {
-    ctx.fillStyle = '#73655d';
-    ctx.fillRect(0, 0, s, s);
-    const rowH = 16;
-    const colW = 32;
-    const rows = s / rowH;
-    const cols = s / colW;
-    for (let r = 0; r < rows; r++) {
-      const off = (r % 2) * (colW / 2);
-      for (let c = -1; c <= cols; c++) {
-        const bx = c * colW + off;
-        const by = r * rowH;
-        const n = Math.round((hash2D(((c + cols) % cols) + 140, r + 140) - 0.5) * 42);
-        const v = 166 + n;
-        ctx.fillStyle = `rgb(${v}, ${v - 14}, ${v - 22})`;
-        ctx.fillRect(bx + 1, by + 1, colW - 2, rowH - 3);
+  const GRAFFITI_VARIANTS = 6;
+  const slumGraffitiBrickVariants: THREE.CanvasTexture[] = [];
+  const slumGraffitiTinVariants: THREE.CanvasTexture[] = [];
+  const slumGraffitiConcreteVariants: THREE.CanvasTexture[] = [];
+
+  for (let v = 0; v < GRAFFITI_VARIANTS; v++) {
+    const brickTex = createPs2Canvas(256, (ctx, s) => {
+      ctx.fillStyle = '#73655d';
+      ctx.fillRect(0, 0, s, s);
+      const rowH = 16;
+      const colW = 32;
+      const rows = s / rowH;
+      const cols = s / colW;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * (colW / 2);
+        for (let c = -1; c <= cols; c++) {
+          const bx = c * colW + off;
+          const by = r * rowH;
+          const n = Math.round((hash2D(((c + cols) % cols) + 140 + v * 7, r + 140) - 0.5) * 42);
+          const tone = 166 + n;
+          ctx.fillStyle = `rgb(${tone}, ${tone - 14}, ${tone - 22})`;
+          ctx.fillRect(bx + 1, by + 1, colW - 2, rowH - 3);
+        }
+        ctx.fillStyle = '#473e38';
+        ctx.fillRect(0, r * rowH + rowH - 2, s, 2);
       }
-      ctx.fillStyle = '#473e38';
-      ctx.fillRect(0, r * rowH + rowH - 2, s, 2);
-    }
-    paintDecayAndGraffiti(ctx, s, 1);
-  });
-  slumGraffitiBrick.repeat.set(2, 2);
+      paintDecayAndGraffiti(ctx, s, v, 1);
+    });
+    brickTex.repeat.set(2, 2);
+    slumGraffitiBrickVariants.push(brickTex);
 
-  const slumGraffitiTin = createPs2Canvas(256, (ctx, s) => {
-    ctx.fillStyle = '#5c626c';
-    ctx.fillRect(0, 0, s, s);
-    for (let x = 0; x < s; x += 12) {
-      ctx.fillStyle = '#7b838f';
-      ctx.fillRect(x, 0, 5, s);
-      ctx.fillStyle = '#4f5661';
-      ctx.fillRect(x + 5, 0, 5, s);
-      ctx.fillStyle = '#333840';
-      ctx.fillRect(x + 10, 0, 2, s);
-    }
-    // Heavy rust splotches
-    for (let i = 0; i < 9; i++) {
-      const rx = hash2D(i, 501) * s;
-      const ry = hash2D(i, 509) * s;
-      const rw = 18 + hash2D(i, 521) * 34;
-      const rh = 12 + hash2D(i, 541) * 28;
-      ctx.fillStyle = 'rgba(124, 58, 24, 0.34)';
-      ctx.fillRect(rx, ry, rw, rh);
-    }
-    paintDecayAndGraffiti(ctx, s, 2);
-  });
-  slumGraffitiTin.repeat.set(2, 2);
+    const tinTex = createPs2Canvas(256, (ctx, s) => {
+      ctx.fillStyle = '#5c626c';
+      ctx.fillRect(0, 0, s, s);
+      for (let x = 0; x < s; x += 12) {
+        ctx.fillStyle = '#7b838f';
+        ctx.fillRect(x, 0, 5, s);
+        ctx.fillStyle = '#4f5661';
+        ctx.fillRect(x + 5, 0, 5, s);
+        ctx.fillStyle = '#333840';
+        ctx.fillRect(x + 10, 0, 2, s);
+      }
+      for (let i = 0; i < 9; i++) {
+        const rx = hash2D(i + v * 5, 501) * s;
+        const ry = hash2D(i + v * 5, 509) * s;
+        const rw = 18 + hash2D(i + v * 3, 521) * 34;
+        const rh = 12 + hash2D(i + v * 3, 541) * 28;
+        ctx.fillStyle = 'rgba(124, 58, 24, 0.34)';
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+      paintDecayAndGraffiti(ctx, s, (v + 2) % GRAFFITI_VARIANTS, 2);
+    });
+    tinTex.repeat.set(2, 2);
+    slumGraffitiTinVariants.push(tinTex);
 
-  const slumGraffitiConcrete = createPs2Canvas(256, (ctx, s) => {
-    ctx.fillStyle = '#8b939e';
-    ctx.fillRect(0, 0, s, s);
-    for (let x = 0; x < s; x += 32) {
-      ctx.fillStyle = '#aeb6c2';
-      ctx.fillRect(x, 0, 22, s);
-      ctx.fillStyle = '#7e8794';
-      ctx.fillRect(x + 22, 0, 7, s);
-      ctx.fillStyle = '#525a66';
-      ctx.fillRect(x + 29, 0, 3, s);
-    }
-    for (let y = 0; y < s; y += 64) {
-      ctx.fillStyle = '#474f59';
-      ctx.fillRect(0, y, s, 3);
-    }
-    paintDecayAndGraffiti(ctx, s, 3);
-  });
-  slumGraffitiConcrete.repeat.set(2, 2);
+    const concreteTex = createPs2Canvas(256, (ctx, s) => {
+      ctx.fillStyle = '#8b939e';
+      ctx.fillRect(0, 0, s, s);
+      for (let x = 0; x < s; x += 32) {
+        ctx.fillStyle = '#aeb6c2';
+        ctx.fillRect(x, 0, 22, s);
+        ctx.fillStyle = '#7e8794';
+        ctx.fillRect(x + 22, 0, 7, s);
+        ctx.fillStyle = '#525a66';
+        ctx.fillRect(x + 29, 0, 3, s);
+      }
+      for (let y = 0; y < s; y += 64) {
+        ctx.fillStyle = '#474f59';
+        ctx.fillRect(0, y, s, 3);
+      }
+      paintDecayAndGraffiti(ctx, s, (v + 4) % GRAFFITI_VARIANTS, 3);
+    });
+    concreteTex.repeat.set(2, 2);
+    slumGraffitiConcreteVariants.push(concreteTex);
+  }
+
+  const slumGraffitiBrick = slumGraffitiBrickVariants[0];
+  const slumGraffitiTin = slumGraffitiTinVariants[0];
+  const slumGraffitiConcrete = slumGraffitiConcreteVariants[0];
 
   // Clean Ashlar Civic Limestone (material-only, no baked windows)
   const civicLimestone = createPs2Canvas(256, (ctx, s) => {
@@ -1123,6 +1269,80 @@ export function createPS1TexturePack(): PS1TexturePack {
   });
   cofferedCeiling.repeat.set(3, 3);
 
+  // Classic 90s Real Estate FOR SALE Yard/Post Sign (replaces blank boards outside abandoned buildings)
+  const forSaleSign = createPs2Canvas(
+    256,
+    (ctx, s) => {
+      // Weathered cream/white painted signboard
+      ctx.fillStyle = '#ede8dc';
+      ctx.fillRect(0, 0, s, s);
+      // Outer red realtor frame
+      ctx.strokeStyle = '#991b1b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(6, 6, s - 12, s - 12);
+      // Bold red upper header band
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(14, 16, s - 28, 102);
+      ctx.fillStyle = '#fef2f2';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 54px sans-serif';
+      ctx.fillText('FOR', s / 2, 46);
+      ctx.font = '900 58px sans-serif';
+      ctx.fillText('SALE', s / 2, 94);
+      // Lower white broker strip
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '800 24px ui-monospace, monospace';
+      ctx.fillText('VACANT PARCEL', s / 2, 154);
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(28, 178, s - 56, 4);
+      ctx.fillStyle = '#334155';
+      ctx.font = '700 20px ui-monospace, monospace';
+      ctx.fillText('OAK REALTY · [E]', s / 2, 212);
+      // Corner bolt rivets & slight weathering grime
+      ctx.fillStyle = '#475569';
+      for (const [rx, ry] of [
+        [20, 22],
+        [s - 20, 22],
+        [20, s - 22],
+        [s - 20, s - 22],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(40, 30, 20, 0.14)';
+      ctx.fillRect(0, s - 32, s, 32);
+    },
+    { clamp: true }
+  );
+
+  // Restored / Active Property Plaque after Renovation
+  const renovatedSign = createPs2Canvas(
+    256,
+    (ctx, s) => {
+      ctx.fillStyle = '#0f1c18';
+      ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, s - 16, s - 16);
+      ctx.fillStyle = '#065f46';
+      ctx.fillRect(16, 18, s - 32, 74);
+      ctx.fillStyle = '#ecfdf5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 36px ui-monospace, monospace';
+      ctx.fillText('RESTORED', s / 2, 56);
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '800 24px ui-monospace, monospace';
+      ctx.fillText('OAK & 4TH BLOCK', s / 2, 144);
+      ctx.fillStyle = '#34d399';
+      ctx.font = '700 20px ui-monospace, monospace';
+      ctx.fillText('INSPECT · [E]', s / 2, 200);
+    },
+    { clamp: true }
+  );
+
   const all = [
     concreteFloor,
     cinderWall,
@@ -1155,9 +1375,9 @@ export function createPS1TexturePack(): PS1TexturePack {
     slumTin,
     tinNormal,
     slumPlywood,
-    slumGraffitiBrick,
-    slumGraffitiTin,
-    slumGraffitiConcrete,
+    ...slumGraffitiBrickVariants,
+    ...slumGraffitiTinVariants,
+    ...slumGraffitiConcreteVariants,
     windowPaneBroken,
     civicLimestone,
     courtSurface,
@@ -1171,6 +1391,8 @@ export function createPS1TexturePack(): PS1TexturePack {
     interiorPlaster,
     terrazzoFloor,
     cofferedCeiling,
+    forSaleSign,
+    renovatedSign,
   ];
 
   const signCache = new Map<string, THREE.CanvasTexture>();
@@ -1266,6 +1488,9 @@ export function createPS1TexturePack(): PS1TexturePack {
     slumGraffitiBrick,
     slumGraffitiTin,
     slumGraffitiConcrete,
+    slumGraffitiBrickVariants,
+    slumGraffitiTinVariants,
+    slumGraffitiConcreteVariants,
     windowPaneBroken,
     civicLimestone,
     courtSurface,
@@ -1279,6 +1504,8 @@ export function createPS1TexturePack(): PS1TexturePack {
     interiorPlaster,
     terrazzoFloor,
     cofferedCeiling,
+    forSaleSign,
+    renovatedSign,
     createSignBoardTexture,
     applyMaxAnisotropy: (maxAniso: number) => {
       const a = Math.max(1, Math.min(8, maxAniso));

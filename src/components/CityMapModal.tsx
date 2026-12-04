@@ -9,6 +9,7 @@ import {
   Landmark,
   Map as MapIcon,
   Navigation,
+  Shield,
   Store,
   UserCheck,
   X,
@@ -59,7 +60,25 @@ interface CityMapModalProps {
   onInspectTarget: (target: BuildingModalTarget) => void;
 }
 
-type MapFilter = 'all' | 'ops' | 'businesses' | 'civic' | 'buildings' | 'buyers';
+type MapFilter = 'all' | 'ops' | 'businesses' | 'arms' | 'civic' | 'buildings' | 'buyers';
+
+// Crisp inline SVG path constants in centered -4.5..4.5 local marker coordinates
+const GUN_SYMBOL_PATH =
+  'M -4.2 -1.9 L 4.4 -1.9 L 4.4 -0.15 L 1.25 -0.15 L 0.55 3.1 L -1.55 3.1 L -0.9 0.25 L -4.2 0.25 Z';
+const SHOP_SYMBOL_PATH =
+  'M -3.2 -1.1 L 3.2 -1.1 L 3.6 3.4 L -3.6 3.4 Z M -1.6 -1.1 L -1.6 -2.5 C -1.6 -3.3 1.6 -3.3 1.6 -2.5 L 1.6 -1.1';
+const CIVIC_SYMBOL_PATH =
+  'M 0 -3.8 L -4.1 -1.3 L 4.1 -1.3 Z M -3.3 -0.7 L -2.0 -0.7 L -2.0 2.3 L -3.3 2.3 Z M -0.65 -0.7 L 0.65 -0.7 L 0.65 2.3 L -0.65 2.3 Z M 2.0 -0.7 L 3.3 -0.7 L 3.3 2.3 L 2.0 2.3 Z M -4.1 2.7 L 4.1 2.7 L 4.1 3.7 L -4.1 3.7 Z';
+const BUILDING_SYMBOL_PATH =
+  'M 0 -3.7 L 3.9 -0.3 L 2.7 -0.3 L 2.7 3.4 L -2.7 3.4 L -2.7 -0.3 L -3.9 -0.3 Z';
+const BUYER_SYMBOL_PATH =
+  'M -3.6 -1.3 L 3.6 -1.3 L 3.6 3.2 L -3.6 3.2 Z M -1.5 -1.3 L -1.5 -2.8 L 1.5 -2.8 L 1.5 -1.3';
+
+const GunMiniIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="-5 -5 10 10" className={className} fill="currentColor" aria-hidden="true">
+    <path d={GUN_SYMBOL_PATH} />
+  </svg>
+);
 
 interface MapPoi {
   key: string;
@@ -310,10 +329,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
 
     list.push({
       key: `arms:${ARMS_DEALER_SPOT.id}`,
-      category: 'buyers',
+      category: 'arms',
       title: ARMS_DEALER_SPOT.shopName,
-      subtitle: `${ARMS_DEALER_SPOT.dealerName} · Shotguns, Rifles, DMR & LMG`,
-      status: 'Alley Arms Dealer',
+      subtitle: `${ARMS_DEALER_SPOT.dealerName} · Alley Container Armory`,
+      status: 'Firearms & Ammo',
       statusTone: 'rose',
       x: ARMS_DEALER_SPOT.interactX,
       z: ARMS_DEALER_SPOT.interactZ,
@@ -461,6 +480,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       ['all', 'All'],
                       ['ops', 'Grow Ops'],
                       ['businesses', 'Shops'],
+                      ['arms', 'Arms'],
                       ['civic', 'Civic'],
                       ['buildings', 'Buildings'],
                       ['buyers', 'Buyers'],
@@ -742,32 +762,82 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     </g>
                   )}
 
-                  {/* Non-Grow-Op POI Markers (under Grow Ops for priority visibility) */}
+                  {/* Non-Grow-Op POI Markers (crisp geometric SVG symbols, zero single-letter badges) */}
                   {visiblePois
                     .filter((p) => p.category !== 'ops')
                     .map((poi) => {
                       const px = toX(poi.x);
                       const py = toY(poi.z);
                       const isSel = selectedKey === poi.key;
-                      const isArmsDealer = poi.key.startsWith('arms:');
-                      const color =
-                        isArmsDealer
-                          ? '#f97316'
-                          : poi.category === 'businesses'
-                          ? poi.statusTone === 'emerald'
-                            ? '#10b981'
-                            : poi.statusTone === 'sky'
-                            ? '#38bdf8'
-                            : '#64748b'
+                      const isArmsDealer = poi.category === 'arms' || poi.key.startsWith('arms:');
+                      const color = isArmsDealer
+                        ? '#ea580c'
+                        : poi.category === 'businesses'
+                        ? poi.statusTone === 'emerald'
+                          ? '#10b981'
+                          : poi.statusTone === 'sky'
+                          ? '#38bdf8'
+                          : '#64748b'
+                        : poi.category === 'civic'
+                        ? poi.statusTone === 'emerald'
+                          ? '#2dd4bf'
+                          : '#f59e0b'
+                        : poi.category === 'buildings'
+                        ? poi.statusTone === 'emerald'
+                          ? '#34d399'
+                          : '#cbd5e1'
+                        : '#fbbf24';
+
+                      if (isArmsDealer) {
+                        return (
+                          <g
+                            key={poi.key}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (dragRef.current.movedPx > 7) return;
+                              setSelectedKey(poi.key);
+                            }}
+                          >
+                            {isSel && (
+                              <circle
+                                cx={px}
+                                cy={py}
+                                r={14}
+                                fill="none"
+                                stroke="#ffffff"
+                                strokeWidth={2}
+                              />
+                            )}
+                            <circle
+                              cx={px}
+                              cy={py}
+                              r={10}
+                              fill="#431407"
+                              stroke={isSel ? '#ffffff' : '#fb923c'}
+                              strokeWidth={isSel ? 2.2 : 1.7}
+                            />
+                            <g transform={`translate(${px}, ${py}) scale(1.25)`}>
+                              <path
+                                d={GUN_SYMBOL_PATH}
+                                fill="#fed7aa"
+                                stroke="#1c1917"
+                                strokeWidth={0.45}
+                                strokeLinejoin="round"
+                              />
+                            </g>
+                          </g>
+                        );
+                      }
+
+                      const symbolPath =
+                        poi.category === 'businesses'
+                          ? SHOP_SYMBOL_PATH
                           : poi.category === 'civic'
-                          ? poi.statusTone === 'emerald'
-                            ? '#2dd4bf'
-                            : '#f59e0b'
+                          ? CIVIC_SYMBOL_PATH
                           : poi.category === 'buildings'
-                          ? poi.statusTone === 'emerald'
-                            ? '#34d399'
-                            : '#cbd5e1'
-                          : '#fbbf24';
+                          ? BUILDING_SYMBOL_PATH
+                          : BUYER_SYMBOL_PATH;
 
                       return (
                         <g
@@ -782,30 +852,20 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           <circle
                             cx={px}
                             cy={py}
-                            r={isSel ? 9 : isArmsDealer ? 7.2 : 6.2}
+                            r={isSel ? 9.5 : 7.2}
                             fill={color}
                             stroke={isSel ? '#ffffff' : '#090d16'}
-                            strokeWidth={isSel ? 2.5 : 1.4}
+                            strokeWidth={isSel ? 2.4 : 1.4}
                           />
-                          <text
-                            x={px}
-                            y={py + 2.8}
-                            textAnchor="middle"
-                            fill="#090d16"
-                            fontSize="7"
-                            fontFamily="monospace"
-                            fontWeight="800"
-                          >
-                            {isArmsDealer
-                              ? 'A'
-                              : poi.category === 'businesses'
-                              ? '$'
-                              : poi.category === 'civic'
-                              ? 'C'
-                              : poi.category === 'buildings'
-                              ? 'B'
-                              : 'D'}
-                          </text>
+                          <g transform={`translate(${px}, ${py}) scale(0.95)`}>
+                            <path
+                              d={symbolPath}
+                              fill="#090d16"
+                              stroke="#090d16"
+                              strokeWidth={0.35}
+                              strokeLinejoin="round"
+                            />
+                          </g>
                         </g>
                       );
                     })}
@@ -949,57 +1009,40 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                           strokeWidth={isAlerted ? 1.6 : 1.1}
                           strokeDasharray={isBribed ? '4 4' : '3 2'}
                         />
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r={5}
+                        {/* Police Patrol Badge */}
+                        <path
+                          d={`M ${cx} ${cy - 5.2} L ${cx + 4.4} ${cy - 3.2} L ${cx + 3.6} ${cy + 2.6} L ${cx} ${cy + 5.4} L ${cx - 3.6} ${cy + 2.6} L ${cx - 4.4} ${cy - 3.2} Z`}
                           fill={isBribed ? '#0284c7' : '#ef4444'}
                           stroke="#f8fafc"
-                          strokeWidth={1.3}
+                          strokeWidth={1.2}
                         />
                         {isAlerted && (
-                          <g transform={`translate(${cx}, ${cy - 11})`}>
-                            <circle cx={0} cy={0} r={5.5} fill="#dc2626" stroke="#fee2e2" strokeWidth={1} />
-                            <text
-                              x={0}
-                              y={2.5}
-                              textAnchor="middle"
-                              fill="#ffffff"
-                              fontSize="8"
-                              fontFamily="monospace"
-                              fontWeight="900"
-                            >
-                              !
-                            </text>
+                          <g transform={`translate(${cx}, ${cy - 11.5})`}>
+                            <polygon
+                              points="0,-5 5,4 -5,4"
+                              fill="#dc2626"
+                              stroke="#fee2e2"
+                              strokeWidth={1}
+                            />
                           </g>
                         )}
                       </g>
                     );
                   })}
 
-                  {/* Active Hollow Veil Cult Hitmen */}
+                  {/* Active Hollow Veil Cult Hitmen (Crimson Target Crosshair Diamond) */}
                   {(radar.hitmen || []).map((h) => {
                     const hx = toX(h.x);
                     const hy = toY(h.z);
                     return (
                       <g key={h.id} pointerEvents="none">
                         <polygon
-                          points={`${hx},${hy - 7.5} ${hx + 7.5},${hy} ${hx},${hy + 7.5} ${hx - 7.5},${hy}`}
+                          points={`${hx},${hy - 8} ${hx + 8},${hy} ${hx},${hy + 8} ${hx - 8},${hy}`}
                           fill="#e11d48"
                           stroke="#ffe4e6"
                           strokeWidth={1.4}
                         />
-                        <text
-                          x={hx}
-                          y={hy + 2.5}
-                          textAnchor="middle"
-                          fill="#ffffff"
-                          fontSize="7"
-                          fontFamily="monospace"
-                          fontWeight="900"
-                        >
-                          !
-                        </text>
+                        <circle cx={hx} cy={hy} r={2.2} fill="#ffe4e6" />
                       </g>
                     );
                   })}
@@ -1305,6 +1348,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     const Icon =
                       poi.category === 'ops'
                         ? PotLeafIcon
+                        : poi.category === 'arms'
+                        ? GunMiniIcon
                         : poi.category === 'businesses'
                         ? Store
                         : poi.category === 'civic'
@@ -1326,7 +1371,11 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <div className="min-w-0 flex items-center gap-2">
                           <Icon
                             className={`w-3.5 h-3.5 shrink-0 ${
-                              poi.category === 'ops' ? 'text-emerald-400' : 'text-slate-400'
+                              poi.category === 'ops'
+                                ? 'text-emerald-400'
+                                : poi.category === 'arms'
+                                ? 'text-orange-400'
+                                : 'text-slate-400'
                             }`}
                           />
                           <div className="min-w-0">
@@ -1346,6 +1395,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                               ? 'text-sky-400'
                               : poi.statusTone === 'amber'
                               ? 'text-amber-300'
+                              : poi.statusTone === 'rose'
+                              ? 'text-orange-400'
                               : 'text-slate-400'
                           }`}
                         >
@@ -1356,23 +1407,39 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   })}
                 </div>
 
-                {/* Compact Legend Footer */}
-                <div className="p-2.5 border-t border-slate-800 bg-[#0d1118] grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-400 shrink-0">
+                {/* Compact Symbol Legend Footer */}
+                <div className="p-2.5 border-t border-slate-800 bg-[#0d1118] grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-300 shrink-0">
                   <span className="flex items-center gap-1.5 text-purple-300">
-                    <span className="w-2.5 h-2.5 rounded-full bg-purple-500 border border-purple-100 inline-block" />
-                    YOU (Beacon)
+                    <Navigation className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                    You
                   </span>
                   <span className="flex items-center gap-1.5 text-emerald-300">
                     <PotLeafIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     Grow Ops
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
-                    $ Storefronts
+                  <span className="flex items-center gap-1.5 text-orange-300">
+                    <GunMiniIcon className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                    Arms Shop
                   </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />
-                    D Buyers · A Arms · ! Hitmen
+                  <span className="flex items-center gap-1.5 text-sky-300">
+                    <Store className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    Storefronts
+                  </span>
+                  <span className="flex items-center gap-1.5 text-teal-300">
+                    <Landmark className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                    Civic Lots
+                  </span>
+                  <span className="flex items-center gap-1.5 text-slate-300">
+                    <Building2 className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                    Buildings
+                  </span>
+                  <span className="flex items-center gap-1.5 text-amber-300">
+                    <UserCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    Buyers
+                  </span>
+                  <span className="flex items-center gap-1.5 text-rose-300">
+                    <Shield className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    Cops &amp; Threats
                   </span>
                 </div>
               </div>

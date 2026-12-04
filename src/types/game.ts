@@ -35,6 +35,7 @@ export type PhoneAppId =
   | 'civic'
   | 'city_status'
   | 'rentals'
+  | 'stats'
   | 'guide'
   | 'saves';
 
@@ -105,6 +106,7 @@ export interface ProcessingBatch {
 export type PropertyKind = 'street' | 'subway' | 'stacked_2f' | 'stacked_3f';
 
 export type GrowPropertyId =
+  | 'prop_childhood_home'
   | 'prop_oak_basement'
   | 'prop_canal_subway'
   | 'prop_foundry_cellar'
@@ -636,6 +638,23 @@ export interface ClinicRecoveryNotice {
   locationLabel: string;
 }
 
+export interface LifetimeStats {
+  totalGramsSold: number;
+  totalLtcEarned: number;
+  totalLtcSpent: number;
+  plantsHarvested: number;
+  batchesTrimmed: number;
+  shotsFired: number;
+  hitmenKilled: number;
+  raidsSurvived: number;
+  bribesPaidLTC: number;
+  kidsEducated: number;
+  patientsTreated: number;
+  libraryCheckouts: number;
+  parkVisitors: number;
+  firesPrevented: number;
+}
+
 export interface StoryProgressState {
   introSeen: boolean;
   unlockedChapterIds: string[];
@@ -674,6 +693,7 @@ export interface GameState {
   policeStanding: number;
   retainerPaidUntilDay: number;
   story: StoryProgressState;
+  stats: LifetimeStats;
   selectedTool: GrowTool;
   selectedSeed: StrainId;
   appearance: CharacterAppearance;

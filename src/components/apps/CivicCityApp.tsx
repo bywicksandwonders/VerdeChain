@@ -175,32 +175,44 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
           <div className="text-[10px] text-slate-400 uppercase tracking-wider truncate">
             City Rebuilt
           </div>
-          <div className="text-xs font-mono font-semibold tabular-nums text-emerald-400 mt-0.5 truncate">
-            {civic.slumTransformationPct}% · {civic.vitalityScore}/100
+          <div className="text-sm font-mono font-semibold tabular-nums text-emerald-400 mt-0.5 truncate">
+            {civic.slumTransformationPct}%
+          </div>
+          <div className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+            Vitality {civic.vitalityScore}/100
           </div>
         </div>
         <div className="p-2.5 rounded border border-slate-800 bg-[#151a24] min-w-0">
           <div className="text-[10px] text-slate-400 uppercase tracking-wider truncate">
             Jobs Funded
           </div>
-          <div className="text-xs font-mono font-semibold tabular-nums text-sky-400 mt-0.5 truncate">
-            +{civic.jobsFunded} ({civic.totalBaselineJobs + civic.jobsFunded})
+          <div className="text-sm font-mono font-semibold tabular-nums text-sky-400 mt-0.5 truncate">
+            +{civic.jobsFunded}
+          </div>
+          <div className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+            {civic.totalBaselineJobs + civic.jobsFunded} total jobs
           </div>
         </div>
         <div className="p-2.5 rounded border border-slate-800 bg-[#151a24] min-w-0">
           <div className="text-[10px] text-slate-400 uppercase tracking-wider truncate">
-            Daily Shop Profit
+            Daily Profit
           </div>
-          <div className="text-xs font-mono font-semibold tabular-nums text-blue-400 mt-0.5 truncate">
+          <div className="text-sm font-mono font-semibold tabular-nums text-blue-400 mt-0.5 truncate">
             +{civic.dailyProfitLTC.toFixed(2)} LTC/d
           </div>
+          <div className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+            {civic.ownedCount}/{CITY_BUSINESSES.length} shops
+          </div>
         </div>
         <div className="p-2.5 rounded border border-slate-800 bg-[#151a24] min-w-0">
           <div className="text-[10px] text-slate-400 uppercase tracking-wider truncate">
-            Total Stimulated
+            Stimulated
           </div>
-          <div className="text-xs font-mono font-semibold tabular-nums text-amber-300 mt-0.5 truncate">
+          <div className="text-sm font-mono font-semibold tabular-nums text-amber-300 mt-0.5 truncate">
             {civic.totalStimulatedLTC.toFixed(2)} LTC
+          </div>
+          <div className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+            Local impact
           </div>
         </div>
       </div>

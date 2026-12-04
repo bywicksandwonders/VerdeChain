@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  BarChart3,
   BookOpen,
   Building2,
   Landmark,
@@ -34,6 +35,7 @@ import { CommsApp } from './apps/CommsApp';
 import { ElectrumWalletApp } from './apps/ElectrumWalletApp';
 import { RentalsApp } from './apps/RentalsApp';
 import { SaveManagerApp } from './apps/SaveManagerApp';
+import { StatsApp } from './apps/StatsApp';
 import { SupplyMarketApp } from './apps/SupplyMarketApp';
 import { HowToGuide } from './HowToGuide';
 
@@ -82,6 +84,7 @@ type DesktopApp =
   | 'economy'
   | 'civic'
   | 'city_status'
+  | 'stats'
   | 'rentals'
   | 'guide'
   | 'saves';
@@ -135,6 +138,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
     { id: 'economy', label: 'ChainFlow & P&L', icon: Network },
     { id: 'civic', label: 'Civic & City', icon: Landmark },
     { id: 'city_status', label: 'City Status', icon: Activity },
+    { id: 'stats', label: 'Statistics', icon: BarChart3 },
     { id: 'rentals', label: 'Leases', icon: Building2 },
     { id: 'guide', label: 'Field Guide', icon: BookOpen },
     { id: 'saves', label: 'Manual Saves', icon: Save },
@@ -255,6 +259,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onOpenCivic={() => setApp('civic')}
                   />
                 )}
+                {app === 'stats' && <StatsApp state={state} />}
                 {app === 'rentals' && (
                   <RentalsApp
                     state={state}

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   Backpack,
+  BarChart3,
   BookOpen,
   Building2,
   ChevronLeft,
@@ -37,6 +38,7 @@ import { CommsApp } from './apps/CommsApp';
 import { ElectrumWalletApp } from './apps/ElectrumWalletApp';
 import { RentalsApp } from './apps/RentalsApp';
 import { SaveManagerApp } from './apps/SaveManagerApp';
+import { StatsApp } from './apps/StatsApp';
 import { SupplyMarketApp } from './apps/SupplyMarketApp';
 import { HowToGuide } from './HowToGuide';
 
@@ -133,6 +135,13 @@ const APP_LIST: Array<{
     icon: Activity,
   },
   {
+    id: 'stats',
+    name: 'Statistics',
+    subtitle: 'Scorecard',
+    color: 'bg-violet-600',
+    icon: BarChart3,
+  },
+  {
     id: 'rentals',
     name: 'Leases',
     subtitle: 'Tiered Rooms',
@@ -210,28 +219,33 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
           className="fixed inset-2 sm:inset-auto sm:right-5 sm:top-4 sm:bottom-6 z-30 sm:w-[375px] flex flex-col rounded-2xl sm:rounded-[26px] border-2 border-slate-700 bg-[#0b0e14] shadow-2xl overflow-hidden pb-safe"
         >
           {/* Clean Modern Phone Top Bar */}
-          <div className="px-4 py-2 bg-[#0f131b] border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
+          <div className="px-3.5 py-2 bg-[#0f131b] border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               {activeApp !== 'home' ? (
                 <button
                   type="button"
                   onClick={() => onSelectApp('home')}
-                  className="min-h-[36px] pr-2 flex items-center gap-0.5 text-blue-400 hover:text-blue-300 font-sans font-medium whitespace-nowrap shrink-0"
+                  className="min-h-[34px] pr-2 flex items-center gap-0.5 text-blue-400 hover:text-blue-300 font-sans font-medium whitespace-nowrap shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Home
                 </button>
               ) : (
-                <span className="truncate">
-                  Day {state.day} · {clock.formattedCompact}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 shrink-0">
+                    D{state.day}
+                  </span>
+                  <span className="truncate">{clock.formattedCompact}</span>
+                </div>
               )}
             </div>
-            <span className="text-slate-400 shrink-0">{state.balanceLTC.toFixed(3)} LTC</span>
+            <span className="text-blue-400 font-semibold shrink-0">
+              {state.balanceLTC.toFixed(4)} LTC
+            </span>
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-white rounded shrink-0"
+              className="min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-400 hover:text-white rounded shrink-0"
               aria-label="Close Phone"
             >
               <X className="w-4 h-4" />
@@ -387,6 +401,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onOpenCivic={() => onSelectApp('civic')}
                   />
                 )}
+                {activeApp === 'stats' && <StatsApp state={state} />}
                 {activeApp === 'rentals' && (
                   <RentalsApp
                     state={state}

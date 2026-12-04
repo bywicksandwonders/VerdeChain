@@ -181,6 +181,7 @@ interface BuildingVisualRef {
   building: CityBuilding;
   slumStyle: 'brick' | 'tin' | 'concrete';
   archStyle: CityBuilding['archStyle'];
+  variantIdx: number;
   wallMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshStandardMaterial;
   decayGroup: THREE.Group;
@@ -312,6 +313,29 @@ export class WorldEngine {
   private touchSprintActive = false;
   private inputDisabled = false;
   private titleOrbit = false;
+  private introFlyoverActive = false;
+  private introFlyoverTime = 0;
+  private readonly introFlyoverDuration = 14.5;
+  private readonly introCamCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-34, 13.5, 22),
+    new THREE.Vector3(-24, 12.2, 4),
+    new THREE.Vector3(-12, 11.4, -10),
+    new THREE.Vector3(12, 11.5, 6),
+    new THREE.Vector3(-14, 9.5, 22),
+    new THREE.Vector3(-35.5, 5.2, 25.5),
+  ]);
+  private readonly introLookCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-18, 2.6, 8),
+    new THREE.Vector3(-12, 2.4, -4),
+    new THREE.Vector3(-2, 2.8, -6),
+    new THREE.Vector3(-8, 2.5, 10),
+    new THREE.Vector3(-30, 2.5, 24),
+    new THREE.Vector3(-45.2, 2.4, 29.3),
+  ]);
+
+  private get isCinematicCamera(): boolean {
+    return this.titleOrbit || this.introFlyoverActive;
+  }
 
   private settings: GameSettings = { ...DEFAULT_SETTINGS };
   private zoomFov = 68;
@@ -393,6 +417,14 @@ export class WorldEngine {
   private waypointRing!: THREE.Mesh;
   private waypointBeamMat!: THREE.MeshBasicMaterial;
   private buildingRenoRings: Map<string, THREE.Mesh> = new Map();
+  private buildingRenoBoards: Map<
+    string,
+    {
+      frontMat: THREE.MeshStandardMaterial;
+      backMat: THREE.MeshStandardMaterial;
+      riderMat: THREE.MeshBasicMaterial;
+    }
+  > = new Map();
   private civicLotRings: Map<CityUpgradeId, THREE.Mesh> = new Map();
   private venuePortalGroups: Map<string, THREE.Group> = new Map();
   private armsDealerRing: THREE.Mesh | null = null;
@@ -1358,9 +1390,10 @@ export class WorldEngine {
       bGroup.position.set(b.x, 0, b.z);
 
       const style = b.slumStyle || 'brick';
+      const variantIdx = bIdx % 6;
       const repeatX = Math.max(1, Math.round(Math.max(b.w, b.d) / 3.2));
       const repeatY = Math.max(1, Math.round(b.h / 3.2));
-      const basePack = this.getWallFinishPack(b.archStyle, style, 0);
+      const basePack = this.getWallFinishPack(b.archStyle, style, 0, variantIdx);
       const wallMap = this.getScaledBuildingTexture(basePack.mapKey, basePack.map, repeatX, repeatY);
       const wallNorm = basePack.normalMap
         ? this.getScaledBuildingTexture(basePack.normalKey!, basePack.normalMap, repeatX, repeatY)
@@ -1530,6 +1563,7 @@ export class WorldEngine {
         building: b,
         slumStyle: style,
         archStyle: b.archStyle,
+        variantIdx,
         wallMat,
         glassMat: visualParts.glassMat,
         decayGroup: visualParts.decayGroup,
@@ -2247,7 +2281,9 @@ export class WorldEngine {
       this.buildingRenoRings.set(spot.buildingId, ring);
 
       const plaqueOffsetX =
-        spot.buildingId === 'b_sw_1'
+        spot.buildingId === 'b_home_1'
+          ? 1.9
+          : spot.buildingId === 'b_sw_1'
           ? 2.65
           : spot.buildingId === 'b_nw_5' || spot.buildingId === 'b_ne_1' || spot.buildingId === 'b_se_1'
           ? 0
@@ -2260,22 +2296,68 @@ export class WorldEngine {
       const plaqueGroup = new THREE.Group();
       plaqueGroup.position.set(spot.facadeX - spot.x, 0, spot.facadeZ - spot.z);
       plaqueGroup.rotation.y = spot.facing;
-      const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.08, 1.35, 8),
-        new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 })
-      );
-      post.position.set(plaqueOffsetX, 0.68, 0.14);
-      const board = new THREE.Mesh(
-        new THREE.BoxGeometry(0.86, 0.56, 0.1),
-        new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.45 })
-      );
-      board.position.set(plaqueOffsetX, 1.25, 0.2);
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.76, 0.1, 0.04),
-        new THREE.MeshBasicMaterial({ color: '#f59e0b' })
-      );
-      strip.position.set(plaqueOffsetX, 1.46, 0.25);
-      plaqueGroup.add(post, board, strip);
+
+      if (spot.buildingId === 'b_home_1') {
+        // 208 Maple is your family house (not for sale): neat wooden mailbox & address post
+        const homePost = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 1.28, 0.11),
+          new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.78 })
+        );
+        homePost.position.set(plaqueOffsetX, 0.64, 0.16);
+        const addrPlate = this.createSignMesh(
+          '208 MAPLE ST',
+          'PRIVATE RESIDENCE',
+          0.84,
+          0.46,
+          '#292524',
+          '#fef3c7',
+          '#fbbf24'
+        );
+        addrPlate.position.set(plaqueOffsetX, 1.24, 0.23);
+        plaqueGroup.add(homePost, addrPlate);
+      } else {
+        // Classic white-painted L-frame realtor FOR SALE yard post + double-sided sign board
+        const woodPostMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72 });
+        const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.55 });
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.72, 0.1), woodPostMat);
+        post.position.set(plaqueOffsetX - 0.48, 0.86, 0.18);
+        post.castShadow = true;
+        const topArm = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.08, 0.08), woodPostMat);
+        topArm.position.set(plaqueOffsetX + 0.02, 1.66, 0.18);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.14), darkMetalMat);
+        cap.position.set(plaqueOffsetX - 0.48, 1.74, 0.18);
+
+        for (const rx of [-0.28, 0.28]) {
+          const ringHook = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.03), darkMetalMat);
+          ringHook.position.set(plaqueOffsetX + rx, 1.57, 0.18);
+          plaqueGroup.add(ringHook);
+        }
+
+        const edgeMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 });
+        const frontMat = new THREE.MeshStandardMaterial({
+          map: this.textures.forSaleSign,
+          roughness: 0.48,
+          metalness: 0.04,
+        });
+        const backMat = new THREE.MeshStandardMaterial({
+          map: this.textures.forSaleSign,
+          roughness: 0.48,
+          metalness: 0.04,
+        });
+        const signBoard = new THREE.Mesh(
+          new THREE.BoxGeometry(0.96, 0.62, 0.05),
+          [edgeMat, edgeMat, edgeMat, edgeMat, frontMat, backMat]
+        );
+        signBoard.position.set(plaqueOffsetX + 0.04, 1.24, 0.18);
+        signBoard.castShadow = true;
+
+        const riderMat = new THREE.MeshBasicMaterial({ color: '#991b1b' });
+        const riderBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.12, 0.045), riderMat);
+        riderBar.position.set(plaqueOffsetX + 0.04, 0.84, 0.18);
+
+        this.buildingRenoBoards.set(spot.buildingId, { frontMat, backMat, riderMat });
+        plaqueGroup.add(post, topArm, cap, signBoard, riderBar);
+      }
 
       const hit = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.0, 1.6), bizHitMat);
       hit.position.set((spot.facadeX - spot.x) * 0.45, 1.0, (spot.facadeZ - spot.z) * 0.45);
@@ -2443,7 +2525,8 @@ export class WorldEngine {
   private getWallFinishPack(
     archStyle: CityBuilding['archStyle'],
     slumStyle: 'brick' | 'tin' | 'concrete',
-    level: number
+    level: number,
+    variantIdx = 0
   ): {
     mapKey: string;
     map: THREE.CanvasTexture;
@@ -2451,25 +2534,29 @@ export class WorldEngine {
     normalMap: THREE.CanvasTexture | null;
   } {
     if (level <= 0) {
+      const brickVars = this.textures.slumGraffitiBrickVariants;
+      const tinVars = this.textures.slumGraffitiTinVariants;
+      const concVars = this.textures.slumGraffitiConcreteVariants;
+      const v = Math.abs(variantIdx) % Math.max(1, brickVars.length);
       if (slumStyle === 'tin') {
         return {
-          mapKey: 'slumGraffitiTin',
-          map: this.textures.slumGraffitiTin,
+          mapKey: `slumGraffitiTin_v${v}`,
+          map: tinVars[v] || this.textures.slumGraffitiTin,
           normalKey: 'tinNormal',
           normalMap: this.textures.tinNormal,
         };
       }
       if (slumStyle === 'concrete') {
         return {
-          mapKey: 'slumGraffitiConcrete',
-          map: this.textures.slumGraffitiConcrete,
+          mapKey: `slumGraffitiConcrete_v${v}`,
+          map: concVars[v] || this.textures.slumGraffitiConcrete,
           normalKey: null,
           normalMap: null,
         };
       }
       return {
-        mapKey: 'slumGraffitiBrick',
-        map: this.textures.slumGraffitiBrick,
+        mapKey: `slumGraffitiBrick_v${v}`,
+        map: brickVars[v] || this.textures.slumGraffitiBrick,
         normalKey: 'brickNormal',
         normalMap: this.textures.brickNormal,
       };
@@ -3177,7 +3264,7 @@ export class WorldEngine {
   }
 
   private updateCitizens(dt: number) {
-    if (this.activeZone !== 'city' && !this.titleOrbit) return;
+    if (this.activeZone !== 'city' && !this.isCinematicCamera) return;
     if (this.latestState.paused || this.latestState.raid.active || this.latestState.isArrested) {
       return;
     }
@@ -3193,7 +3280,7 @@ export class WorldEngine {
       const car = this.trafficCars[ci];
       baseDynObstacles.push({ x: car.x, z: car.z, r: 1.55 });
     }
-    if (!this.titleOrbit && this.activeZone === 'city') {
+    if (!this.isCinematicCamera && this.activeZone === 'city') {
       baseDynObstacles.push({ x: this.playerX, z: this.playerZ, r: 0.42 });
     }
     for (let ci = 0; ci < this.cops.length; ci++) {
@@ -3732,6 +3819,12 @@ export class WorldEngine {
           glassMat
         );
         displayWin.position.set(0.55, 1.46, faceHalfDepth + 0.04);
+        // Classic 90s neon window accent bar inside corner shopfront
+        const neonWindowBar = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.min(faceSpan * 0.34, 1.8), 0.07, 0.04),
+          new THREE.MeshBasicMaterial({ color: b.accentColor || '#f59e0b' })
+        );
+        neonWindowBar.position.set(0.55, 1.92, faceHalfDepth + 0.09);
         addRecessedDoor(-Math.min(faceSpan * 0.28, 1.45), 1.02, 2.1);
         const awning = new THREE.Mesh(
           new THREE.BoxGeometry(Math.min(faceSpan * 0.74, 4.0), 0.14, 0.86),
@@ -3748,7 +3841,7 @@ export class WorldEngine {
           bPlank.rotation.z = rz;
           decayGroup.add(bPlank);
         }
-        frontGroup.add(bulkhead, displayWin, awning);
+        frontGroup.add(bulkhead, displayWin, neonWindowBar, awning);
         break;
       }
       case 'storefront_glass': {
@@ -3757,6 +3850,11 @@ export class WorldEngine {
           glassMat
         );
         bayWin.position.set(0.6, 1.28, faceHalfDepth + 0.05);
+        const neonSignStrip = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.min(faceSpan * 0.42, 2.2), 0.08, 0.04),
+          new THREE.MeshBasicMaterial({ color: b.accentColor || '#38bdf8' })
+        );
+        neonSignStrip.position.set(0.6, 1.86, faceHalfDepth + 0.12);
         addRecessedDoor(-Math.min(faceSpan * 0.3, 1.55), 1.04, 2.14);
         const header = new THREE.Mesh(
           new THREE.BoxGeometry(Math.min(faceSpan * 0.82, 4.4), 0.22, 0.42),
@@ -3772,7 +3870,7 @@ export class WorldEngine {
           bPlank.rotation.z = rz;
           decayGroup.add(bPlank);
         }
-        frontGroup.add(bayWin, header);
+        frontGroup.add(bayWin, neonSignStrip, header);
         break;
       }
       case 'tenement_fire_escape': {
@@ -3937,17 +4035,32 @@ export class WorldEngine {
         break;
       }
       case 'brownstone_stoop': {
-        const stoopBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.72, 1.15), stoneMat);
-        stoopBase.position.set(0, 0.36, faceHalfDepth + 0.54);
-        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 1.15), ironMat);
-        railL.position.set(-1.05, 0.82, faceHalfDepth + 0.54);
-        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 1.15), ironMat);
-        railR.position.set(1.05, 0.82, faceHalfDepth + 0.54);
-        addRecessedDoor(0, 1.04, 2.05);
-        for (const wx of [-2.3, 2.3]) {
-          addRecessedWindow(frontGroup, wx, 1.48, faceHalfDepth + 0.02, 0.92, 1.22, 0, true);
+        const winOffX = Math.min(2.3, Math.max(1.55, faceSpan * 0.34));
+        const stepLower = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 1.45), stoneMat);
+        stepLower.position.set(0, 0.12, faceHalfDepth + 0.68);
+        const stoopBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.68, 1.05), stoneMat);
+        stoopBase.position.set(0, 0.34, faceHalfDepth + 0.48);
+        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 1.35), ironMat);
+        railL.position.set(-1.05, 0.84, faceHalfDepth + 0.62);
+        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 1.35), ironMat);
+        railR.position.set(1.05, 0.84, faceHalfDepth + 0.62);
+        const postL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), ironMat);
+        postL.position.set(-1.05, 0.88, faceHalfDepth + 1.24);
+        const postR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), ironMat);
+        postR.position.set(1.05, 0.88, faceHalfDepth + 1.24);
+        const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.82), trimMat);
+        porchCanopy.position.set(0, 2.38, faceHalfDepth + 0.42);
+        const warmBulb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.22, 0.16),
+          new THREE.MeshBasicMaterial({ color: '#fde68a' })
+        );
+        warmBulb.position.set(-0.78, 2.02, faceHalfDepth + 0.12);
+        const isPlayerHome = b.id === 'b_home_1';
+        addRecessedDoor(0, 1.04, 2.05, 0.08, !isPlayerHome);
+        for (const wx of [-winOffX, winOffX]) {
+          addRecessedWindow(frontGroup, wx, 1.48, faceHalfDepth + 0.02, 0.88, 1.18, 0, !isPlayerHome);
         }
-        frontGroup.add(stoopBase, railL, railR);
+        frontGroup.add(stepLower, stoopBase, railL, railR, postL, postR, porchCanopy, warmBulb);
         break;
       }
       case 'bunker_concrete': {
@@ -4067,23 +4180,86 @@ export class WorldEngine {
     }
 
     if (lotId === 'greenwayPark') {
-      const moundA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), rubbleMat);
-      moundA.scale.set(1.25, 0.6, 1.0);
-      moundA.position.set(0.0, 0.42, 0.0);
-      const moundB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 0), rubbleMat);
-      moundB.scale.set(1.2, 0.65, 1.0);
-      moundB.position.set(-2.9, 0.36, 0.1);
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 0.85, 8),
-        new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.85 })
+      // Run-down neighborhood park: patchy overgrown grass, cracked cross-paths, dry fountain, gnarled corner trees, and weathered benches
+      const scrubGrassMat = new THREE.MeshStandardMaterial({ color: '#3b4f2d', roughness: 0.94 });
+      const dryLawnPatchMat = new THREE.MeshStandardMaterial({ color: '#5b5634', roughness: 0.95 });
+      const crackedWalkMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+      const dryStoneMat = new THREE.MeshStandardMaterial({ color: '#78716c', roughness: 0.92, flatShading: true });
+      const oldWoodMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#6b5644', roughness: 0.92 });
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#57412d', roughness: 0.95 });
+      const sparseLeafMat = new THREE.MeshStandardMaterial({ color: '#4d6134', roughness: 0.88, flatShading: true });
+
+      const scrubPad = new THREE.Mesh(new THREE.BoxGeometry(w - 0.3, 0.05, d - 0.3), scrubGrassMat);
+      scrubPad.position.y = 0.028;
+      const walkX = new THREE.Mesh(new THREE.BoxGeometry(w - 0.35, 0.058, 1.35), crackedWalkMat);
+      walkX.position.y = 0.036;
+      const walkZ = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, d - 0.35), crackedWalkMat);
+      walkZ.position.y = 0.038;
+      g.add(scrubPad, walkX, walkZ);
+
+      // Dry turf weed patches
+      for (const [px, pz, pw, pd] of [
+        [-2.8, -1.9, 2.2, 1.5],
+        [2.7, 2.0, 2.4, 1.6],
+        [2.6, -2.1, 1.8, 1.4],
+      ]) {
+        const patch = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.056, pd), dryLawnPatchMat);
+        patch.position.set(px, 0.032, pz);
+        g.add(patch);
+      }
+
+      // Dry cracked stone fountain at center (0, 0) matching fountain collider
+      const dryBasin = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.58, 0.42, 14), dryStoneMat);
+      dryBasin.position.y = 0.22;
+      const dryBed = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.18, 0.14, 14), dirtMat);
+      dryBed.position.y = 0.38;
+      const crackedSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 0.72, 8), dryStoneMat);
+      crackedSpout.position.y = 0.58;
+      crackedSpout.rotation.z = 0.09;
+      g.add(dryBasin, dryBed, crackedSpout);
+
+      // 4 gnarled sparse corner trees matching GREENWAY_FEATURE_COLLIDERS
+      for (const [tx, tz] of [
+        [-3.6, -2.8],
+        [3.6, -2.8],
+        [-3.6, 2.8],
+        [3.6, 2.8],
+      ]) {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 1.65, 6), trunkMat);
+        trunk.position.set(tx, 0.84, tz);
+        trunk.rotation.z = tx < 0 ? 0.06 : -0.05;
+        const branchA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 0), sparseLeafMat);
+        branchA.position.set(tx, 1.95, tz);
+        const branchB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), dryLawnPatchMat);
+        branchB.position.set(tx + 0.28, 2.35, tz - 0.15);
+        g.add(trunk, branchA, branchB);
+      }
+
+      // 2 weathered crooked wooden park benches matching bench colliders
+      for (const [bx, bz, tilt] of [
+        [-2.4, 0.95, 0.07],
+        [2.4, -0.95, -0.06],
+      ]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.1, 0.44), oldWoodMat);
+        seat.position.set(bx, 0.4, bz);
+        seat.rotation.z = tilt;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.34, 0.07), oldWoodMat);
+        back.position.set(bx, 0.64, bz + (bz > 0 ? 0.18 : -0.18));
+        back.rotation.z = tilt;
+        g.add(seat, back);
+      }
+
+      // Overturned park trash bin & small concrete curb chunk in West gazebo collider area
+      const overturnedBin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.24, 0.72, 8),
+        new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.88 })
       );
-      barrel.position.set(-0.6, 0.43, 0.55);
-      const dump = new THREE.Mesh(
-        new THREE.BoxGeometry(1.5, 0.9, 1.0),
-        new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.85 })
-      );
-      dump.position.set(0.55, 0.45, -0.35);
-      g.add(moundA, moundB, barrel, dump);
+      overturnedBin.position.set(-2.9, 0.24, 0.1);
+      overturnedBin.rotation.z = Math.PI / 2 - 0.12;
+      const parkDebris = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), rubbleMat);
+      parkDebris.scale.set(1.2, 0.55, 0.9);
+      parkDebris.position.set(-2.45, 0.22, -0.25);
+      g.add(overturnedBin, parkDebris);
     } else if (lotId === 'newApartments') {
       const shanty1 = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.3, 3.2), tinMat);
       shanty1.position.set(-2.0, 1.15, -1.2);
@@ -4832,58 +5008,127 @@ export class WorldEngine {
     boothGroup.position.set(spot.x, 0.09, spot.z);
     boothGroup.rotation.y = spot.facing;
 
-    const steelMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.42 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.9 });
-    const oakMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#855832', roughness: 0.76 });
-    const pegMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#5c3c22', roughness: 0.85 });
+    // Unmarked weathered olive/charcoal corrugated 20ft shipping container tucked in back alley
+    const containerMat = new THREE.MeshStandardMaterial({
+      map: this.textures.slumTin,
+      normalMap: this.textures.tinNormal,
+      color: '#2b342d',
+      roughness: 0.82,
+      metalness: 0.48,
+    });
+    const containerDoorMat = new THREE.MeshStandardMaterial({
+      map: this.textures.slumTin,
+      normalMap: this.textures.tinNormal,
+      color: '#242c26',
+      roughness: 0.85,
+      metalness: 0.5,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.68, roughness: 0.46 });
+    const concreteMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.92 });
+    const oakMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#784e2a', roughness: 0.78 });
+    const pegMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#52341c', roughness: 0.86 });
     const glassCaseMat = new THREE.MeshStandardMaterial({
       color: '#bae6fd',
       transparent: true,
-      opacity: 0.38,
-      metalness: 0.3,
+      opacity: 0.34,
+      metalness: 0.28,
       roughness: 0.14,
     });
     const velvetMat = new THREE.MeshStandardMaterial({ color: '#450a0a', roughness: 0.92 });
-    const awningMat = new THREE.MeshStandardMaterial({
-      map: this.textures.slumTin,
-      normalMap: this.textures.tinNormal,
-      color: '#44403c',
-      roughness: 0.75,
-      metalness: 0.4,
-    });
-    const crateMat = new THREE.MeshStandardMaterial({ color: '#3f6212', roughness: 0.82, flatShading: true });
+    const crateMat = new THREE.MeshStandardMaterial({ color: '#4a5532', roughness: 0.86, flatShading: true });
+    const palletMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#6b4c2f', roughness: 0.9 });
     const brassMat = new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.75, roughness: 0.3 });
-    const sandbagMat = new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.94, flatShading: true });
-    const amberMat = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
+    const dimWorkLampMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
+    const privacyFenceMat = new THREE.MeshStandardMaterial({
+      map: this.textures.chainLinkFence,
+      color: '#64748b',
+      transparent: true,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+      roughness: 0.75,
+    });
+    const tarpMat = new THREE.MeshStandardMaterial({
+      color: '#1f2937',
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+    });
 
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.08, 2.5), concreteMat);
-    pad.position.y = 0.04;
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.08, 2.7), concreteMat);
+    pad.position.set(0, 0.04, -0.05);
     pad.receiveShadow = true;
 
-    for (const px of [-1.68, 1.68]) {
-      for (const pz of [-1.02, 1.02]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.12), steelMat);
-        post.position.set(px, 1.3, pz);
-        post.castShadow = true;
-        boothGroup.add(post);
+    // Corner container frame rails & bottom sill
+    for (const px of [-1.96, 1.96]) {
+      for (const pz of [-1.22, 1.18]) {
+        const corner = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.58, 0.14), steelMat);
+        corner.position.set(px, 1.3, pz);
+        corner.castShadow = true;
+        boothGroup.add(corner);
       }
     }
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.36, 2.42, 0.14), steelMat);
-    backWall.position.set(0, 1.25, -1.02);
+    // Back wall, West side wall, East side wall, corrugated steel roof (no bright roof signage!)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.92, 2.48, 0.12), containerMat);
+    backWall.position.set(0, 1.28, -1.22);
     backWall.castShadow = true;
 
-    // Slatted oak pegboard gun rack panel mounted flush on inside back wall
-    const pegboard = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.48, 0.06), pegMat);
-    pegboard.position.set(0, 1.62, -0.92);
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.48, 2.44), containerMat);
+    westWall.position.set(-1.96, 1.28, -0.02);
+    westWall.castShadow = true;
+
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.48, 2.44), containerMat);
+    eastWall.position.set(1.96, 1.28, -0.02);
+    eastWall.castShadow = true;
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.08, 0.12, 2.58), containerMat);
+    roof.position.set(0, 2.56, -0.02);
+    roof.castShadow = true;
+
+    // Swung-open corrugated cargo doors on the South opening
+    const leftDoorPivot = new THREE.Group();
+    leftDoorPivot.position.set(-1.96, 1.28, 1.18);
+    leftDoorPivot.rotation.y = 1.92;
+    const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(1.12, 2.38, 0.08), containerDoorMat);
+    leftDoor.position.set(0.56, 0, 0);
+    leftDoor.castShadow = true;
+    const leftLockBar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.24, 6), steelMat);
+    leftLockBar.position.set(0.88, 0, 0.06);
+    leftDoorPivot.add(leftDoor, leftLockBar);
+
+    const rightDoorPivot = new THREE.Group();
+    rightDoorPivot.position.set(1.96, 1.28, 1.18);
+    rightDoorPivot.rotation.y = -1.92;
+    const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(1.12, 2.38, 0.08), containerDoorMat);
+    rightDoor.position.set(-0.56, 0, 0);
+    rightDoor.castShadow = true;
+    const rightLockBar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.24, 6), steelMat);
+    rightLockBar.position.set(-0.88, 0, 0.06);
+    rightDoorPivot.add(rightDoor, rightLockBar);
+    boothGroup.add(leftDoorPivot, rightDoorPivot);
+
+    // Subtle interior stencil plaque only (hidden from exterior alley)
+    const stencilPlate = this.createSignMesh(
+      'UNIT 04-C',
+      'SURPLUS & HARDWARE',
+      1.35,
+      0.34,
+      '#18181b',
+      '#d4d4d8',
+      '#a16207'
+    );
+    stencilPlate.position.set(-1.12, 2.22, -1.14);
+
+    // Slatted oak pegboard gun rack panel mounted flush inside back wall
+    const pegboard = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.48, 0.06), pegMat);
+    pegboard.position.set(0, 1.56, -1.11);
     boothGroup.add(pegboard);
-    for (const railY of [1.14, 1.54, 1.94]) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.05, 0.04), steelMat);
-      slat.position.set(0, railY, -0.88);
+    for (const railY of [1.1, 1.5, 1.9]) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.05, 0.04), steelMat);
+      slat.position.set(0, railY, -1.07);
       boothGroup.add(slat);
     }
 
-    // Properly oriented horizontal wall-mounted firearms (barrels aligned left-to-right along pegboard rails)
+    // Fixed horizontal wall-mounted firearms (barrels along +X, optics upright +Y, grips down -Y)
     const wallRackSpecs: Array<{
       cls: 'shotgun' | 'rifle' | 'dmr' | 'lmg';
       col: string;
@@ -4891,15 +5136,15 @@ export class WorldEngine {
       y: number;
       scale: number;
     }> = [
-      { cls: 'shotgun', col: '#d97706', x: -0.68, y: 1.98, scale: 1.18 },
-      { cls: 'rifle', col: '#94a3b8', x: 0.62, y: 1.98, scale: 1.12 },
-      { cls: 'dmr', col: '#0ea5e9', x: -0.68, y: 1.58, scale: 1.15 },
-      { cls: 'lmg', col: '#65a30d', x: 0.62, y: 1.58, scale: 1.12 },
+      { cls: 'shotgun', col: '#d97706', x: -0.7, y: 1.94, scale: 1.16 },
+      { cls: 'rifle', col: '#94a3b8', x: 0.64, y: 1.94, scale: 1.1 },
+      { cls: 'dmr', col: '#0ea5e9', x: -0.7, y: 1.54, scale: 1.12 },
+      { cls: 'lmg', col: '#65a30d', x: 0.64, y: 1.54, scale: 1.1 },
     ];
     for (const sp of wallRackSpecs) {
       for (const hx of [sp.x - 0.24, sp.x + 0.18]) {
         const hook = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.1), brassMat);
-        hook.position.set(hx, sp.y - 0.04, -0.85);
+        hook.position.set(hx, sp.y - 0.05, -1.03);
         boothGroup.add(hook);
       }
       const wMesh = buildWeaponMeshGroup(
@@ -4908,50 +5153,35 @@ export class WorldEngine {
         (g) => g,
         (m) => m
       );
-      wMesh.position.set(sp.x - 0.18, sp.y, -0.81);
-      // Barrel points horizontally (+X) with optics upright (+Y)
-      wMesh.rotation.set(0, Math.PI / 2, 0);
+      wMesh.position.set(sp.x - 0.2, sp.y, -0.99);
+      // buildWeaponMeshGroup builds barrel along -Y and optics along +Z:
+      // Rz(+PI/2) maps -Y -> +X; Rx(-PI/2) maps +Z (optics) -> +Y (UP) and -Z (grip) -> -Y (DOWN)
+      wMesh.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
       wMesh.scale.setScalar(sp.scale);
       boothGroup.add(wMesh);
     }
 
-    // Sloped corrugated roof + readable iron shop sign + recessed lighting strip
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.06, 0.14, 2.7), awningMat);
-    roof.position.set(0, 2.62, 0.04);
-    roof.rotation.x = 0.08;
-    roof.castShadow = true;
+    // Muted low-glare industrial worklamp inside the container ceiling only
+    const backLamp = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.05, 0.09), dimWorkLampMat);
+    backLamp.position.set(0, 2.38, -0.72);
+    const counterLamp = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.05, 0.09), dimWorkLampMat);
+    counterLamp.position.set(0, 2.38, 0.56);
 
-    const sign = this.createSignMesh(
-      spot.shopName.toUpperCase(),
-      'IRON & BRASS · FIREARMS & AMMO',
-      2.95,
-      0.66,
-      '#1c1917',
-      '#fde68a',
-      '#f97316'
-    );
-    sign.position.set(0, 2.94, 1.16);
-
-    const lampBar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.07, 0.12), amberMat);
-    lampBar.position.set(0, 2.44, 0.72);
-    const backLamp = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.1), amberMat);
-    backLamp.position.set(0, 2.42, -0.78);
-
-    // Front glass-top pistol display showcase counter + oak frame + velvet pistol trays
-    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.68, 0.62), oakMat);
-    counterBase.position.set(0, 0.38, 0.78);
+    // Front glass-top pistol showcase counter tucked inside the container doors
+    const counterBase = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.68, 0.58), oakMat);
+    counterBase.position.set(0, 0.38, 0.62);
     counterBase.castShadow = true;
-    const velvetTray = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.06, 0.48), velvetMat);
-    velvetTray.position.set(0, 0.74, 0.78);
-    const glassTop = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.24, 0.56), glassCaseMat);
-    glassTop.position.set(0, 0.88, 0.78);
-    const trimRail = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.05, 0.62), steelMat);
-    trimRail.position.set(0, 1.01, 0.78);
+    const velvetTray = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.06, 0.46), velvetMat);
+    velvetTray.position.set(0, 0.74, 0.62);
+    const glassTop = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.22, 0.54), glassCaseMat);
+    glassTop.position.set(0, 0.87, 0.62);
+    const trimRail = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.05, 0.58), steelMat);
+    trimRail.position.set(0, 1.0, 0.62);
     boothGroup.add(counterBase, velvetTray, glassTop, trimRail);
 
-    // Two pistols flat on velvet showcase tray
+    // Pistols lying flat on the velvet counter tray with profile visible from above
     const counterPistols: Array<{ cls: 'pistol' | 'pdw'; col: string; x: number }> = [
-      { cls: 'pistol', col: '#94a3b8', x: -0.78 },
+      { cls: 'pistol', col: '#94a3b8', x: -0.72 },
       { cls: 'pdw', col: '#f59e0b', x: 0.72 },
     ];
     for (const cp of counterPistols) {
@@ -4961,47 +5191,52 @@ export class WorldEngine {
         (g) => g,
         (m) => m
       );
-      pMesh.position.set(cp.x, 0.8, 0.78);
-      pMesh.rotation.set(0, Math.PI / 2, Math.PI / 2);
+      pMesh.position.set(cp.x + 0.14, 0.79, 0.62);
+      // Rz(+PI/2) puts flat profile facing +Y (UP); Ry(PI) points barrel left (-X) and grip toward viewer (+Z)
+      pMesh.rotation.set(0, Math.PI, Math.PI / 2);
       pMesh.scale.setScalar(1.1);
       boothGroup.add(pMesh);
     }
 
-    // Gunsmith workbench & vise on West inside bay + stacked stenciled caliber ammo crates on East side
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.76, 1.05), oakMat);
-    bench.position.set(-1.26, 0.42, -0.36);
+    // Gunsmith workbench & ammo crates inside container sides
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.76, 1.05), oakMat);
+    bench.position.set(-1.46, 0.42, -0.38);
     const vise = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.22), steelMat);
-    vise.position.set(-1.12, 0.88, -0.2);
+    vise.position.set(-1.32, 0.88, -0.22);
     const oilCan = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 8), brassMat);
-    oilCan.position.set(-1.34, 0.88, -0.58);
+    oilCan.position.set(-1.54, 0.88, -0.58);
 
-    const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.44, 0.5), crateMat);
-    crateA.position.set(1.26, 0.28, -0.34);
+    const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.44, 0.5), crateMat);
+    crateA.position.set(1.44, 0.28, -0.34);
     const ammoTinA = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.2), crateMat);
-    ammoTinA.position.set(1.22, 0.6, -0.34);
+    ammoTinA.position.set(1.42, 0.6, -0.34);
     const ammoBand = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.21), brassMat);
-    ammoBand.position.set(1.22, 0.62, -0.34);
+    ammoBand.position.set(1.42, 0.62, -0.34);
 
-    // Mounted bullseye target silhouette on right post interior
-    const targetBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 0.52, 0.38),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.85 })
-    );
-    targetBoard.position.set(1.61, 1.48, -0.32);
-    const bullseye = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.1, 0.1, 0.05, 12),
-      new THREE.MeshBasicMaterial({ color: '#dc2626' })
-    );
-    bullseye.rotation.z = Math.PI / 2;
-    bullseye.position.set(1.59, 1.5, -0.32);
-
-    for (let sx = -1.25; sx <= 1.25; sx += 0.5) {
-      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.34), sandbagMat);
-      bag.position.set(sx, 0.2, 1.14);
-      boothGroup.add(bag);
+    // Alley privacy chain-link fence + tarp & cargo crates screening the container from street view
+    // Matches ARMS_BOOTH_COLLIDERS screen at x: -35.8..-32.2, z: -16.25..-15.35 (local x: -3.0..+0.6, z: +3.55..+4.45)
+    for (const fx of [-2.85, -1.15, 0.52]) {
+      const fPost = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.98, 8), steelMat);
+      fPost.position.set(fx, 0.99, 4.0);
+      fPost.castShadow = true;
+      boothGroup.add(fPost);
     }
+    const fenceMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.88), privacyFenceMat);
+    fenceMesh.position.set(-1.16, 0.98, 4.0);
+    const tarpPanel = new THREE.Mesh(new THREE.PlaneGeometry(3.32, 1.56), tarpMat);
+    tarpPanel.position.set(-1.16, 0.92, 4.015);
+    const screenCrateA = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.82, 0.72), palletMat);
+    screenCrateA.position.set(-2.22, 0.41, 3.92);
+    screenCrateA.castShadow = true;
+    const screenCrateB = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.64, 0.64), crateMat);
+    screenCrateB.position.set(-1.18, 0.32, 3.88);
+    screenCrateB.castShadow = true;
+    const screenCrateTop = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 0.56), crateMat);
+    screenCrateTop.position.set(-2.18, 1.08, 3.92);
+    screenCrateTop.castShadow = true;
+    boothGroup.add(fenceMesh, tarpPanel, screenCrateA, screenCrateB, screenCrateTop);
 
-    // Vance "Iron" Krell behind counter holding shotgun in right hand
+    // Vance "Iron" Krell behind counter
     const dealerRig = buildCharacterRig(
       {
         gender: 'male',
@@ -5022,7 +5257,7 @@ export class WorldEngine {
         weaponClass: 'shotgun',
       }
     );
-    dealerRig.group.position.set(0, 0.06, -0.16);
+    dealerRig.group.position.set(0, 0.06, -0.24);
     if (dealerRig.gunGroup) {
       dealerRig.rightArm.rotation.x = -0.35;
       dealerRig.rightArm.rotation.z = -0.12;
@@ -5033,23 +5268,23 @@ export class WorldEngine {
     boothGroup.add(
       pad,
       backWall,
+      westWall,
+      eastWall,
       roof,
-      sign,
-      lampBar,
+      stencilPlate,
       backLamp,
+      counterLamp,
       bench,
       vise,
       oilCan,
       crateA,
       ammoTinA,
       ammoBand,
-      targetBoard,
-      bullseye,
       dealerRig.group
     );
     this.cityGroup.add(boothGroup);
 
-    // Interactive pad & amber ring in front of the alley booth
+    // Muted amber ring tucked discreetly inside the container alley approach
     const interactGroup = new THREE.Group();
     interactGroup.position.set(spot.interactX, 0, spot.interactZ);
     interactGroup.userData.interact = {
@@ -5061,15 +5296,15 @@ export class WorldEngine {
     } as InteractMeta;
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.5, 0.74, 18),
-      new THREE.MeshBasicMaterial({ color: '#f97316', side: THREE.DoubleSide })
+      new THREE.RingGeometry(0.42, 0.58, 18),
+      new THREE.MeshBasicMaterial({ color: '#c2410c', side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.12;
     this.armsDealerRing = ring;
 
-    const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 2.2, 8), hitMat);
-    hit.position.set(0, 1.1, -1.6);
+    const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 2.2, 8), hitMat);
+    hit.position.set(0, 1.1, -1.7);
     interactGroup.add(ring, hit);
     this.cityGroup.add(interactGroup);
     this.cityInteractables.push(interactGroup);
@@ -5128,7 +5363,7 @@ export class WorldEngine {
       bv.lastLevel = lvl;
       bv.decayGroup.visible = lvl === 0;
 
-      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, lvl);
+      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, lvl, bv.variantIdx);
       const targetTex = this.getScaledBuildingTexture(pack.mapKey, pack.map, bv.repeatX, bv.repeatY);
       const targetNorm = pack.normalMap
         ? this.getScaledBuildingTexture(pack.normalKey!, pack.normalMap, bv.repeatX, bv.repeatY)
@@ -5183,6 +5418,19 @@ export class WorldEngine {
         mat.color.set(effectiveLvl >= 3 ? '#10b981' : effectiveLvl > 0 ? '#34d399' : '#f59e0b');
         ring.scale.setScalar(effectiveLvl > 0 ? 1.08 : 0.92);
       }
+
+      const boardEntry = this.buildingRenoBoards.get(spot.buildingId);
+      if (boardEntry) {
+        const targetTex = effectiveLvl > 0 ? this.textures.renovatedSign : this.textures.forSaleSign;
+        if (boardEntry.frontMat.map !== targetTex) {
+          boardEntry.frontMat.map = targetTex;
+          boardEntry.backMat.map = targetTex;
+          boardEntry.frontMat.needsUpdate = true;
+          boardEntry.backMat.needsUpdate = true;
+        }
+        boardEntry.riderMat.color.set(effectiveLvl > 0 ? '#065f46' : '#991b1b');
+      }
+
       if (effectiveLvl <= 0 && directLvl <= 0) return;
 
       const bldg = CITY_BUILDINGS.find((cb) => cb.id === spot.buildingId);
@@ -6806,15 +7054,17 @@ export class WorldEngine {
   }
 
   private applyZoneVisibility() {
-    this.cityGroup.visible = this.activeZone === 'city';
-    this.interiorGroup.visible = this.activeZone === 'interior';
-    this.venueGroup.visible = this.activeZone === 'venue';
-    this.citySun.visible = this.activeZone === 'city';
-    this.rimLight.visible = this.activeZone === 'city';
-    this.growLight.visible = this.activeZone === 'interior';
-    this.interiorOfficeLight.visible = this.activeZone === 'interior';
-    this.playerGroup.visible = this.titleOrbit || this.settings.cameraMode === 'third';
-    if (this.activeZone !== 'city') {
+    const showCity = this.activeZone === 'city' || this.introFlyoverActive;
+    this.cityGroup.visible = showCity;
+    this.interiorGroup.visible = !this.introFlyoverActive && this.activeZone === 'interior';
+    this.venueGroup.visible = !this.introFlyoverActive && this.activeZone === 'venue';
+    this.citySun.visible = showCity;
+    this.rimLight.visible = showCity;
+    this.growLight.visible = !this.introFlyoverActive && this.activeZone === 'interior';
+    this.interiorOfficeLight.visible = !this.introFlyoverActive && this.activeZone === 'interior';
+    this.playerGroup.visible =
+      this.titleOrbit || (!this.introFlyoverActive && this.settings.cameraMode === 'third');
+    if (!showCity) {
       this.scene.background = this.colorA.set('#0b0e14');
       if (this.scene.fog instanceof THREE.FogExp2) {
         this.scene.fog.color.set('#0b0e14');
@@ -6866,23 +7116,45 @@ export class WorldEngine {
   }
 
   public setTitleOrbit(enabled: boolean) {
-    const wasOrbit = this.titleOrbit;
+    const wasCinematic = this.isCinematicCamera;
     this.titleOrbit = enabled;
-    this.playerGroup.visible = enabled || this.settings.cameraMode === 'third';
+    this.applyZoneVisibility();
     if (enabled) {
       this.exitPointerLock();
-    } else if (wasOrbit && !enabled) {
+    } else if (wasCinematic && !this.isCinematicCamera) {
       this.cameraYaw = this.activeZone === 'interior' ? 0 : Math.PI - 0.12;
       this.cameraPitch = -0.04;
       this.snapCamera();
     }
   }
 
+  public setIntroFlyover(active: boolean) {
+    const wasCinematic = this.isCinematicCamera;
+    this.introFlyoverActive = active;
+    if (active) {
+      this.introFlyoverTime = 0;
+      this.exitPointerLock();
+      this.clearInputs();
+      this.hoveredInteract = null;
+      this.applyZoneVisibility();
+      this.updateDayNightAtmosphere(this.latestState.dayProgress);
+      this.snapCamera();
+    } else {
+      this.applyZoneVisibility();
+      if (wasCinematic && !this.isCinematicCamera) {
+        this.cameraYaw = this.activeZone === 'interior' ? 0 : Math.PI - 0.12;
+        this.cameraPitch = -0.04;
+        this.snapCamera();
+      }
+    }
+  }
+
   public updateSettings(next: GameSettings) {
     const modeChanged = this.settings.cameraMode !== next.cameraMode;
     this.settings = { ...next };
-    this.playerGroup.visible = this.titleOrbit || this.settings.cameraMode === 'third';
-    if (modeChanged && !this.titleOrbit) {
+    this.playerGroup.visible =
+      this.titleOrbit || (!this.introFlyoverActive && this.settings.cameraMode === 'third');
+    if (modeChanged && !this.isCinematicCamera) {
       this.headBobOffset = 0;
       this.snapCamera();
     }
@@ -7006,6 +7278,13 @@ export class WorldEngine {
   }
 
   private snapCamera() {
+    if (this.introFlyoverActive) {
+      const u = THREE.MathUtils.clamp(this.introFlyoverTime / this.introFlyoverDuration, 0, 1);
+      this.camera.position.copy(this.introCamCurve.getPointAt(u));
+      this.tempVec.copy(this.introLookCurve.getPointAt(u));
+      this.camera.lookAt(this.tempVec);
+      return;
+    }
     if (this.titleOrbit) {
       this.camera.position.set(-18, 18.5, 28);
       this.camera.lookAt(-6, 1.4, 2);
@@ -7038,7 +7317,7 @@ export class WorldEngine {
   }
 
   private updateHoverTarget() {
-    if (this.inputDisabled || this.titleOrbit) {
+    if (this.inputDisabled || this.isCinematicCamera) {
       this.hoveredInteract = null;
       return;
     }
@@ -7511,7 +7790,7 @@ export class WorldEngine {
     const onPointerMove = (e: PointerEvent) => {
       if (this.inputDisabled) return;
 
-      if (this.isPointerLocked && !this.titleOrbit) {
+      if (this.isPointerLocked && !this.isCinematicCamera) {
         const sens = 0.0022 * this.settings.lookSensitivity;
         this.cameraYaw -= e.movementX * sens;
         this.cameraPitch = THREE.MathUtils.clamp(
@@ -7602,7 +7881,7 @@ export class WorldEngine {
       if (
         wasTapOrClick &&
         !this.inputDisabled &&
-        !this.titleOrbit &&
+        !this.isCinematicCamera &&
         !this.latestState.paused &&
         !this.latestState.raid.active &&
         !this.latestState.isArrested &&
@@ -7665,7 +7944,7 @@ export class WorldEngine {
     const onWheel = (e: WheelEvent) => {
       if (
         this.inputDisabled ||
-        this.titleOrbit ||
+        this.isCinematicCamera ||
         this.latestState.paused ||
         this.latestState.raid.active ||
         this.latestState.isArrested
@@ -7734,7 +8013,7 @@ export class WorldEngine {
   public triggerJump(): boolean {
     if (
       this.inputDisabled ||
-      this.titleOrbit ||
+      this.isCinematicCamera ||
       this.latestState.paused ||
       this.latestState.raid.active ||
       this.latestState.isArrested ||
@@ -7981,7 +8260,7 @@ export class WorldEngine {
     }
 
     // Sync radar arrow direction cleanly with look direction
-    this.playerYaw = this.titleOrbit ? this.playerYaw : this.cameraYaw + Math.PI;
+    this.playerYaw = this.isCinematicCamera ? this.playerYaw : this.cameraYaw + Math.PI;
     this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerGroup.rotation.y = this.playerYaw;
 
@@ -8096,7 +8375,7 @@ export class WorldEngine {
           for (let ci = 0; ci < this.trafficCars.length; ci++) {
             copDyn.push({ x: this.trafficCars[ci].x, z: this.trafficCars[ci].z, r: 1.55 });
           }
-          if (!this.titleOrbit && this.activeZone === 'city') {
+          if (!this.isCinematicCamera && this.activeZone === 'city') {
             copDyn.push({ x: this.playerX, z: this.playerZ, r: 0.4 });
           }
           const steeredCop = steerClearStep(
@@ -8357,7 +8636,7 @@ export class WorldEngine {
   public fireWeapon(useAimAssist = false, useCursorRay = false): boolean {
     if (
       this.inputDisabled ||
-      this.titleOrbit ||
+      this.isCinematicCamera ||
       this.latestState.paused ||
       this.latestState.raid.active ||
       this.latestState.isArrested ||
@@ -8660,7 +8939,7 @@ export class WorldEngine {
   private updateHitmen(dt: number, elapsed: number) {
     if (
       this.activeZone !== 'city' ||
-      this.titleOrbit ||
+      this.isCinematicCamera ||
       this.latestState.paused ||
       this.latestState.raid.active ||
       this.latestState.isArrested ||
@@ -8916,7 +9195,7 @@ export class WorldEngine {
     const fade = this.growLightRigFade;
     if (!fade) return;
 
-    if (this.activeZone !== 'interior' || this.titleOrbit) {
+    if (this.activeZone !== 'interior' || this.isCinematicCamera) {
       fade.currentFade = 1;
       for (const mat of fade.solidMats) {
         mat.opacity = 1;
@@ -9485,7 +9764,7 @@ export class WorldEngine {
     }
 
     // 3. Move signal-aware right-hand-lane cruising traffic cars with spacing & smooth turning
-    if (this.activeZone !== 'city' && !this.titleOrbit) return;
+    if (this.activeZone !== 'city' && !this.isCinematicCamera) return;
     if (this.latestState.paused || this.latestState.raid.active || this.latestState.isArrested) return;
 
     for (let ci = 0; ci < this.trafficCars.length; ci++) {
@@ -9534,7 +9813,7 @@ export class WorldEngine {
       }
 
       // Smart pedestrian/player yield only if player is ahead in path or dangerously close
-      if (!mustStop && !this.titleOrbit && this.activeZone === 'city') {
+      if (!mustStop && !this.isCinematicCamera && this.activeZone === 'city') {
         const px = this.playerX - car.x;
         const pz = this.playerZ - car.z;
         const pFwd = px * ux + pz * uz;
@@ -9570,7 +9849,7 @@ export class WorldEngine {
   }
 
   private updateDayNightAtmosphere(dayProgress: number) {
-    if (this.activeZone !== 'city') return;
+    if (this.activeZone !== 'city' && !this.introFlyoverActive) return;
 
     // 0% = 06:00 AM, 25% = 12:00 PM (Noon), 50% = 06:00 PM (Dusk), 75% = 12:00 AM (Midnight)
     const p = ((dayProgress % 100) + 100) % 100;
@@ -9730,7 +10009,7 @@ export class WorldEngine {
     const weaponDef = getEquippedWeaponDef(this.latestState.equippedWeaponId ?? null);
     const isAiming = Boolean(
       weaponDef &&
-        !this.titleOrbit &&
+        !this.isCinematicCamera &&
         (this.isRightMouseAiming || this.mobileAimHeld || this.aimHoldTimer > 0)
     );
     this.aimBlend = THREE.MathUtils.damp(this.aimBlend, isAiming ? 1 : 0, 14, dt);
@@ -9785,7 +10064,7 @@ export class WorldEngine {
     }
 
     const showFpWeapon =
-      !this.titleOrbit &&
+      !this.isCinematicCamera &&
       this.settings.cameraMode === 'first' &&
       !this.latestState.paused &&
       !this.latestState.raid.active &&
@@ -9829,7 +10108,13 @@ export class WorldEngine {
     this.updateDayNightAtmosphere(this.latestState.dayProgress);
     this.resolveNearbyPrompt();
 
-    if (this.titleOrbit) {
+    if (this.introFlyoverActive) {
+      this.introFlyoverTime = Math.min(this.introFlyoverDuration, this.introFlyoverTime + dt);
+      const u = THREE.MathUtils.clamp(this.introFlyoverTime / this.introFlyoverDuration, 0, 1);
+      this.camera.position.copy(this.introCamCurve.getPointAt(u));
+      this.tempVec.copy(this.introLookCurve.getPointAt(u));
+      this.camera.lookAt(this.tempVec);
+    } else if (this.titleOrbit) {
       const orbitAngle = elapsed * 0.14;
       const cx = -6 + Math.sin(orbitAngle) * 32;
       const cz = 2 + Math.cos(orbitAngle) * 28;
@@ -9855,7 +10140,7 @@ export class WorldEngine {
       this.dryingBuds[i].rotation.z = Math.sin(elapsed * 1.8 + i) * 0.06;
     }
 
-    if (this.activeZone === 'interior' && !this.latestState.paused && !this.titleOrbit) {
+    if (this.activeZone === 'interior' && !this.latestState.paused && !this.isCinematicCamera) {
       for (let i = 0; i < this.staffRuntimes.length; i++) {
         const staff = this.staffRuntimes[i];
         const emp = this.latestState.employees[i];

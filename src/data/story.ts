@@ -3,10 +3,10 @@ import { GameState, StoryChapterDef, StoryDispatchDef, StoryProgressState } from
 export const STORY_INTRO = {
   kicker: 'Homecoming Dossier · Oak & 4th District',
   title: 'Reclaim Your Hometown',
-  lead: 'Ten years ago you left these six blocks with nothing—watching local storefronts board up while a secretive syndicate-cult called The Hollow Veil fed on the decay.',
+  lead: 'Ten years ago you left your family rowhouse at 208 Maple with nothing—watching local storefronts board up while a secretive syndicate-cult called The Hollow Veil fed on the decay.',
   paragraphs: [
-    'In the big city you mastered closed-loop hydroponics, solventless extraction, and bank-free Litecoin commerce. Now you are back home with your own seed capital and a compact 9mm sidearm to put lights back on across every neglected corner.',
-    'Every bodega you reopen, tenement you renovate, and clinic or library you fund weakens The Hollow Veil. They thrive on poverty—and as the district heals, they will send armed hitmen to hunt you down. Stay armed at all times.',
+    'In the big city you mastered closed-loop hydroponics, solventless extraction, and bank-free Litecoin commerce. Now you are back inside your cramped 2-plant childhood house with your own seed capital and a compact 9mm sidearm to fix up home and put lights back on across every block.',
+    'Every bodega you reopen, building you renovate, and clinic or school you fund weakens The Hollow Veil. They thrive on decay—and as the district heals, they will send armed hitmen to hunt you down. Stay armed at all times.',
   ],
   pillars: [
     {
@@ -24,14 +24,44 @@ export const STORY_INTRO = {
   ],
 };
 
+export interface IntroSubtitleBeat {
+  startSec: number;
+  endSec: number;
+  line: string;
+  location: string;
+}
+
+export const STORY_FLYOVER_BEATS: IntroSubtitleBeat[] = [
+  {
+    startSec: 0,
+    endSec: 4.5,
+    location: 'Oak Boulevard West',
+    line: 'Ten years gone, and they let six blocks of this town rot behind plywood and For Sale signs.',
+  },
+  {
+    startSec: 4.5,
+    endSec: 9.2,
+    location: 'Foundry Row & Civic Square',
+    line: 'The Hollow Veil taxes every dark corner—betting nobody has the coin or the nerve to turn the lights back on.',
+  },
+  {
+    startSec: 9.2,
+    endSec: 14.5,
+    location: '208 Maple Street',
+    line: 'Two starter pots inside your old house, a cold wallet, and a city waiting to be bought back block by block.',
+  },
+];
+
+export const STORY_FLYOVER_SCRIPT = STORY_FLYOVER_BEATS.map((b) => b.line).join(' ');
+
 export const STORY_CHAPTERS: StoryChapterDef[] = [
   {
     id: 'ch_homecoming',
     roman: 'Chapter I',
-    title: 'Return to Oak Street',
-    subtitle: 'Back from the big city with skills, crypto, and a 9mm.',
+    title: 'Return to 208 Maple',
+    subtitle: 'Back in your childhood rowhouse with two starter pots, crypto, and a 9mm.',
     summary:
-      'You step back onto cracked pavement where neighbors still remember your family name. Lease a starter grow room, move your first harvest quietly, and seed money back into the corner economy.',
+      'You unlock the dusty front door of 208 Maple Rowhouse where your family used to live. Space only fits 2 plants right now—harvest fast, fix up the stoop, and lease larger grow sites across town.',
     cultNote: 'Hollow Veil scouts are still watching from darkened rooftops—keep low-key while setting up.',
     minRebuildScore: 0,
   },
@@ -82,8 +112,8 @@ export const STORY_DISPATCHES: StoryDispatchDef[] = [
     id: 'disp_tasha_welcome',
     sender: 'Tasha · Oak Corner Bodega',
     tag: 'Hometown Ally',
-    title: 'Good to see your face back on 4th',
-    body: 'Word got around you came back from upstate with real skills and cold-wallet coin. Folks here are tired of shuttered windows and Hollow Veil goons taxing every porch. Watch yourself out there—never walk unarmed.',
+    title: 'Good to see lights back on at 208 Maple',
+    body: 'Word got around you moved back into your old family brick house with real skills and cold-wallet coin. Folks here are tired of shuttered windows and Hollow Veil goons taxing every porch. Grow what you can inside, fix up the block, and watch yourself out there.',
     unlockChapterId: 'ch_homecoming',
   },
   {

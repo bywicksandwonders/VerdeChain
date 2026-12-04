@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'motion/react';
 import { Compass, Map as MapIcon } from 'lucide-react';
 import {
+  ARMS_DEALER_SPOT,
   CITY_BOUNDS,
   CITY_BUILDINGS,
   CITY_BUSINESS_SPOTS,
@@ -234,6 +235,19 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                 />
               );
             })}
+
+            {/* Hidden Back-Alley Arms Container */}
+            <g
+              transform={`translate(${toX(ARMS_DEALER_SPOT.interactX)}, ${toY(
+                ARMS_DEALER_SPOT.interactZ
+              )})`}
+            >
+              <circle r={4} fill="#431407" stroke="#fb923c" strokeWidth={0.8} />
+              <path
+                d="M -2.2 -1.0 L 2.3 -1.0 L 2.3 -0.1 L 0.65 -0.1 L 0.3 1.6 L -0.8 1.6 L -0.5 0.1 L -2.2 0.1 Z"
+                fill="#fed7aa"
+              />
+            </g>
 
             {/* Direct-Sale Street Buyers */}
             {DISTRIBUTOR_SPOTS.map((spot) => {
