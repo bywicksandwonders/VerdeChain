@@ -1,8 +1,9 @@
 import React from 'react';
 import { FastForward, MapPin, Volume2, VolumeX } from 'lucide-react';
-import { STORY_FLYOVER_BEATS, STORY_FLYOVER_DURATION_SEC } from '../data/story';
+import { STORY_FLYOVER_BEATS } from '../data/story';
 
 interface IntroFlyoverOverlayProps {
+  beatIndex: number;
   elapsedSec: number;
   totalSec: number;
   muted: boolean;
@@ -12,6 +13,7 @@ interface IntroFlyoverOverlayProps {
 }
 
 export const IntroFlyoverOverlay: React.FC<IntroFlyoverOverlayProps> = ({
+  beatIndex,
   elapsedSec,
   totalSec,
   muted,
@@ -21,18 +23,9 @@ export const IntroFlyoverOverlay: React.FC<IntroFlyoverOverlayProps> = ({
 }) => {
   const safeTotal = Math.max(1, totalSec);
   const pct = Math.min(100, Math.max(0, (elapsedSec / safeTotal) * 100));
-  const scaledSec = (pct / 100) * STORY_FLYOVER_DURATION_SEC;
-
-  const beatIndex = Math.max(
-    0,
-    STORY_FLYOVER_BEATS.findIndex((b) => scaledSec >= b.startSec && scaledSec < b.endSec)
-  );
-  const currentBeat =
-    scaledSec >= STORY_FLYOVER_DURATION_SEC
-      ? STORY_FLYOVER_BEATS[STORY_FLYOVER_BEATS.length - 1]
-      : STORY_FLYOVER_BEATS[beatIndex] || STORY_FLYOVER_BEATS[0];
-  const displayBeatNum =
-    scaledSec >= STORY_FLYOVER_DURATION_SEC ? STORY_FLYOVER_BEATS.length : beatIndex + 1;
+  const safeIdx = Math.max(0, Math.min(STORY_FLYOVER_BEATS.length - 1, beatIndex));
+  const currentBeat = STORY_FLYOVER_BEATS[safeIdx] || STORY_FLYOVER_BEATS[0];
+  const displayBeatNum = safeIdx + 1;
 
   const formatSec = (s: number) => {
     const clamped = Math.max(0, Math.floor(s));

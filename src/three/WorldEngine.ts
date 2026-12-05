@@ -326,7 +326,9 @@ export class WorldEngine {
   private titleOrbit = false;
   private introFlyoverActive = false;
   private introFlyoverTime = 0;
-  private introFlyoverDuration = 32.5;
+  private introFlyoverDuration = 33.0;
+  private introTargetU: number | null = null;
+  private introSmoothedU = 0;
   private readonly introCamCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-40, 13.8, 34),
     new THREE.Vector3(-23, 12.2, 22),
@@ -7691,6 +7693,8 @@ export class WorldEngine {
     this.introFlyoverActive = active;
     if (active) {
       this.introFlyoverTime = 0;
+      this.introTargetU = null;
+      this.introSmoothedU = 0;
       this.exitPointerLock();
       this.clearInputs();
       this.hoveredInteract = null;
@@ -7698,6 +7702,7 @@ export class WorldEngine {
       this.updateDayNightAtmosphere(this.latestState.dayProgress);
       this.snapCamera();
     } else {
+      this.introTargetU = null;
       this.applyZoneVisibility();
       if (wasCinematic && !this.isCinematicCamera) {
         this.cameraYaw = this.activeZone === 'interior' ? 0 : Math.PI - 0.12;
@@ -7711,6 +7716,10 @@ export class WorldEngine {
     if (Number.isFinite(sec) && sec > 5) {
       this.introFlyoverDuration = sec;
     }
+  }
+
+  public setIntroFlyoverProgress(u: number | null) {
+    this.introTargetU = u === null || !Number.isFinite(u) ? null : THREE.MathUtils.clamp(u, 0, 1);
   }
 
   public updateSettings(next: GameSettings) {
@@ -7843,7 +7852,14 @@ export class WorldEngine {
 
   private snapCamera() {
     if (this.introFlyoverActive) {
-      const u = THREE.MathUtils.clamp(this.introFlyoverTime / this.introFlyoverDuration, 0, 1);
+      const u =
+        this.introTargetU !== null
+          ? (this.introSmoothedU = this.introTargetU)
+          : (this.introSmoothedU = THREE.MathUtils.clamp(
+              this.introFlyoverTime / this.introFlyoverDuration,
+              0,
+              1
+            ));
       this.camera.position.copy(this.introCamCurve.getPointAt(u));
       this.tempVec.copy(this.introLookCurve.getPointAt(u));
       this.camera.lookAt(this.tempVec);
@@ -10691,8 +10707,21 @@ export class WorldEngine {
     this.resolveNearbyPrompt();
 
     if (this.introFlyoverActive) {
-      this.introFlyoverTime = Math.min(this.introFlyoverDuration, this.introFlyoverTime + dt);
-      const u = THREE.MathUtils.clamp(this.introFlyoverTime / this.introFlyoverDuration, 0, 1);
+      if (this.introTargetU !== null) {
+        this.introSmoothedU = THREE.MathUtils.lerp(
+          this.introSmoothedU,
+          this.introTargetU,
+          1 - Math.exp(-7 * Math.min(dt, 0.1))
+        );
+      } else {
+        this.introFlyoverTime = Math.min(this.introFlyoverDuration, this.introFlyoverTime + dt);
+        this.introSmoothedU = THREE.MathUtils.clamp(
+          this.introFlyoverTime / this.introFlyoverDuration,
+          0,
+          1
+        );
+      }
+      const u = THREE.MathUtils.clamp(this.introSmoothedU, 0, 1);
       this.camera.position.copy(this.introCamCurve.getPointAt(u));
       this.tempVec.copy(this.introLookCurve.getPointAt(u));
       this.camera.lookAt(this.tempVec);

@@ -22,7 +22,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import { FACILITY_PORTALS } from './data/cityMap';
 import { getGrowPropertyDef, STRAINS } from './data/catalog';
-import { STORY_FLYOVER_DURATION_SEC, STORY_FLYOVER_SCRIPT } from './data/story';
+import { STORY_FLYOVER_BEATS, STORY_FLYOVER_DURATION_SEC } from './data/story';
 import { getVenueById } from './data/venues';
 import {
   deleteCloudSlot,
@@ -121,12 +121,26 @@ import {
 
 export default function App() {
   const [screen, setScreen] = useState<'title' | 'intro' | 'playing'>('title');
+  const [introBeatIndex, setIntroBeatIndex] = useState(0);
   const [introElapsedSec, setIntroElapsedSec] = useState(0);
   const [introTotalSec, setIntroTotalSec] = useState(STORY_FLYOVER_DURATION_SEC);
   const [introVoiceReady, setIntroVoiceReady] = useState(false);
-  const introAudioRef = useRef<HTMLAudioElement | null>(null);
-  const introAudioUrlRef = useRef<string | null>(null);
+  const introAudioCtxRef = useRef<AudioContext | null>(null);
+  const introGainRef = useRef<GainNode | null>(null);
   const introAbortRef = useRef<AbortController | null>(null);
+  const introSessionRef = useRef<{
+    aborted: boolean;
+    mode: 'loading' | 'voice' | 'silent';
+    beatIndex: number;
+    beatDurations: number[];
+    beatStartedAtMs: number;
+    beatStartedAtCtxTime: number;
+    currentSource: AudioBufferSourceNode | null;
+    beatBuffers: (AudioBuffer | null)[];
+    beatFailed: boolean[];
+    pauseTimeoutId: number | null;
+    waitingForBeatIdx: number | null;
+  } | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [gameState, setGameState] = useState<GameState>(() => createInitialGameState());
@@ -1082,6 +1096,9 @@ export default function App() {
   };
 
   const handleToggleMute = () => {
+    if (introAudioCtxRef.current?.state === 'suspended') {
+      void introAudioCtxRef.current.resume().catch(() => {});
+    }
     setSettings((prev) => ({ ...prev, muted: !prev.muted }));
   };
 
@@ -1561,16 +1578,24 @@ export default function App() {
       introAbortRef.current.abort();
       introAbortRef.current = null;
     }
-    if (introAudioRef.current) {
-      introAudioRef.current.pause();
-      introAudioRef.current.onended = null;
-      introAudioRef.current.onerror = null;
-      introAudioRef.current.src = '';
-      introAudioRef.current = null;
-    }
-    if (introAudioUrlRef.current) {
-      URL.revokeObjectURL(introAudioUrlRef.current);
-      introAudioUrlRef.current = null;
+    const session = introSessionRef.current;
+    if (session) {
+      session.aborted = true;
+      if (session.pauseTimeoutId !== null) {
+        window.clearTimeout(session.pauseTimeoutId);
+        session.pauseTimeoutId = null;
+      }
+      if (session.currentSource) {
+        try {
+          session.currentSource.onended = null;
+          session.currentSource.stop();
+          session.currentSource.disconnect();
+        } catch {
+          // Ignore already stopped source node
+        }
+        session.currentSource = null;
+      }
+      introSessionRef.current = null;
     }
     setIntroVoiceReady(false);
   }, []);
@@ -1602,35 +1627,180 @@ export default function App() {
   }, [cleanupIntroAudio, showToast]);
 
   useEffect(() => {
-    if (introAudioRef.current) {
-      introAudioRef.current.muted = settings.muted;
+    const ctx = introAudioCtxRef.current;
+    const gain = introGainRef.current;
+    if (ctx && gain && ctx.state !== 'closed') {
+      gain.gain.setTargetAtTime(settings.muted ? 0 : 1, ctx.currentTime, 0.02);
     }
   }, [settings.muted]);
 
+  const startVoiceBeat = useCallback(
+    (
+      session: NonNullable<typeof introSessionRef.current>,
+      idx: number
+    ) => {
+      if (session.aborted || introSessionRef.current !== session) return;
+
+      const finishBeat = () => {
+        if (session.aborted || introSessionRef.current !== session) return;
+        const isLast = idx >= STORY_FLYOVER_BEATS.length - 1;
+        session.pauseTimeoutId = window.setTimeout(() => {
+          session.pauseTimeoutId = null;
+          if (session.aborted || introSessionRef.current !== session) return;
+          if (isLast) {
+            finishIntroToMaple();
+            return;
+          }
+          const nextIdx = idx + 1;
+          if (session.beatBuffers[nextIdx]) {
+            startVoiceBeat(session, nextIdx);
+          } else if (session.beatFailed[nextIdx]) {
+            // Remaining beat TTS failed: advance cleanly to timed caption beat
+            session.mode = 'silent';
+            session.beatIndex = nextIdx;
+            session.beatStartedAtMs = performance.now();
+            setIntroBeatIndex(nextIdx);
+          } else {
+            // Wait cleanly at end of current beat until next beat buffer finishes loading
+            session.waitingForBeatIdx = nextIdx;
+          }
+        }, isLast ? 420 : 240);
+      };
+
+      const ctx = introAudioCtxRef.current;
+      const gain = introGainRef.current;
+      const buf = session.beatBuffers[idx];
+      if (!ctx || !gain || !buf || ctx.state === 'closed') {
+        finishBeat();
+        return;
+      }
+
+      if (session.currentSource) {
+        try {
+          session.currentSource.onended = null;
+          session.currentSource.stop();
+          session.currentSource.disconnect();
+        } catch {
+          // Ignore
+        }
+        session.currentSource = null;
+      }
+
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buf;
+      source.connect(gain);
+      session.currentSource = source;
+      session.mode = 'voice';
+      session.beatIndex = idx;
+      session.waitingForBeatIdx = null;
+      session.beatStartedAtCtxTime = ctx.currentTime;
+      session.beatStartedAtMs = performance.now();
+      setIntroBeatIndex(idx);
+
+      source.onended = () => {
+        if (session.currentSource === source) {
+          session.currentSource = null;
+        }
+        finishBeat();
+      };
+
+      source.start(0);
+    },
+    [finishIntroToMaple]
+  );
+
   useEffect(() => {
     if (screen !== 'intro') return;
-    let startedAt = performance.now();
-    let lastSec = 0;
     const interval = window.setInterval(() => {
-      const audio = introAudioRef.current;
-      let nextElapsed = (performance.now() - startedAt) / 1000;
-      if (audio && !audio.paused && audio.duration && Number.isFinite(audio.duration)) {
-        nextElapsed = audio.currentTime;
-        if (audio.duration > STORY_FLYOVER_DURATION_SEC) {
-          setIntroTotalSec(audio.duration);
+      const session = introSessionRef.current;
+      if (!session || session.aborted) return;
+
+      const prefixDur = session.beatDurations
+        .slice(0, session.beatIndex)
+        .reduce((acc, d) => acc + d, 0);
+      const totalDur = session.beatDurations.reduce((acc, d) => acc + d, 0);
+      setIntroTotalSec(totalDur);
+
+      if (session.mode === 'loading') {
+        const waitSec = (performance.now() - session.beatStartedAtMs) / 1000;
+        setIntroBeatIndex(0);
+        setIntroElapsedSec(0);
+        engineRef.current?.setIntroFlyoverProgress(Math.min(0.03, waitSec * 0.004));
+        if (waitSec > 16) {
+          session.mode = 'silent';
+          session.beatIndex = 0;
+          session.beatStartedAtMs = performance.now();
         }
-      } else {
-        startedAt = performance.now() - (lastSec + 0.1) * 1000;
-        nextElapsed = lastSec + 0.1;
+        return;
       }
-      lastSec = nextElapsed;
-      setIntroElapsedSec(nextElapsed);
-      if (nextElapsed >= introTotalSec && (!audio || audio.paused || audio.ended)) {
-        finishIntroToMaple();
+
+      if (session.mode === 'voice') {
+        const ctx = introAudioCtxRef.current;
+        const curDur = session.beatDurations[session.beatIndex] || 5.5;
+        const wallElapsed = Math.max(0, (performance.now() - session.beatStartedAtMs) / 1000);
+        if (ctx && ctx.state === 'suspended' && wallElapsed >= curDur + 0.35 && session.waitingForBeatIdx === null) {
+          if (session.beatIndex >= STORY_FLYOVER_BEATS.length - 1) {
+            finishIntroToMaple();
+          } else {
+            const nextIdx = session.beatIndex + 1;
+            if (session.beatBuffers[nextIdx]) {
+              startVoiceBeat(session, nextIdx);
+            } else {
+              session.mode = 'silent';
+              session.beatIndex = nextIdx;
+              session.beatStartedAtMs = performance.now();
+              setIntroBeatIndex(nextIdx);
+            }
+          }
+          return;
+        }
+        let beatElapsed: number;
+        if (session.waitingForBeatIdx !== null) {
+          beatElapsed = curDur;
+        } else if (ctx && ctx.state === 'running') {
+          beatElapsed = Math.min(curDur, Math.max(0, ctx.currentTime - session.beatStartedAtCtxTime));
+        } else {
+          beatElapsed = Math.min(curDur, wallElapsed);
+        }
+        const frac = beatElapsed / Math.max(0.1, curDur);
+        setIntroElapsedSec(prefixDur + beatElapsed);
+        engineRef.current?.setIntroFlyoverProgress(
+          (session.beatIndex + frac) / STORY_FLYOVER_BEATS.length
+        );
+        return;
       }
-    }, 100);
+
+      // Silent fallback mode (when voice TTS is unavailable): plays each beat sequentially
+      const beatDef = STORY_FLYOVER_BEATS[session.beatIndex];
+      const curDur = beatDef ? beatDef.endSec - beatDef.startSec : 5.5;
+      const beatElapsed = Math.max(0, (performance.now() - session.beatStartedAtMs) / 1000);
+      if (beatElapsed >= curDur) {
+        if (session.beatIndex >= STORY_FLYOVER_BEATS.length - 1) {
+          finishIntroToMaple();
+          return;
+        }
+        const nextIdx = session.beatIndex + 1;
+        if (session.beatBuffers[nextIdx]) {
+          startVoiceBeat(session, nextIdx);
+          return;
+        }
+        session.beatIndex = nextIdx;
+        session.beatStartedAtMs = performance.now();
+        setIntroBeatIndex(nextIdx);
+        return;
+      }
+      const frac = beatElapsed / Math.max(0.1, curDur);
+      setIntroElapsedSec(prefixDur + beatElapsed);
+      engineRef.current?.setIntroFlyoverProgress(
+        (session.beatIndex + frac) / STORY_FLYOVER_BEATS.length
+      );
+    }, 60);
     return () => window.clearInterval(interval);
-  }, [screen, introTotalSec, finishIntroToMaple]);
+  }, [screen, finishIntroToMaple, startVoiceBeat]);
 
   useEffect(() => {
     return () => {
@@ -1651,6 +1821,7 @@ export default function App() {
     ps1Audio.playClick();
     stateRef.current = fresh;
     setGameState(fresh);
+    setIntroBeatIndex(0);
     setIntroElapsedSec(0);
     setIntroTotalSec(STORY_FLYOVER_DURATION_SEC);
     setPauseOpen(false);
@@ -1664,57 +1835,101 @@ export default function App() {
     setBuildingModalTarget(null);
     setWaypoint(null);
 
+    // Unlock Web Audio synchronously inside the user click gesture so async TTS never loses autoplay permission
+    let ctx = introAudioCtxRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      ctx = new AudioCtx();
+      introAudioCtxRef.current = ctx;
+      const gain = ctx.createGain();
+      gain.gain.value = settings.muted ? 0 : 1;
+      gain.connect(ctx.destination);
+      introGainRef.current = gain;
+    }
+    if (introGainRef.current) {
+      introGainRef.current.gain.setValueAtTime(settings.muted ? 0 : 1, ctx.currentTime);
+    }
+    void ctx.resume().catch(() => {});
+
+    const controller = new AbortController();
+    introAbortRef.current = controller;
+    const session: NonNullable<typeof introSessionRef.current> = {
+      aborted: false,
+      mode: 'loading',
+      beatIndex: 0,
+      beatDurations: STORY_FLYOVER_BEATS.map((b) => b.endSec - b.startSec),
+      beatStartedAtMs: performance.now(),
+      beatStartedAtCtxTime: 0,
+      currentSource: null,
+      beatBuffers: new Array(STORY_FLYOVER_BEATS.length).fill(null),
+      beatFailed: new Array(STORY_FLYOVER_BEATS.length).fill(false),
+      pauseTimeoutId: null,
+      waitingForBeatIdx: null,
+    };
+    introSessionRef.current = session;
+
     engineRef.current?.setTitleOrbit(false);
     engineRef.current?.updatePlayerAppearance(fresh.appearance, fresh.equippedWeaponId);
     engineRef.current?.clearHitmen();
     engineRef.current?.setIntroFlyoverDuration(STORY_FLYOVER_DURATION_SEC);
     engineRef.current?.setIntroFlyover(true);
+    engineRef.current?.setIntroFlyoverProgress(0);
     setScreen('intro');
 
-    // Request Kokoro-82M ONNX male narrator with Gemini TTS fallback
-    const controller = new AbortController();
-    introAbortRef.current = controller;
-    const audio = new Audio();
-    audio.muted = settings.muted;
-    introAudioRef.current = audio;
+    // Fetch each beat in order so Beat 1 starts right alongside Beat 1 text while Beats 2..6 buffer behind it
+    void (async () => {
+      for (let i = 0; i < STORY_FLYOVER_BEATS.length; i++) {
+        if (session.aborted || controller.signal.aborted) return;
+        try {
+          const res = await fetch('/api/tts/beat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ index: i, text: STORY_FLYOVER_BEATS[i].line }),
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error('TTS unavailable');
+          const data = (await res.json()) as { audioBase64?: string; durationSec?: number };
+          if (session.aborted || controller.signal.aborted || !data?.audioBase64) return;
 
-    void fetch('/api/tts/intro', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: STORY_FLYOVER_SCRIPT }),
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('TTS unavailable');
-        const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-        if (controller.signal.aborted || !data?.audioBase64) return;
-        const binStr = window.atob(data.audioBase64);
-        const bytes = new Uint8Array(binStr.length);
-        for (let i = 0; i < binStr.length; i++) {
-          bytes[i] = binStr.charCodeAt(i);
-        }
-        const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
-        const url = URL.createObjectURL(blob);
-        introAudioUrlRef.current = url;
-        audio.src = url;
-        audio.onloadedmetadata = () => {
-          if (audio.duration && Number.isFinite(audio.duration)) {
-            const syncedTotal = Math.max(STORY_FLYOVER_DURATION_SEC, audio.duration);
-            setIntroTotalSec(syncedTotal);
-            engineRef.current?.setIntroFlyoverDuration(syncedTotal);
+          const binStr = window.atob(data.audioBase64);
+          const bytes = new Uint8Array(binStr.length);
+          for (let j = 0; j < binStr.length; j++) {
+            bytes[j] = binStr.charCodeAt(j);
           }
-        };
-        audio.onended = () => {
-          finishIntroToMaple();
-        };
-        setIntroVoiceReady(true);
-        await audio.play().catch(() => {
-          // If browser blocks autoplay, silent captioned flyover still runs cleanly
-        });
-      })
-      .catch(() => {
-        // Silent captioned flyover runs cleanly when TTS key is absent or request aborted
-      });
+          const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+          if (session.aborted || controller.signal.aborted) return;
+
+          session.beatBuffers[i] = decoded;
+          session.beatDurations[i] = decoded.duration || data.durationSec || 5.5;
+          setIntroTotalSec(session.beatDurations.reduce((acc, d) => acc + d, 0));
+
+          if (i === 0 && session.mode === 'loading') {
+            setIntroVoiceReady(true);
+            startVoiceBeat(session, 0);
+          } else if (session.waitingForBeatIdx === i) {
+            setIntroVoiceReady(true);
+            startVoiceBeat(session, i);
+          }
+        } catch {
+          if (session.aborted || controller.signal.aborted) return;
+          session.beatFailed[i] = true;
+          if (i === 0 && session.mode === 'loading') {
+            session.mode = 'silent';
+            session.beatStartedAtMs = performance.now();
+            break;
+          }
+          if (session.waitingForBeatIdx === i) {
+            session.waitingForBeatIdx = null;
+            session.mode = 'silent';
+            session.beatIndex = i;
+            session.beatStartedAtMs = performance.now();
+            setIntroBeatIndex(i);
+          }
+        }
+      }
+    })();
   };
 
   const activeObjective = useMemo(() => getActiveObjective(gameState), [gameState]);
@@ -1761,6 +1976,7 @@ export default function App() {
 
         {screen === 'intro' && (
           <IntroFlyoverOverlay
+            beatIndex={introBeatIndex}
             elapsedSec={introElapsedSec}
             totalSec={introTotalSec}
             muted={settings.muted}

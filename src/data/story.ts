@@ -31,44 +31,44 @@ export interface IntroSubtitleBeat {
   location: string;
 }
 
-export const STORY_FLYOVER_DURATION_SEC = 32.5;
+export const STORY_FLYOVER_DURATION_SEC = 33.0;
 
 export const STORY_FLYOVER_BEATS: IntroSubtitleBeat[] = [
   {
     startSec: 0,
     endSec: 5.5,
     location: 'Westside · Maple & Oak Park',
-    line: 'Ten years away, and your old brick block still carries the scars—boarded rowhouses, a dry park fountain, and a neighborhood running on fumes.',
+    line: 'Ten years away, and your old brick block still carries the scars—boarded rowhouses and a dry park fountain.',
   },
   {
     startSec: 5.5,
     endSec: 11.0,
     location: 'Old Foundry Row · Arms Alley',
-    line: 'Up along Foundry Row, brick mills sit behind chain-link while The Hollow Veil bleeds every dark corner with street tax and masked collectors.',
+    line: 'Along Foundry Row, brick mills sit behind chain-link while The Hollow Veil bleeds dark corners with street tax.',
   },
   {
     startSec: 11.0,
     endSec: 16.5,
     location: 'Civic Square & Midtown',
-    line: 'Civic Square went quiet years ago—yet corner allies like Tasha at the bodega and Dr. Okafor still hold out, waiting for someone to push back.',
+    line: 'Civic Square went quiet years ago, yet hometown allies like Tasha and Doctor Okafor are still holding out.',
   },
   {
     startSec: 16.5,
     endSec: 22.0,
     location: 'Harbor Freight & Metro Precinct',
-    line: 'Past the freight docks and the Metro Precinct, patrol captains turn a blind eye for the right retainer—while heavy hardware moves behind Foundry steel.',
+    line: 'Past the freight docks and Metro Precinct, cops take retainers while heavy iron moves behind Foundry steel.',
   },
   {
     startSec: 22.0,
     endSec: 27.5,
     location: 'Eastside Commons & Mercy Clinic',
-    line: 'From Mercy Clinic to the old Carnegie Library, every shopfront you reopen and civic lot you fund steals turf straight out from under the cult.',
+    line: 'From Mercy Clinic to Carnegie Library, every shopfront you reopen steals turf straight out from under the cult.',
   },
   {
     startSec: 27.5,
-    endSec: 32.5,
+    endSec: 33.0,
     location: '208 Maple Rowhouse',
-    line: 'Two starter pots wait inside your childhood house alongside a cold Litecoin wallet and a compact nine. Reclaim these six blocks—one light at a time.',
+    line: 'Two starter pots wait inside your childhood house with Litecoin and a compact nine. Reclaim these six blocks.',
   },
 ];
 

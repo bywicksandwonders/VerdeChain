@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { KokoroTTS } from 'kokoro-js';
 
+import { STORY_FLYOVER_BEATS } from './src/data/story.ts';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -13,7 +15,8 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = IS_PROD ? Number(process.env.PORT || 3000) : 3000;
 
 const KOKORO_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
-const KOKORO_MALE_VOICE = 'am_michael' as const;
+// Top-rated deep dramatic American male narrator in Kokoro-82M ('am_fenrir')
+const KOKORO_MALE_VOICE = 'am_fenrir' as const;
 
 // Dedicated module-scope TTS fallback client using v1beta (required for speechMetadata & speechConfig)
 const ttsAi = process.env.GEMINI_API_KEY
@@ -33,10 +36,42 @@ interface CachedIntroAudio {
   mimeType: string;
   provider: 'kokoro' | 'gemini';
   voice: string;
+  durationSec: number;
 }
 
 const audioCache = new Map<string, CachedIntroAudio>();
+const pendingSyntheses = new Map<string, Promise<CachedIntroAudio>>();
 let kokoroLoadPromise: Promise<KokoroTTS> | null = null;
+let ttsSerialChain: Promise<void> = Promise.resolve();
+
+function runSerializedTts<T>(task: () => Promise<T>): Promise<T> {
+  const next = ttsSerialChain.then(task, task);
+  ttsSerialChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function measureWavDurationSec(buf: Buffer): number {
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') {
+    return 5.5;
+  }
+  const byteRate = buf.readUInt32LE(28);
+  if (!byteRate) return 5.5;
+
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.toString('ascii', offset, offset + 4);
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    if (chunkId === 'data') {
+      const clampedBytes = Math.min(chunkSize, Math.max(0, buf.length - (offset + 8)));
+      return Math.max(1.0, +(clampedBytes / byteRate).toFixed(3));
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+  return Math.max(1.0, +((buf.length - 44) / byteRate).toFixed(3));
+}
 
 async function getKokoroTTS(): Promise<KokoroTTS> {
   if (!kokoroLoadPromise) {
@@ -56,17 +91,19 @@ async function synthesizeWithKokoro(text: string): Promise<CachedIntroAudio | nu
     const tts = await getKokoroTTS();
     const rawAudio = await tts.generate(text, {
       voice: KOKORO_MALE_VOICE,
-      speed: 0.96,
+      speed: 1.04,
     });
     const wavArrayBuffer = rawAudio.toWav();
     if (!wavArrayBuffer || wavArrayBuffer.byteLength <= 256) {
       return null;
     }
+    const wavBuf = Buffer.from(wavArrayBuffer);
     return {
-      audioBase64: Buffer.from(wavArrayBuffer).toString('base64'),
+      audioBase64: wavBuf.toString('base64'),
       mimeType: 'audio/wav',
       provider: 'kokoro',
       voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
+      durationSec: measureWavDurationSec(wavBuf),
     };
   } catch (err) {
     console.warn(
@@ -83,7 +120,7 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> 
   }
 
   const response = await ttsAi.models.generateContent({
-    model: 'gemini-3.8-flash-lite-tts',
+    model: 'gemini-3.8-flash-tts',
     contents: [
       {
         role: 'user',
@@ -102,7 +139,7 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> 
       responseModalities: ['AUDIO'],
       speechConfig: {
         voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: 'Charon' },
+          prebuiltVoiceConfig: { voiceName: 'Fenrir' },
         },
       },
     },
@@ -113,17 +150,75 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> 
     throw new Error('Gemini TTS returned no audio data.');
   }
 
+  const wavBuf = Buffer.from(part.data, 'base64');
   return {
     audioBase64: part.data,
     mimeType: part.mimeType || 'audio/wav',
     provider: 'gemini',
-    voice: 'Charon (Gemini TTS fallback)',
+    voice: 'Fenrir (Gemini TTS fallback)',
+    durationSec: measureWavDurationSec(wavBuf),
   };
+}
+
+function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
+  const cacheKey = `beat:${KOKORO_MALE_VOICE}:${text}`;
+  const cached = audioCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  const inFlight = pendingSyntheses.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const task = runSerializedTts(async () => {
+    const again = audioCache.get(cacheKey);
+    if (again) return again;
+
+    const kokoroAudio = await synthesizeWithKokoro(text);
+    if (kokoroAudio) {
+      audioCache.set(cacheKey, kokoroAudio);
+      return kokoroAudio;
+    }
+
+    const geminiAudio = await synthesizeWithGeminiTTS(text);
+    audioCache.set(cacheKey, geminiAudio);
+    return geminiAudio;
+  }).finally(() => {
+    pendingSyntheses.delete(cacheKey);
+  });
+
+  pendingSyntheses.set(cacheKey, task);
+  return task;
+}
+
+async function prewarmIntroBeats() {
+  for (const beat of STORY_FLYOVER_BEATS) {
+    try {
+      await getOrSynthesizeBeat(beat.line);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    } catch {
+      break;
+    }
+  }
 }
 
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+
+  app.post('/api/tts/beat', async (req, res) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText || rawText.length > 600) {
+      res.status(400).json({ error: 'Beat narration line is required.' });
+      return;
+    }
+
+    try {
+      const audio = await getOrSynthesizeBeat(rawText);
+      res.json(audio);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to synthesize beat narration.';
+      res.status(502).json({ error: message });
+    }
+  });
 
   app.post('/api/tts/intro', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
@@ -132,24 +227,9 @@ async function createApp() {
       return;
     }
 
-    const cacheKey = `intro:${rawText}`;
-    const cached = audioCache.get(cacheKey);
-    if (cached) {
-      res.json(cached);
-      return;
-    }
-
     try {
-      const kokoroAudio = await synthesizeWithKokoro(rawText);
-      if (kokoroAudio) {
-        audioCache.set(cacheKey, kokoroAudio);
-        res.json(kokoroAudio);
-        return;
-      }
-
-      const geminiAudio = await synthesizeWithGeminiTTS(rawText);
-      audioCache.set(cacheKey, geminiAudio);
-      res.json(geminiAudio);
+      const audio = await getOrSynthesizeBeat(rawText);
+      res.json(audio);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to synthesize intro narration.';
       res.status(502).json({ error: message });
@@ -232,6 +312,9 @@ async function createApp() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`VerdeChain server listening on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      void prewarmIntroBeats();
+    }, 350);
   });
 }
 
