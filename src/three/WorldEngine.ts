@@ -67,6 +67,10 @@ import {
   GameState,
   GrowPropertyId,
   GrowSlot,
+  InteriorItemId,
+  InteriorItemPlacement,
+  InteriorLayoutMap,
+  InteriorQuarterTurn,
   MapWaypoint,
   NearbyPrompt,
   RadarSnapshot,
@@ -253,6 +257,13 @@ export interface WorldCallbacks {
   onWeaponHolsteredFireHint?: () => void;
   onTryConsumeAmmo?: (weaponId: WeaponId) => boolean;
   onWeaponOutOfAmmo?: (weaponId: WeaponId) => void;
+  onInteriorLayoutChange?: (itemId: InteriorItemId, placement: InteriorItemPlacement) => void;
+  onLayoutSelectionChange?: (
+    itemId: InteriorItemId | null,
+    canPlace: boolean,
+    rot: InteriorQuarterTurn
+  ) => void;
+  onLayoutItemsChange?: (items: Array<{ id: InteriorItemId; label: string }>) => void;
 }
 
 export class WorldEngine {
@@ -315,22 +326,34 @@ export class WorldEngine {
   private titleOrbit = false;
   private introFlyoverActive = false;
   private introFlyoverTime = 0;
-  private readonly introFlyoverDuration = 14.5;
+  private introFlyoverDuration = 32.5;
   private readonly introCamCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-34, 13.5, 22),
-    new THREE.Vector3(-24, 12.2, 4),
-    new THREE.Vector3(-12, 11.4, -10),
-    new THREE.Vector3(12, 11.5, 6),
-    new THREE.Vector3(-14, 9.5, 22),
-    new THREE.Vector3(-35.5, 5.2, 25.5),
+    new THREE.Vector3(-40, 13.8, 34),
+    new THREE.Vector3(-23, 12.2, 22),
+    new THREE.Vector3(-25, 13.0, 2),
+    new THREE.Vector3(-34, 11.8, -22),
+    new THREE.Vector3(-12, 13.6, -24),
+    new THREE.Vector3(6, 13.2, -14),
+    new THREE.Vector3(24, 13.5, -24),
+    new THREE.Vector3(38, 12.2, -10),
+    new THREE.Vector3(34, 12.8, 16),
+    new THREE.Vector3(12, 11.8, 27),
+    new THREE.Vector3(-12, 10.6, 29),
+    new THREE.Vector3(-35.5, 5.2, 25.8),
   ]);
   private readonly introLookCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-18, 2.6, 8),
-    new THREE.Vector3(-12, 2.4, -4),
-    new THREE.Vector3(-2, 2.8, -6),
-    new THREE.Vector3(-8, 2.5, 10),
-    new THREE.Vector3(-30, 2.5, 24),
-    new THREE.Vector3(-45.2, 2.4, 29.3),
+    new THREE.Vector3(-34, 2.2, 24),
+    new THREE.Vector3(-29, 2.2, 12),
+    new THREE.Vector3(-28, 2.5, -8),
+    new THREE.Vector3(-24, 2.5, -18),
+    new THREE.Vector3(0, 2.8, -15),
+    new THREE.Vector3(4, 2.5, -6),
+    new THREE.Vector3(26, 2.8, -18),
+    new THREE.Vector3(30, 2.4, 2),
+    new THREE.Vector3(26, 2.4, 22),
+    new THREE.Vector3(-1, 2.5, 22),
+    new THREE.Vector3(-28, 2.3, 25),
+    new THREE.Vector3(-45.2, 2.4, 29.8),
   ]);
 
   private get isCinematicCamera(): boolean {
@@ -509,6 +532,16 @@ export class WorldEngine {
   private benchPos = { x: 2.5, z: -2 };
   private deskPos = { x: 2.5, z: 2 };
   private exitPos = { x: 0, z: 3.2 };
+
+  private interiorLayoutMode = false;
+  private selectedLayoutItem: InteriorItemId | null = 'growZone';
+  private layoutPickables: Array<{ itemId: InteriorItemId; obj: THREE.Object3D }> = [];
+  private layoutVisualGroup = new THREE.Group();
+  private layoutGhostMesh: THREE.Mesh | null = null;
+  private layoutSelectionOutline: THREE.LineSegments | null = null;
+  private readonly layoutFloorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly layoutPlaneHit = new THREE.Vector3();
+  private lastLayoutItemsSig = '';
 
   private latestState: GameState;
   private lastInteriorSig = '';
@@ -5769,9 +5802,438 @@ export class WorldEngine {
     this.venueIdleMeshes = res.npcIdleMeshes;
   }
 
+  private snapToLayoutGrid(v: number): number {
+    return Math.round(v * 2) / 2;
+  }
+
+  private rotateLocalBox(box: AABBBox, ox: number, oz: number, rot: InteriorQuarterTurn): AABBBox {
+    let rMinX = box.minX;
+    let rMaxX = box.maxX;
+    let rMinZ = box.minZ;
+    let rMaxZ = box.maxZ;
+    if (rot === 1) {
+      rMinX = -box.maxZ;
+      rMaxX = -box.minZ;
+      rMinZ = box.minX;
+      rMaxZ = box.maxX;
+    } else if (rot === 2) {
+      rMinX = -box.maxX;
+      rMaxX = -box.minX;
+      rMinZ = -box.maxZ;
+      rMaxZ = -box.minZ;
+    } else if (rot === 3) {
+      rMinX = box.minZ;
+      rMaxX = box.maxZ;
+      rMinZ = -box.maxX;
+      rMaxZ = -box.minX;
+    }
+    return {
+      minX: ox + rMinX,
+      maxX: ox + rMaxX,
+      minZ: oz + rMinZ,
+      maxZ: oz + rMaxZ,
+    };
+  }
+
+  private rotateLocalPoint(lx: number, lz: number, rot: InteriorQuarterTurn): { x: number; z: number } {
+    if (rot === 1) return { x: -lz, z: lx };
+    if (rot === 2) return { x: -lx, z: -lz };
+    if (rot === 3) return { x: lz, z: -lx };
+    return { x: lx, z: lz };
+  }
+
+  private boxesOverlap(a: AABBBox, b: AABBBox, pad = 0.04): boolean {
+    return (
+      a.minX < b.maxX + pad &&
+      a.maxX > b.minX - pad &&
+      a.minZ < b.maxZ + pad &&
+      a.maxZ > b.minZ - pad
+    );
+  }
+
+  private getInteriorLayoutSpec(state: GameState) {
+    const siteKey = state.activeSiteId || state.facilityTier;
+    const propDef = getGrowPropertyDef(siteKey);
+    const w = propDef.roomWidth + 2;
+    const d = propDef.roomDepth + 2;
+    const slotsCount = Math.max(1, state.growSlots.length);
+    const cols = slotsCount <= 4 ? 2 : slotsCount <= 8 ? 2 : slotsCount <= 12 ? 3 : 4;
+    const rows = Math.ceil(slotsCount / cols);
+    const spacingX = 1.65;
+    const spacingZ = 1.65;
+    const rigSpanX = Math.max(1.8, cols * 1.45);
+    const rigSpanZ = Math.max(1.4, rows * 1.25);
+    const growHalfX = Math.max(rigSpanX * 0.5, ((cols - 1) * spacingX) / 2 + 0.5);
+    const growHalfZ = Math.max(rigSpanZ * 0.45, ((rows - 1) * spacingZ) / 2 + 0.5);
+    const crateRelX = Math.min(1.02, Math.max(0.92, w * 0.11));
+
+    const footprintOf: Record<InteriorItemId, AABBBox> = {
+      growZone: { minX: -growHalfX, maxX: growHalfX, minZ: -growHalfZ, maxZ: growHalfZ },
+      bench: { minX: -1.3, maxX: 1.3, minZ: -0.56, maxZ: 0.56 },
+      desk: { minX: -0.88, maxX: Math.max(0.88, crateRelX + 0.3), minZ: -0.48, maxZ: 0.9 },
+      reservoir: { minX: -0.42, maxX: 0.42, minZ: -0.56, maxZ: 0.56 },
+      co2: { minX: -0.3, maxX: 0.3, minZ: -0.3, maxZ: 0.3 },
+      climateFan: { minX: -0.38, maxX: 0.38, minZ: -0.38, maxZ: 0.38 },
+      hygro: { minX: -0.28, maxX: 0.28, minZ: -0.28, maxZ: 0.28 },
+    };
+
+    const defaults: Record<InteriorItemId, InteriorItemPlacement> = {
+      growZone: { x: this.snapToLayoutGrid(-w * 0.2), z: -0.5, rot: 0 },
+      bench: { x: this.snapToLayoutGrid(w * 0.26), z: this.snapToLayoutGrid(-d * 0.22), rot: 0 },
+      desk: { x: this.snapToLayoutGrid(w * 0.24), z: this.snapToLayoutGrid(d * 0.2), rot: 0 },
+      reservoir: { x: Math.ceil((-w / 2 + 0.72) * 2) / 2, z: 0, rot: 0 },
+      co2: {
+        x: Math.ceil((-w / 2 + 0.6) * 2) / 2,
+        z: Math.floor((d / 2 - 0.9) * 2) / 2,
+        rot: 0,
+      },
+      climateFan: {
+        x: Math.ceil((-w / 2 + 0.68) * 2) / 2,
+        z: Math.ceil((-d / 2 + 0.78) * 2) / 2,
+        rot: 0,
+      },
+      hygro: { x: 0, z: Math.ceil((-d / 2 + 0.55) * 2) / 2, rot: 0 },
+    };
+
+    const items: Array<{ id: InteriorItemId; label: string }> = [
+      { id: 'growZone', label: 'Grow Area' },
+      { id: 'bench', label: 'Proc. Bench' },
+      { id: 'desk', label: 'Office PC' },
+    ];
+    if (state.upgrades.irrigation !== 'manual') {
+      items.push({ id: 'reservoir', label: 'Irrigation' });
+    }
+    if (state.upgrades.co2Tank) {
+      items.push({ id: 'co2', label: 'CO2 Tank' });
+    }
+    if (state.upgrades.climate !== 'none') {
+      items.push({ id: 'climateFan', label: 'Fan / Filter' });
+    }
+    if (state.upgrades.smartHygrometer) {
+      items.push({ id: 'hygro', label: 'Hygrometer' });
+    }
+
+    const activeSite = state.activeSiteId ? state.sites?.[state.activeSiteId] : undefined;
+    const saved: InteriorLayoutMap = activeSite?.interiorLayout || {};
+    const placements: Record<InteriorItemId, InteriorItemPlacement> = {
+      growZone: saved.growZone || defaults.growZone,
+      bench: saved.bench || defaults.bench,
+      desk: saved.desk || defaults.desk,
+      reservoir: saved.reservoir || defaults.reservoir,
+      co2: saved.co2 || defaults.co2,
+      climateFan: saved.climateFan || defaults.climateFan,
+      hygro: saved.hygro || defaults.hygro,
+    };
+
+    const doorwayKeepClear: AABBBox = {
+      minX: -1.12,
+      maxX: 1.12,
+      minZ: d / 2 - 1.55,
+      maxZ: d / 2 - 0.1,
+    };
+
+    return {
+      w,
+      d,
+      cols,
+      rows,
+      spacingX,
+      spacingZ,
+      rigSpanX,
+      rigSpanZ,
+      crateRelX,
+      footprintOf,
+      defaults,
+      items,
+      placements,
+      doorwayKeepClear,
+    };
+  }
+
+  private validateInteriorPlacement(
+    state: GameState,
+    itemId: InteriorItemId,
+    candidate: InteriorItemPlacement
+  ): { valid: boolean; box: AABBBox } {
+    const spec = this.getInteriorLayoutSpec(state);
+    const rotNorm = (((Math.round(candidate.rot) % 4) + 4) % 4) as InteriorQuarterTurn;
+    const box = this.rotateLocalBox(spec.footprintOf[itemId], candidate.x, candidate.z, rotNorm);
+    const wallMargin = 0.2;
+    if (
+      box.minX < -spec.w / 2 + wallMargin ||
+      box.maxX > spec.w / 2 - wallMargin ||
+      box.minZ < -spec.d / 2 + wallMargin ||
+      box.maxZ > spec.d / 2 - wallMargin
+    ) {
+      return { valid: false, box };
+    }
+    if (this.boxesOverlap(box, spec.doorwayKeepClear, 0.02)) {
+      return { valid: false, box };
+    }
+    for (const item of spec.items) {
+      if (item.id === itemId) continue;
+      const otherPl = spec.placements[item.id];
+      const otherBox = this.rotateLocalBox(spec.footprintOf[item.id], otherPl.x, otherPl.z, otherPl.rot);
+      if (this.boxesOverlap(box, otherBox, 0.06)) {
+        return { valid: false, box };
+      }
+    }
+    return { valid: true, box };
+  }
+
+  private refreshLayoutOverlayVisuals() {
+    this.clearGroup(this.layoutVisualGroup);
+    this.layoutGhostMesh = null;
+    this.layoutSelectionOutline = null;
+
+    if (!this.interiorLayoutMode || this.activeZone !== 'interior') {
+      this.layoutVisualGroup.visible = false;
+      return;
+    }
+
+    this.layoutVisualGroup.visible = true;
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    const halfW = spec.w / 2 - 0.16;
+    const halfD = spec.d / 2 - 0.16;
+
+    // 0.5m Floor Placement Grid
+    const gridPts: number[] = [];
+    for (let x = Math.ceil(-halfW * 2) / 2; x <= Math.floor(halfW * 2) / 2 + 0.001; x += 0.5) {
+      gridPts.push(x, 0.02, -halfD, x, 0.02, halfD);
+    }
+    for (let z = Math.ceil(-halfD * 2) / 2; z <= Math.floor(halfD * 2) / 2 + 0.001; z += 0.5) {
+      gridPts.push(-halfW, 0.02, z, halfW, 0.02, z);
+    }
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPts, 3));
+    const gridMat = new THREE.LineBasicMaterial({
+      color: '#34d399',
+      transparent: true,
+      opacity: 0.24,
+    });
+    this.layoutVisualGroup.add(new THREE.LineSegments(gridGeo, gridMat));
+
+    // Doorway Keep-Clear Pad
+    const kc = spec.doorwayKeepClear;
+    const doorPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(kc.maxX - kc.minX, kc.maxZ - kc.minZ),
+      new THREE.MeshBasicMaterial({
+        color: '#f59e0b',
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    doorPad.rotation.x = -Math.PI / 2;
+    doorPad.position.set((kc.minX + kc.maxX) / 2, 0.025, (kc.minZ + kc.maxZ) / 2);
+    this.layoutVisualGroup.add(doorPad);
+
+    if (this.selectedLayoutItem && spec.items.some((it) => it.id === this.selectedLayoutItem)) {
+      const selPl = spec.placements[this.selectedLayoutItem];
+      const selBox = this.rotateLocalBox(
+        spec.footprintOf[this.selectedLayoutItem],
+        selPl.x,
+        selPl.z,
+        selPl.rot
+      );
+      const bw = Math.max(0.4, selBox.maxX - selBox.minX);
+      const bd = Math.max(0.4, selBox.maxZ - selBox.minZ);
+      const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(bw + 0.08, 0.42, bd + 0.08));
+      const outlineMat = new THREE.LineBasicMaterial({ color: '#10b981' });
+      const outline = new THREE.LineSegments(outlineGeo, outlineMat);
+      outline.position.set((selBox.minX + selBox.maxX) / 2, 0.24, (selBox.minZ + selBox.maxZ) / 2);
+      this.layoutSelectionOutline = outline;
+      this.layoutVisualGroup.add(outline);
+
+      // Ghost footprint preview (follows cursor on floor)
+      const ghost = new THREE.Mesh(
+        new THREE.BoxGeometry(bw, 0.12, bd),
+        new THREE.MeshBasicMaterial({
+          color: '#10b981',
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false,
+        })
+      );
+      ghost.position.set((selBox.minX + selBox.maxX) / 2, 0.07, (selBox.minZ + selBox.maxZ) / 2);
+      ghost.visible = false;
+      this.layoutGhostMesh = ghost;
+      this.layoutVisualGroup.add(ghost);
+    }
+  }
+
+  public setInteriorLayoutMode(active: boolean) {
+    const next = Boolean(active) && this.activeZone === 'interior';
+    if (this.interiorLayoutMode === next) return;
+    this.interiorLayoutMode = next;
+    if (next) {
+      this.exitPointerLock();
+      const spec = this.getInteriorLayoutSpec(this.latestState);
+      if (!this.selectedLayoutItem || !spec.items.some((i) => i.id === this.selectedLayoutItem)) {
+        this.selectedLayoutItem = spec.items[0]?.id ?? 'growZone';
+      }
+      this.callbacks.onLayoutItemsChange?.(spec.items);
+      const curPl = this.selectedLayoutItem ? spec.placements[this.selectedLayoutItem] : null;
+      this.callbacks.onLayoutSelectionChange?.(
+        this.selectedLayoutItem,
+        true,
+        curPl?.rot ?? 0
+      );
+    } else {
+      this.callbacks.onLayoutSelectionChange?.(null, true, 0);
+    }
+    this.refreshLayoutOverlayVisuals();
+  }
+
+  public selectInteriorLayoutItem(itemId: InteriorItemId | null) {
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    if (itemId && !spec.items.some((i) => i.id === itemId)) return;
+    this.selectedLayoutItem = itemId;
+    const pl = itemId ? spec.placements[itemId] : null;
+    this.callbacks.onLayoutSelectionChange?.(itemId, true, pl?.rot ?? 0);
+    this.refreshLayoutOverlayVisuals();
+  }
+
+  public rotateSelectedInteriorItem(): boolean {
+    if (!this.interiorLayoutMode || !this.selectedLayoutItem || this.activeZone !== 'interior') {
+      return false;
+    }
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    const cur = spec.placements[this.selectedLayoutItem];
+    if (!cur) return false;
+    const nextRot = ((cur.rot + 1) % 4) as InteriorQuarterTurn;
+    const candidate: InteriorItemPlacement = { x: cur.x, z: cur.z, rot: nextRot };
+    const check = this.validateInteriorPlacement(this.latestState, this.selectedLayoutItem, candidate);
+    if (!check.valid) {
+      ps1Audio.playError();
+      this.callbacks.onOutOfReachHint?.('Cannot rotate here — move slightly away from wall, doorway, or another station.');
+      return false;
+    }
+    ps1Audio.playClick();
+    this.callbacks.onInteriorLayoutChange?.(this.selectedLayoutItem, candidate);
+    this.callbacks.onLayoutSelectionChange?.(this.selectedLayoutItem, true, nextRot);
+    return true;
+  }
+
+  public nudgeSelectedInteriorItem(dx: number, dz: number): boolean {
+    if (!this.interiorLayoutMode || !this.selectedLayoutItem || this.activeZone !== 'interior') {
+      return false;
+    }
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    const cur = spec.placements[this.selectedLayoutItem];
+    if (!cur) return false;
+    const candidate: InteriorItemPlacement = {
+      x: this.snapToLayoutGrid(cur.x + dx * 0.5),
+      z: this.snapToLayoutGrid(cur.z + dz * 0.5),
+      rot: cur.rot,
+    };
+    const check = this.validateInteriorPlacement(this.latestState, this.selectedLayoutItem, candidate);
+    if (!check.valid) {
+      ps1Audio.playError();
+      this.callbacks.onOutOfReachHint?.('Blocked by wall, doorway clear zone, or another station.');
+      return false;
+    }
+    ps1Audio.playClick();
+    this.callbacks.onInteriorLayoutChange?.(this.selectedLayoutItem, candidate);
+    return true;
+  }
+
+  private updateLayoutHoverGhost() {
+    if (!this.interiorLayoutMode || this.activeZone !== 'interior' || !this.layoutGhostMesh || !this.selectedLayoutItem) {
+      return;
+    }
+    if (!this.hasPointerHover) {
+      this.layoutGhostMesh.visible = false;
+      return;
+    }
+    this.hoverRaycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hit = this.hoverRaycaster.ray.intersectPlane(this.layoutFloorPlane, this.layoutPlaneHit);
+    if (!hit) {
+      this.layoutGhostMesh.visible = false;
+      return;
+    }
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    const cur = spec.placements[this.selectedLayoutItem];
+    if (!cur) {
+      this.layoutGhostMesh.visible = false;
+      return;
+    }
+    const snapX = this.snapToLayoutGrid(hit.x);
+    const snapZ = this.snapToLayoutGrid(hit.z);
+    if (
+      Math.abs(snapX) > spec.w / 2 ||
+      Math.abs(snapZ) > spec.d / 2
+    ) {
+      this.layoutGhostMesh.visible = false;
+      return;
+    }
+    const check = this.validateInteriorPlacement(this.latestState, this.selectedLayoutItem, {
+      x: snapX,
+      z: snapZ,
+      rot: cur.rot,
+    });
+    this.layoutGhostMesh.position.set(
+      (check.box.minX + check.box.maxX) / 2,
+      0.07,
+      (check.box.minZ + check.box.maxZ) / 2
+    );
+    this.layoutGhostMesh.visible = true;
+    (this.layoutGhostMesh.material as THREE.MeshBasicMaterial).color.set(
+      check.valid ? '#10b981' : '#ef4444'
+    );
+  }
+
+  private handleInteriorLayoutClick(): boolean {
+    if (!this.interiorLayoutMode || this.activeZone !== 'interior') return false;
+    this.hoverRaycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Check if clicking an existing station mesh to select it
+    const pickRoots = this.layoutPickables.map((p) => p.obj);
+    const hits = this.hoverRaycaster.intersectObjects(pickRoots, true);
+    if (hits.length > 0) {
+      let cur: THREE.Object3D | null = hits[0].object;
+      while (cur) {
+        if (cur.userData?.layoutItemId) {
+          const pickedId = cur.userData.layoutItemId as InteriorItemId;
+          if (pickedId !== this.selectedLayoutItem) {
+            ps1Audio.playClick();
+            this.selectInteriorLayoutItem(pickedId);
+            return true;
+          }
+          break;
+        }
+        cur = cur.parent;
+      }
+    }
+
+    // 2. Otherwise snap-move currently selected item to clicked floor coordinate
+    if (!this.selectedLayoutItem) return true;
+    const hit = this.hoverRaycaster.ray.intersectPlane(this.layoutFloorPlane, this.layoutPlaneHit);
+    if (!hit) return true;
+    const spec = this.getInteriorLayoutSpec(this.latestState);
+    const curPl = spec.placements[this.selectedLayoutItem];
+    if (!curPl) return true;
+
+    const snapX = this.snapToLayoutGrid(hit.x);
+    const snapZ = this.snapToLayoutGrid(hit.z);
+    const candidate: InteriorItemPlacement = { x: snapX, z: snapZ, rot: curPl.rot };
+    const check = this.validateInteriorPlacement(this.latestState, this.selectedLayoutItem, candidate);
+    if (!check.valid) {
+      ps1Audio.playError();
+      this.callbacks.onOutOfReachHint?.('Cannot place here — clear of walls, doorway, and other equipment required.');
+      return true;
+    }
+
+    ps1Audio.playClick();
+    this.callbacks.onInteriorLayoutChange?.(this.selectedLayoutItem, candidate);
+    return true;
+  }
+
   private rebuildInterior(state: GameState) {
+    const activeSite = state.activeSiteId ? state.sites?.[state.activeSiteId] : undefined;
     const hasDryingBuds = state.processingBatches.length > 0 || state.inventory.wetBudGrams > 0 ? 1 : 0;
-    const sig = `${state.activeSiteId}#${JSON.stringify(state.upgrades)}#${state.employees.length}#${hasDryingBuds}`;
+    const sig = `${state.activeSiteId}#${JSON.stringify(state.upgrades)}#${state.employees.length}#${hasDryingBuds}#${JSON.stringify(activeSite?.interiorLayout || {})}`;
     if (sig === this.lastInteriorSig) return;
     this.lastInteriorSig = sig;
 
@@ -5796,6 +6258,7 @@ export class WorldEngine {
     this.slotPositions = [];
     this.interiorColliders = [];
     this.interiorInteractables = [];
+    this.layoutPickables = [];
     this.growLightRigFade = null;
 
     const siteKey = state.activeSiteId || state.facilityTier;
@@ -6036,8 +6499,18 @@ export class WorldEngine {
     this.interiorDynamicGroup.add(exitGroup);
     this.interiorInteractables.push(exitGroup);
 
-    // Clean Overhead Grow Lighting Rig (NO muddy volumetric cone!)
-    const canopyCenterX = -w * 0.21;
+    const spec = this.getInteriorLayoutSpec(state);
+    const itemsSig = spec.items.map((it) => it.id).join(',');
+    if (itemsSig !== this.lastLayoutItemsSig) {
+      this.lastLayoutItemsSig = itemsSig;
+      this.callbacks.onLayoutItemsChange?.(spec.items);
+    }
+
+    const growPl = spec.placements.growZone;
+    const growCheck = this.validateInteriorPlacement(state, 'growZone', growPl);
+    const resolvedGrowPl = growCheck.valid ? growPl : spec.defaults.growZone;
+
+    // Clean Overhead Grow Lighting Rig & Unified Grow Bay Area (moves & rotates together as 1 unit)
     let lightHex = '#fde68a';
     if (state.upgrades.lighting === 'cfl') {
       lightHex = '#fde68a';
@@ -6052,12 +6525,11 @@ export class WorldEngine {
       this.growLight.color.set(lightHex);
       this.growLight.intensity = 2.75;
     }
-    this.growLight.position.set(canopyCenterX, 3.2, -0.35);
-    this.interiorOfficeLight.position.set(w * 0.24, 3.2, 0.05);
-    this.interiorOfficeLight.intensity = 1.65;
+    this.growLight.position.set(resolvedGrowPl.x, 3.2, resolvedGrowPl.z);
 
     const rigGroup = new THREE.Group();
-    rigGroup.position.set(canopyCenterX, 3.26, -0.35);
+    rigGroup.position.set(resolvedGrowPl.x, 3.26, resolvedGrowPl.z);
+    rigGroup.rotation.y = -resolvedGrowPl.rot * (Math.PI / 2);
     const cableMat = new THREE.MeshStandardMaterial({
       color: '#64748b',
       metalness: 0.7,
@@ -6078,11 +6550,10 @@ export class WorldEngine {
       rigGroup.add(cable);
     }
 
-    const slotsCount = state.growSlots.length;
-    const cols = slotsCount <= 4 ? 2 : slotsCount <= 8 ? 2 : slotsCount <= 12 ? 3 : 4;
-    const rows = Math.ceil(slotsCount / cols);
-    const rigSpanX = Math.max(1.8, cols * 1.45);
-    const rigSpanZ = Math.max(1.4, rows * 1.25);
+    const cols = spec.cols;
+    const rows = spec.rows;
+    const rigSpanX = spec.rigSpanX;
+    const rigSpanZ = spec.rigSpanZ;
 
     if (state.upgrades.lighting === 'led' || state.upgrades.lighting === 'led_uvb') {
       const barFrame = new THREE.Mesh(
@@ -6115,38 +6586,73 @@ export class WorldEngine {
     }
     this.interiorDynamicGroup.add(rigGroup);
 
-    const halfFootX = rigSpanX * 0.54 + 0.55;
-    const halfFootZ = rigSpanZ * 0.54 + 0.55;
+    const growLocalFoot = spec.footprintOf.growZone;
+    const growWorldBox = this.rotateLocalBox(
+      growLocalFoot,
+      resolvedGrowPl.x,
+      resolvedGrowPl.z,
+      resolvedGrowPl.rot
+    );
+    const growPadW = growLocalFoot.maxX - growLocalFoot.minX;
+    const growPadD = growLocalFoot.maxZ - growLocalFoot.minZ;
+    const growZonePickGroup = new THREE.Group();
+    growZonePickGroup.position.set(resolvedGrowPl.x, 0, resolvedGrowPl.z);
+    growZonePickGroup.rotation.y = -resolvedGrowPl.rot * (Math.PI / 2);
+    growZonePickGroup.userData.layoutItemId = 'growZone';
+    const rubberMat = new THREE.Mesh(
+      new THREE.BoxGeometry(growPadW, 0.014, growPadD),
+      new THREE.MeshStandardMaterial({ color: '#171c26', roughness: 0.92 })
+    );
+    rubberMat.position.y = 0.007;
+    const growZoneHit = new THREE.Mesh(
+      new THREE.BoxGeometry(growPadW, 0.3, growPadD),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    growZoneHit.position.y = 0.15;
+    growZonePickGroup.add(rubberMat, growZoneHit);
+    this.interiorDynamicGroup.add(growZonePickGroup);
+    this.layoutPickables.push({ itemId: 'growZone', obj: growZonePickGroup });
+
+    const rigWorldBox = this.rotateLocalBox(
+      { minX: -rigSpanX * 0.55, maxX: rigSpanX * 0.55, minZ: -rigSpanZ * 0.45, maxZ: rigSpanZ * 0.45 },
+      resolvedGrowPl.x,
+      resolvedGrowPl.z,
+      resolvedGrowPl.rot
+    );
     this.growLightRigFade = {
-      minX: canopyCenterX - halfFootX,
-      maxX: canopyCenterX + halfFootX,
-      minZ: -0.35 - halfFootZ,
-      maxZ: -0.35 + halfFootZ,
+      minX: growWorldBox.minX - 0.55,
+      maxX: growWorldBox.maxX + 0.55,
+      minZ: growWorldBox.minZ - 0.55,
+      maxZ: growWorldBox.maxZ + 0.55,
       rigBox: new THREE.Box3(
-        new THREE.Vector3(canopyCenterX - rigSpanX * 0.55, 2.2, -0.35 - rigSpanZ * 0.45),
-        new THREE.Vector3(canopyCenterX + rigSpanX * 0.55, 3.65, -0.35 + rigSpanZ * 0.45)
+        new THREE.Vector3(rigWorldBox.minX, 2.2, rigWorldBox.minZ),
+        new THREE.Vector3(rigWorldBox.maxX, 3.65, rigWorldBox.maxZ)
       ),
       solidMats: rigSolidMats,
       coneMat: null,
       currentFade: 1,
     };
 
-    // Grow Bays (generous 1.65m spacing with clear center walkway)
+    // Grow Bays inside the unified Grow Area (local grid transformed by growZone position & rotation)
     const slots = state.growSlots;
-    const spacingX = 1.65;
-    const spacingZ = 1.65;
-    const startX = canopyCenterX - ((cols - 1) * spacingX) / 2;
-    const startZ = -0.35 - ((rows - 1) * spacingZ) / 2;
+    const spacingX = spec.spacingX;
+    const spacingZ = spec.spacingZ;
+    const localStartX = -((cols - 1) * spacingX) / 2;
+    const localStartZ = -((rows - 1) * spacingZ) / 2;
 
     slots.forEach((_, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      const x = startX + col * spacingX;
-      const z = startZ + row * spacingZ;
+      const lx = localStartX + col * spacingX;
+      const lz = localStartZ + row * spacingZ;
+      const rotated = this.rotateLocalPoint(lx, lz, resolvedGrowPl.rot);
+      const x = resolvedGrowPl.x + rotated.x;
+      const z = resolvedGrowPl.z + rotated.z;
       this.slotPositions.push({ index: idx, x, z });
 
       const bayGroup = new THREE.Group();
       bayGroup.position.set(x, 0, z);
+      bayGroup.rotation.y = -resolvedGrowPl.rot * (Math.PI / 2);
       bayGroup.userData.interact = {
         type: 'grow_slot',
         id: idx,
@@ -6154,8 +6660,10 @@ export class WorldEngine {
         z,
         reach: 2.1,
       } as InteractMeta;
+      bayGroup.userData.layoutItemId = 'growZone';
       this.interiorBaysGroup.add(bayGroup);
       this.interiorInteractables.push(bayGroup);
+      this.layoutPickables.push({ itemId: 'growZone', obj: bayGroup });
       this.growBayRuntimes.push({
         group: bayGroup,
         plantObj: null,
@@ -6165,20 +6673,28 @@ export class WorldEngine {
       });
     });
 
-    // Climate & Automation Props (grounded stands + wall-mounted scrubber & TubeGeometry exhaust ducting)
+    // Climate Fan & Self-Contained Scrubber Gantry
     if (state.upgrades.climate !== 'none') {
-      const fanX = -w / 2 + 0.65;
-      const fanZ = -d / 2 + 0.9;
+      const rawFanPl = spec.placements.climateFan;
+      const fanPl = this.validateInteriorPlacement(state, 'climateFan', rawFanPl).valid
+        ? rawFanPl
+        : spec.defaults.climateFan;
+      const fanX = fanPl.x;
+      const fanZ = fanPl.z;
       const fanGroup = new THREE.Group();
       fanGroup.position.set(fanX, 0, fanZ);
-      this.interiorColliders.push({
-        minX: fanX - 0.36,
-        maxX: fanX + 0.36,
-        minZ: fanZ - 0.36,
-        maxZ: fanZ + 0.36,
-      });
+      fanGroup.rotation.y = -fanPl.rot * (Math.PI / 2);
+      fanGroup.userData.layoutItemId = 'climateFan';
+      this.interiorColliders.push(
+        this.rotateLocalBox(spec.footprintOf.climateFan, fanX, fanZ, fanPl.rot)
+      );
+      const basePlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.68, 0.04, 0.68),
+        trimDarkMat
+      );
+      basePlate.position.y = 0.02;
       const stand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.24, 1.0, 8),
+        new THREE.CylinderGeometry(0.12, 0.22, 1.0, 8),
         new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6 })
       );
       stand.position.y = 0.5;
@@ -6196,12 +6712,16 @@ export class WorldEngine {
         new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.48), bMat)
       );
       this.fanBlades.push(bladeGroup);
-      fanGroup.add(stand, cage, bladeGroup);
+      fanGroup.add(basePlate, stand, cage, bladeGroup);
 
       if (state.upgrades.climate === 'carbon' || state.upgrades.climate === 'hepa_silent') {
         const ductMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.72, roughness: 0.35 });
+        const gantryMast = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.85, 0.08), conduitMat);
+        gantryMast.position.set(-0.24, 0.925, -0.2);
+        const gantryArm = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.08), conduitMat);
+        gantryArm.position.set(-0.04, 1.82, -0.2);
         const scrubber = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.24, 0.85, 10),
+          new THREE.CylinderGeometry(0.2, 0.2, 0.68, 10),
           new THREE.MeshStandardMaterial({
             color: state.upgrades.climate === 'hepa_silent' ? '#cbd5e1' : '#334155',
             metalness: 0.7,
@@ -6209,38 +6729,36 @@ export class WorldEngine {
           })
         );
         scrubber.rotation.z = Math.PI / 2;
-        scrubber.position.set(0.45, 2.95, -0.35);
-        for (const sx of [0.18, 0.72]) {
-          const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 4), conduitMat);
-          hanger.position.set(sx, 3.42, -0.35);
-          fanGroup.add(hanger);
-        }
+        scrubber.position.set(0.02, 1.64, -0.14);
         const ductCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.02, 2.95, -0.35),
-          new THREE.Vector3(-0.32, 3.05, -0.45),
-          new THREE.Vector3(-0.5, 3.15, -0.75),
+          new THREE.Vector3(-0.32, 1.64, -0.14),
+          new THREE.Vector3(-0.36, 1.38, -0.06),
+          new THREE.Vector3(-0.06, 1.15, 0),
         ]);
-        const duct = new THREE.Mesh(new THREE.TubeGeometry(ductCurve, 10, 0.13, 8, false), ductMat);
-        const wallCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.08, 10), trimDarkMat);
-        wallCollar.rotation.x = Math.PI / 2;
-        wallCollar.position.set(-0.5, 3.15, -0.75);
-        fanGroup.add(scrubber, duct, wallCollar);
+        const duct = new THREE.Mesh(new THREE.TubeGeometry(ductCurve, 8, 0.095, 8, false), ductMat);
+        fanGroup.add(gantryMast, gantryArm, scrubber, duct);
       }
 
       this.interiorDynamicGroup.add(fanGroup);
+      this.layoutPickables.push({ itemId: 'climateFan', obj: fanGroup });
     }
 
     if (state.upgrades.co2Tank) {
-      const co2X = -w / 2 + 0.6;
-      const co2Z = d / 2 - 1.1;
+      const rawCo2Pl = spec.placements.co2;
+      const co2Pl = this.validateInteriorPlacement(state, 'co2', rawCo2Pl).valid
+        ? rawCo2Pl
+        : spec.defaults.co2;
+      const co2X = co2Pl.x;
+      const co2Z = co2Pl.z;
       const co2Group = new THREE.Group();
       co2Group.position.set(co2X, 0, co2Z);
-      this.interiorColliders.push({
-        minX: co2X - 0.3,
-        maxX: co2X + 0.3,
-        minZ: co2Z - 0.3,
-        maxZ: co2Z + 0.3,
-      });
+      co2Group.rotation.y = -co2Pl.rot * (Math.PI / 2);
+      co2Group.userData.layoutItemId = 'co2';
+      this.interiorColliders.push(
+        this.rotateLocalBox(spec.footprintOf.co2, co2X, co2Z, co2Pl.rot)
+      );
+      const co2Base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 10), trimDarkMat);
+      co2Base.position.y = 0.02;
       const co2 = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.18, 1.1, 10),
         new THREE.MeshStandardMaterial({ color: '#15803d', metalness: 0.45 })
@@ -6256,21 +6774,25 @@ export class WorldEngine {
         new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.75 })
       );
       regulator.position.set(0.06, 1.3, 0);
-      co2Group.add(co2, neck, regulator);
+      co2Group.add(co2Base, co2, neck, regulator);
       this.interiorDynamicGroup.add(co2Group);
+      this.layoutPickables.push({ itemId: 'co2', obj: co2Group });
     }
 
     if (state.upgrades.irrigation !== 'manual') {
-      const resX = -w / 2 + 0.65;
-      const resZ = 0;
+      const rawResPl = spec.placements.reservoir;
+      const resPl = this.validateInteriorPlacement(state, 'reservoir', rawResPl).valid
+        ? rawResPl
+        : spec.defaults.reservoir;
+      const resX = resPl.x;
+      const resZ = resPl.z;
       const resGroup = new THREE.Group();
       resGroup.position.set(resX, 0, resZ);
-      this.interiorColliders.push({
-        minX: resX - 0.42,
-        maxX: resX + 0.42,
-        minZ: resZ - 0.58,
-        maxZ: resZ + 0.58,
-      });
+      resGroup.rotation.y = -resPl.rot * (Math.PI / 2);
+      resGroup.userData.layoutItemId = 'reservoir';
+      this.interiorColliders.push(
+        this.rotateLocalBox(spec.footprintOf.reservoir, resX, resZ, resPl.rot)
+      );
       const tank = new THREE.Mesh(
         new THREE.BoxGeometry(0.7, 0.65, 1.0),
         new THREE.MeshStandardMaterial({
@@ -6308,37 +6830,55 @@ export class WorldEngine {
       }
 
       this.interiorDynamicGroup.add(resGroup);
+      this.layoutPickables.push({ itemId: 'reservoir', obj: resGroup });
     }
 
     if (state.upgrades.smartHygrometer) {
+      const rawHygroPl = spec.placements.hygro;
+      const hygroPl = this.validateInteriorPlacement(state, 'hygro', rawHygroPl).valid
+        ? rawHygroPl
+        : spec.defaults.hygro;
       const hygro = new THREE.Group();
-      hygro.position.set(0, 2.0, -d / 2 + 0.16);
+      hygro.position.set(hygroPl.x, 0, hygroPl.z);
+      hygro.rotation.y = -hygroPl.rot * (Math.PI / 2);
+      hygro.userData.layoutItemId = 'hygro';
+      this.interiorColliders.push(
+        this.rotateLocalBox(spec.footprintOf.hygro, hygroPl.x, hygroPl.z, hygroPl.rot)
+      );
+      const standBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.05, 10), trimDarkMat);
+      standBase.position.y = 0.025;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 1.42, 8), conduitMat);
+      pole.position.y = 0.73;
       const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.54, 0.36, 0.06),
+        new THREE.BoxGeometry(0.5, 0.34, 0.07),
         new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5 })
       );
+      frame.position.set(0, 1.48, 0);
       const ledPanel = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.44, 0.24),
+        new THREE.PlaneGeometry(0.42, 0.24),
         new THREE.MeshBasicMaterial({ color: '#10b981' })
       );
-      ledPanel.position.z = 0.035;
-      hygro.add(frame, ledPanel);
+      ledPanel.position.set(0, 1.48, 0.038);
+      hygro.add(standBase, pole, frame, ledPanel);
       this.interiorDynamicGroup.add(hygro);
+      this.layoutPickables.push({ itemId: 'hygro', obj: hygro });
     }
 
-    // Processing Bench (NE — with pegboard rack, lower shelf & drying hangers)
-    const px = w * 0.26;
-    const pz = -d * 0.22;
+    // Processing Bench (movable & rotatable)
+    const rawBenchPl = spec.placements.bench;
+    const benchPl = this.validateInteriorPlacement(state, 'bench', rawBenchPl).valid
+      ? rawBenchPl
+      : spec.defaults.bench;
+    const px = benchPl.x;
+    const pz = benchPl.z;
     this.benchPos = { x: px, z: pz };
-    this.interiorColliders.push({
-      minX: px - 1.32,
-      maxX: px + 1.32,
-      minZ: pz - 0.58,
-      maxZ: pz + 0.58,
-    });
+    this.interiorColliders.push(
+      this.rotateLocalBox(spec.footprintOf.bench, px, pz, benchPl.rot)
+    );
 
     const benchGroup = new THREE.Group();
     benchGroup.position.set(px, 0, pz);
+    benchGroup.rotation.y = -benchPl.rot * (Math.PI / 2);
     benchGroup.userData.interact = {
       type: 'processing',
       id: 'bench',
@@ -6346,6 +6886,7 @@ export class WorldEngine {
       z: pz,
       reach: 2.5,
     } as InteractMeta;
+    benchGroup.userData.layoutItemId = 'bench';
 
     const benchTop = new THREE.Mesh(
       new THREE.BoxGeometry(2.5, 0.1, 1.0),
@@ -6434,35 +6975,33 @@ export class WorldEngine {
     benchGroup.add(benchHit);
     this.interiorDynamicGroup.add(benchGroup);
     this.interiorInteractables.push(benchGroup);
+    this.layoutPickables.push({ itemId: 'bench', obj: benchGroup });
 
-    // Office Desk & CRT PC (SE — drawer pedestal, lamp & safely clear of wall & doorway)
-    const ox = w * 0.26;
-    const oz = d * 0.2;
+    // Office Desk & CRT PC (movable & rotatable with rotated colliders)
+    const rawDeskPl = spec.placements.desk;
+    const deskPl = this.validateInteriorPlacement(state, 'desk', rawDeskPl).valid
+      ? rawDeskPl
+      : spec.defaults.desk;
+    const ox = deskPl.x;
+    const oz = deskPl.z;
     this.deskPos = { x: ox, z: oz };
-    const crateRelX = Math.min(w / 2 - ox - 0.55, 1.08);
+    this.interiorOfficeLight.position.set(ox, 3.2, oz);
+    this.interiorOfficeLight.intensity = 1.65;
+    const crateRelX = spec.crateRelX;
     this.interiorColliders.push(
-      {
-        minX: ox - 0.88,
-        maxX: ox + 0.88,
-        minZ: oz - 0.48,
-        maxZ: oz + 0.48,
-      },
-      {
-        minX: ox - 0.34,
-        maxX: ox + 0.18,
-        minZ: oz + 0.44,
-        maxZ: oz + 0.92,
-      },
-      {
-        minX: ox + crateRelX - 0.32,
-        maxX: ox + crateRelX + 0.32,
-        minZ: oz - 0.4,
-        maxZ: oz + 0.2,
-      }
+      this.rotateLocalBox({ minX: -0.88, maxX: 0.88, minZ: -0.48, maxZ: 0.48 }, ox, oz, deskPl.rot),
+      this.rotateLocalBox({ minX: -0.34, maxX: 0.18, minZ: 0.44, maxZ: 0.9 }, ox, oz, deskPl.rot),
+      this.rotateLocalBox(
+        { minX: crateRelX - 0.3, maxX: crateRelX + 0.3, minZ: -0.4, maxZ: 0.2 },
+        ox,
+        oz,
+        deskPl.rot
+      )
     );
 
     const deskGroup = new THREE.Group();
     deskGroup.position.set(ox, 0, oz);
+    deskGroup.rotation.y = -deskPl.rot * (Math.PI / 2);
     deskGroup.userData.interact = {
       type: 'office_pc',
       id: 'pc',
@@ -6470,6 +7009,7 @@ export class WorldEngine {
       z: oz,
       reach: 2.35,
     } as InteractMeta;
+    deskGroup.userData.layoutItemId = 'desk';
     const deskTop = new THREE.Mesh(
       new THREE.BoxGeometry(1.64, 0.08, 0.86),
       new THREE.MeshStandardMaterial({ map: this.textures.woodBench, roughness: 0.65 })
@@ -6538,7 +7078,7 @@ export class WorldEngine {
     const chairStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.44, 6), steelMat);
     chairStem.position.set(-0.08, 0.24, 0.65);
     const supplyCrate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.45, 0.55),
+      new THREE.BoxGeometry(0.52, 0.45, 0.52),
       new THREE.MeshStandardMaterial({ map: this.textures.woodBench, roughness: 0.85 })
     );
     supplyCrate.position.set(crateRelX, 0.225, -0.1);
@@ -6558,6 +7098,9 @@ export class WorldEngine {
     );
     this.interiorDynamicGroup.add(deskGroup);
     this.interiorInteractables.push(deskGroup);
+    this.layoutPickables.push({ itemId: 'desk', obj: deskGroup });
+    this.interiorDynamicGroup.add(this.layoutVisualGroup);
+    this.refreshLayoutOverlayVisuals();
 
     // Crew NPCs inside room
     const empColors = ['#2563eb', '#059669', '#d97706', '#7c3aed'];
@@ -6596,6 +7139,18 @@ export class WorldEngine {
       });
       void emp;
     });
+
+    if (this.activeZone === 'interior') {
+      const safeP = resolveCircleCollisions(
+        this.playerX,
+        this.playerZ,
+        0.34,
+        this.interiorColliders,
+        this.interiorBounds
+      );
+      this.playerX = safeP.x;
+      this.playerZ = safeP.z;
+    }
   }
 
   private syncStaffTargets(state: GameState) {
@@ -6960,6 +7515,9 @@ export class WorldEngine {
       this.snapCamera();
       this.copSuspicion = 0;
       this.bustFired = false;
+      if (this.activeZone !== 'interior' && this.interiorLayoutMode) {
+        this.setInteriorLayoutMode(false);
+      }
     }
 
     // Highlight ALL unlocked grow property doorways green, activeSiteId slightly larger, unleased amber
@@ -7146,6 +7704,12 @@ export class WorldEngine {
         this.cameraPitch = -0.04;
         this.snapCamera();
       }
+    }
+  }
+
+  public setIntroFlyoverDuration(sec: number) {
+    if (Number.isFinite(sec) && sec > 5) {
+      this.introFlyoverDuration = sec;
     }
   }
 
@@ -7900,6 +8464,11 @@ export class WorldEngine {
         }
         this.updateHoverTarget();
 
+        if (this.interiorLayoutMode && this.activeZone === 'interior') {
+          this.handleInteriorLayoutClick();
+          return;
+        }
+
         if (this.hoveredInteract && (isTouch || !this.latestState.equippedWeaponId)) {
           const prompt = this.buildPromptFromMeta(this.hoveredInteract);
           if (prompt) {
@@ -8637,6 +9206,7 @@ export class WorldEngine {
     if (
       this.inputDisabled ||
       this.isCinematicCamera ||
+      this.interiorLayoutMode ||
       this.latestState.paused ||
       this.latestState.raid.active ||
       this.latestState.isArrested ||
@@ -9241,6 +9811,18 @@ export class WorldEngine {
 
   private resolveNearbyPrompt() {
     this.updateHoverTarget();
+    this.updateLayoutHoverGhost();
+
+    if (this.interiorLayoutMode && this.activeZone === 'interior') {
+      this.currentPrompt = null;
+      this.targetRing.visible = false;
+      this.renderer.domElement.style.cursor = 'cell';
+      if (this.lastPromptKey !== '') {
+        this.lastPromptKey = '';
+        this.callbacks.onNearbyPromptChange(null);
+      }
+      return;
+    }
 
     let best: NearbyPrompt | null = null;
     let ringX = 0;
@@ -10293,6 +10875,7 @@ export class WorldEngine {
     this.bulletTracers = [];
     this.copAlertTexture?.dispose();
     this.copAlertTexture = null;
+    this.clearGroup(this.layoutVisualGroup);
     this.clearGroup(this.cityCitizensGroup);
     this.clearGroup(this.cityGroup);
     this.clearGroup(this.interiorDynamicGroup);

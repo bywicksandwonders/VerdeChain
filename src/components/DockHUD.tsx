@@ -11,11 +11,14 @@ import {
   Eye,
   FastForward,
   HeartPulse,
+  LayoutGrid,
   Map as MapIcon,
   Navigation,
   Package,
   Pause,
   Repeat,
+  RotateCcw,
+  RotateCw,
   Save,
   Scissors,
   Shield,
@@ -37,7 +40,15 @@ import {
 import { ActiveObjective, getDistrictTaskOverview } from '../state/objectives';
 import { CameraViewMode } from '../state/settingsManager';
 import { getClockInfo } from '../state/timeSystem';
-import { GameState, GrowTool, MapWaypoint, NearbyPrompt, StrainId } from '../types/game';
+import {
+  GameState,
+  GrowTool,
+  InteriorItemId,
+  InteriorQuarterTurn,
+  MapWaypoint,
+  NearbyPrompt,
+  StrainId,
+} from '../types/game';
 import { LofiRadioWidget } from './LofiRadioWidget';
 import { MobileJoystick } from './MobileJoystick';
 
@@ -82,6 +93,15 @@ interface DockHUDProps {
   onJump: () => void;
   mobileAimActive?: boolean;
   onToggleMobileAim?: () => void;
+  interiorLayoutMode?: boolean;
+  layoutItems?: Array<{ id: InteriorItemId; label: string }>;
+  selectedLayoutItem?: InteriorItemId | null;
+  selectedLayoutRot?: InteriorQuarterTurn;
+  onToggleLayoutMode?: () => void;
+  onSelectLayoutItem?: (itemId: InteriorItemId) => void;
+  onRotateLayoutItem?: () => void;
+  onNudgeLayoutItem?: (dx: number, dz: number) => void;
+  onResetLayout?: () => void;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -127,6 +147,15 @@ export const DockHUD: React.FC<DockHUDProps> = ({
   onJump,
   mobileAimActive = false,
   onToggleMobileAim,
+  interiorLayoutMode = false,
+  layoutItems = [],
+  selectedLayoutItem = null,
+  selectedLayoutRot = 0,
+  onToggleLayoutMode,
+  onSelectLayoutItem,
+  onRotateLayoutItem,
+  onNudgeLayoutItem,
+  onResetLayout,
 }) => {
   const [heatDetailOpen, setHeatDetailOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
@@ -790,14 +819,31 @@ export const DockHUD: React.FC<DockHUDProps> = ({
 
             {state.activeZone === 'interior' && (
               <div className="flex flex-col items-end gap-1 max-w-full">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  {onToggleLayoutMode && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onToggleLayoutMode();
+                      }}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        interiorLayoutMode
+                          ? 'border-emerald-400 bg-emerald-600 text-white shadow-lg'
+                          : 'border-slate-700 bg-[#10141c]/95 text-emerald-300'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                      <span>{interiorLayoutMode ? 'Done' : 'Layout'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.currentTarget.blur();
                       onCycleSeed();
                     }}
-                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[11px] font-medium text-slate-100 flex items-center gap-1.5 max-w-[170px]"
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-700 bg-[#10141c]/95 text-[11px] font-medium text-slate-100 flex items-center gap-1.5 max-w-[165px]"
                   >
                     <span
                       className="w-2.5 h-2.5 rounded-[2px] border border-white/25 shrink-0"
@@ -820,39 +866,107 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   </button>
                 </div>
 
-                {mobileToolsOpen && (
-                  <div className="p-1 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-xl flex flex-wrap justify-end gap-1 max-w-full">
-                    {(
-                      [
-                        { id: 'auto', label: 'Smart', icon: Wrench },
-                        { id: 'pot', label: `Pot ${state.inventory.emptyPots}`, icon: Package },
-                        { id: 'soil', label: `Soil ${state.inventory.soilBags}`, icon: Sprout },
-                        { id: 'seed', label: 'Seed', icon: Sprout },
-                        { id: 'water', label: 'Water', icon: Droplets },
-                        { id: 'harvest', label: 'Cut', icon: Scissors },
-                      ] as const
-                    ).map((t) => {
-                      const Icon = t.icon;
-                      return (
+                {interiorLayoutMode ? (
+                  <div className="p-1.5 rounded-xl border border-emerald-500/60 bg-[#0d1614]/95 shadow-2xl flex flex-col gap-1.5 max-w-full">
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {layoutItems.map((it) => (
                         <button
-                          key={t.id}
+                          key={it.id}
                           type="button"
                           onClick={(e) => {
                             e.currentTarget.blur();
-                            onSelectTool(t.id);
+                            onSelectLayoutItem?.(it.id);
                           }}
-                          className={`min-h-[32px] px-2 py-0.5 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap ${
-                            state.selectedTool === t.id
+                          className={`min-h-[30px] px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${
+                            selectedLayoutItem === it.id
                               ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-800/80 text-slate-300'
+                              : 'bg-slate-800 text-slate-300'
                           }`}
                         >
-                          <Icon className="w-3 h-3 shrink-0" />
-                          <span>{t.label}</span>
+                          {it.label}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-end gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onRotateLayoutItem?.();
+                        }}
+                        className="min-h-[32px] px-2 py-0.5 rounded bg-amber-600/90 text-white text-[10px] font-semibold flex items-center gap-1"
+                      >
+                        <RotateCw className="w-3 h-3" />
+                        <span>{selectedLayoutRot * 90}°</span>
+                      </button>
+                      {(
+                        [
+                          ['←', -1, 0],
+                          ['↑', 0, -1],
+                          ['↓', 0, 1],
+                          ['→', 1, 0],
+                        ] as const
+                      ).map(([arrow, dx, dz]) => (
+                        <button
+                          key={`mob-nudge-${arrow}`}
+                          type="button"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onNudgeLayoutItem?.(dx, dz);
+                          }}
+                          className="min-w-[30px] min-h-[32px] rounded bg-slate-800 text-slate-200 text-xs font-mono"
+                        >
+                          {arrow}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onResetLayout?.();
+                        }}
+                        className="min-h-[32px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
                   </div>
+                ) : (
+                  mobileToolsOpen && (
+                    <div className="p-1 rounded-xl border border-slate-800 bg-[#10141c]/95 shadow-xl flex flex-wrap justify-end gap-1 max-w-full">
+                      {(
+                        [
+                          { id: 'auto', label: 'Smart', icon: Wrench },
+                          { id: 'pot', label: `Pot ${state.inventory.emptyPots}`, icon: Package },
+                          { id: 'soil', label: `Soil ${state.inventory.soilBags}`, icon: Sprout },
+                          { id: 'seed', label: 'Seed', icon: Sprout },
+                          { id: 'water', label: 'Water', icon: Droplets },
+                          { id: 'harvest', label: 'Cut', icon: Scissors },
+                        ] as const
+                      ).map((t) => {
+                        const Icon = t.icon;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.currentTarget.blur();
+                              onSelectTool(t.id);
+                            }}
+                            className={`min-h-[32px] px-2 py-0.5 rounded-md text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap ${
+                              state.selectedTool === t.id
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-800/80 text-slate-300'
+                            }`}
+                          >
+                            <Icon className="w-3 h-3 shrink-0" />
+                            <span>{t.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
                 )}
               </div>
             )}
@@ -1067,6 +1181,25 @@ export const DockHUD: React.FC<DockHUDProps> = ({
             className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-20 flex flex-col items-end w-[336px] max-w-[calc(100vw-1.5rem)]"
           >
             <div className="flex items-end gap-1.5 flex-wrap justify-end w-full">
+              {state.activeZone === 'interior' && onToggleLayoutMode && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleLayoutMode();
+                  }}
+                  className={`px-2.5 py-1 border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    interiorLayoutMode
+                      ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'border-slate-700 bg-[#10141c]/95 hover:bg-[#18202c] text-emerald-300'
+                  } ${hudCollapsed ? 'rounded-md shadow-lg' : 'rounded-t-md border-b-0'}`}
+                  title="Customize Grow Room Floorplan (L)"
+                >
+                  <LayoutGrid className="w-3 h-3 shrink-0" />
+                  <span>{interiorLayoutMode ? 'Done Layout (L)' : 'Layout (L)'}</span>
+                </button>
+              )}
+
               {state.activeZone === 'interior' && (
                 <button
                   type="button"
@@ -1122,7 +1255,90 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   transition={{ duration: 0.17, ease: PS1_EASE }}
                   className="w-full p-2 rounded-xl rounded-tr-none border border-slate-800 bg-[#10141c]/95 shadow-2xl flex flex-col gap-1.5 overflow-hidden"
                 >
-                  {state.activeZone === 'interior' && (
+                  {state.activeZone === 'interior' && interiorLayoutMode && (
+                    <div className="p-2 rounded-lg border border-emerald-500/40 bg-[#0d1915] space-y-1.5 w-full">
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="text-emerald-300 font-semibold uppercase tracking-wider flex items-center gap-1">
+                          <LayoutGrid className="w-3 h-3" />
+                          Room Layout Mode
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onResetLayout?.();
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>Reset</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {layoutItems.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.currentTarget.blur();
+                              onSelectLayoutItem?.(item.id);
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                              selectedLayoutItem === item.id
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            onRotateLayoutItem?.();
+                          }}
+                          className="px-2 py-1 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[10px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                          title="Rotate Selected Station 90° (R)"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          <span>Rotate 90° [R] ({selectedLayoutRot * 90}°)</span>
+                        </button>
+                        <div className="flex items-center gap-0.5">
+                          {(
+                            [
+                              ['←', -1, 0],
+                              ['↑', 0, -1],
+                              ['↓', 0, 1],
+                              ['→', 1, 0],
+                            ] as const
+                          ).map(([arrow, dx, dz]) => (
+                            <button
+                              key={`desk-nudge-${arrow}`}
+                              type="button"
+                              onClick={(e) => {
+                                e.currentTarget.blur();
+                                onNudgeLayoutItem?.(dx, dz);
+                              }}
+                              className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-mono"
+                              title="Nudge 0.5m"
+                            >
+                              {arrow}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Click a station or floor tile to snap-move (0.5m). Right-drag to look.
+                      </div>
+                    </div>
+                  )}
+
+                  {state.activeZone === 'interior' && !interiorLayoutMode && (
                     <div className="grid grid-cols-3 gap-1 pb-1.5 border-b border-slate-800/80 w-full">
                       {(
                         [

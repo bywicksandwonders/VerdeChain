@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { KokoroTTS } from 'kokoro-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,7 +12,10 @@ const __dirname = path.dirname(__filename);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = IS_PROD ? Number(process.env.PORT || 3000) : 3000;
 
-// Dedicated module-scope TTS client using v1beta (required for speechMetadata & speechConfig)
+const KOKORO_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+const KOKORO_MALE_VOICE = 'am_michael' as const;
+
+// Dedicated module-scope TTS fallback client using v1beta (required for speechMetadata & speechConfig)
 const ttsAi = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
@@ -27,151 +31,55 @@ const ttsAi = process.env.GEMINI_API_KEY
 interface CachedIntroAudio {
   audioBase64: string;
   mimeType: string;
-  provider: 'finevoice' | 'gemini';
+  provider: 'kokoro' | 'gemini';
   voice: string;
 }
 
 const audioCache = new Map<string, CachedIntroAudio>();
-let cachedRhythmKadeId: string | null = process.env.FINEVOICE_VOICE_ID || null;
+let kokoroLoadPromise: Promise<KokoroTTS> | null = null;
 
-async function resolveFineVoiceRhythmKadeId(apiKey: string): Promise<string> {
-  if (cachedRhythmKadeId) return cachedRhythmKadeId;
-  try {
-    const res = await fetch('https://apis.finevoice.ai/v1/voices', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: 'application/json',
-      },
+async function getKokoroTTS(): Promise<KokoroTTS> {
+  if (!kokoroLoadPromise) {
+    kokoroLoadPromise = KokoroTTS.from_pretrained(KOKORO_MODEL_ID, {
+      dtype: 'q8',
+      device: 'cpu',
+    }).catch((err) => {
+      kokoroLoadPromise = null;
+      throw err;
     });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        data?: Array<{ voiceId?: string; id?: string; name?: string; title?: string }>;
-        voices?: Array<{ voiceId?: string; id?: string; name?: string; title?: string }>;
-      };
-      const list = data.voices || data.data || [];
-      const match = list.find((v) => {
-        const label = `${v.name || ''} ${v.title || ''}`.toLowerCase();
-        return label.includes('rhythm kade') || label.includes('rhythm_kade');
-      });
-      if (match?.voiceId || match?.id) {
-        cachedRhythmKadeId = (match.voiceId || match.id)!;
-        return cachedRhythmKadeId;
-      }
-    }
-  } catch {
-    // Fallback to slug name if voice directory endpoint differs
   }
-  return 'Rhythm Kade';
+  return kokoroLoadPromise;
 }
 
-async function synthesizeWithFineVoice(text: string): Promise<CachedIntroAudio | null> {
-  const apiKey = process.env.FINEVOICE_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  const voiceId = await resolveFineVoiceRhythmKadeId(apiKey);
-  const endpoints: Array<{
-    url: string;
-    headers: Record<string, string>;
-    body: Record<string, unknown>;
-  }> = [
-    {
-      url: 'https://apis.finevoice.ai/v1/text-to-speech',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: {
-        text,
-        voiceId,
-        voice: 'Rhythm Kade',
-        model: 'finevoice-v1',
-        format: 'mp3',
-      },
-    },
-    {
-      url: 'https://converter.fineshare.com/api/v1/text-to-speech',
-      headers: {
-        'x-api-key': apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: {
-        text,
-        voiceId,
-        voiceName: 'Rhythm Kade',
-        format: 'mp3',
-      },
-    },
-  ];
-
-  for (const ep of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 14000);
-      const res = await fetch(ep.url, {
-        method: 'POST',
-        headers: ep.headers,
-        body: JSON.stringify(ep.body),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-
-      if (!res.ok) continue;
-
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('audio/')) {
-        const arrBuf = await res.arrayBuffer();
-        if (arrBuf.byteLength > 256) {
-          return {
-            audioBase64: Buffer.from(arrBuf).toString('base64'),
-            mimeType: contentType.split(';')[0] || 'audio/mpeg',
-            provider: 'finevoice',
-            voice: 'Rhythm Kade (FineVoice.ai)',
-          };
-        }
-      } else {
-        const payload = (await res.json()) as {
-          audio?: string;
-          audioBase64?: string;
-          audioUrl?: string;
-          data?: { audioUrl?: string; audio?: string };
-        };
-        const inlineB64 = payload.audioBase64 || payload.audio || payload.data?.audio;
-        if (inlineB64) {
-          return {
-            audioBase64: inlineB64.replace(/^data:audio\/[^;]+;base64,/, ''),
-            mimeType: 'audio/mpeg',
-            provider: 'finevoice',
-            voice: 'Rhythm Kade (FineVoice.ai)',
-          };
-        }
-        const remoteUrl = payload.audioUrl || payload.data?.audioUrl;
-        if (remoteUrl) {
-          const audioRes = await fetch(remoteUrl);
-          if (audioRes.ok) {
-            const arrBuf = await audioRes.arrayBuffer();
-            if (arrBuf.byteLength > 256) {
-              return {
-                audioBase64: Buffer.from(arrBuf).toString('base64'),
-                mimeType: audioRes.headers.get('content-type')?.split(';')[0] || 'audio/mpeg',
-                provider: 'finevoice',
-                voice: 'Rhythm Kade (FineVoice.ai)',
-              };
-            }
-          }
-        }
-      }
-    } catch {
-      // Try next FineVoice endpoint or fall back to Gemini TTS
+async function synthesizeWithKokoro(text: string): Promise<CachedIntroAudio | null> {
+  try {
+    const tts = await getKokoroTTS();
+    const rawAudio = await tts.generate(text, {
+      voice: KOKORO_MALE_VOICE,
+      speed: 0.96,
+    });
+    const wavArrayBuffer = rawAudio.toWav();
+    if (!wavArrayBuffer || wavArrayBuffer.byteLength <= 256) {
+      return null;
     }
+    return {
+      audioBase64: Buffer.from(wavArrayBuffer).toString('base64'),
+      mimeType: 'audio/wav',
+      provider: 'kokoro',
+      voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
+    };
+  } catch (err) {
+    console.warn(
+      'Kokoro-82M ONNX narration failed, attempting Gemini TTS fallback:',
+      err instanceof Error ? err.message : err
+    );
+    return null;
   }
-
-  return null;
 }
 
 async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> {
   if (!ttsAi) {
-    throw new Error('No GEMINI_API_KEY configured for Gemini TTS fallback.');
+    throw new Error('Kokoro-82M model unavailable and no GEMINI_API_KEY configured for fallback.');
   }
 
   const response = await ttsAi.models.generateContent({
@@ -224,7 +132,7 @@ async function createApp() {
       return;
     }
 
-    const cacheKey = `${process.env.FINEVOICE_API_KEY ? 'fv' : 'gem'}:${rawText}`;
+    const cacheKey = `intro:${rawText}`;
     const cached = audioCache.get(cacheKey);
     if (cached) {
       res.json(cached);
@@ -232,10 +140,10 @@ async function createApp() {
     }
 
     try {
-      const fvAudio = await synthesizeWithFineVoice(rawText);
-      if (fvAudio) {
-        audioCache.set(cacheKey, fvAudio);
-        res.json(fvAudio);
+      const kokoroAudio = await synthesizeWithKokoro(rawText);
+      if (kokoroAudio) {
+        audioCache.set(cacheKey, kokoroAudio);
+        res.json(kokoroAudio);
         return;
       }
 

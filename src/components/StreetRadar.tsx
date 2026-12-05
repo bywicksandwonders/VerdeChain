@@ -21,6 +21,7 @@ import {
 import { getVenueById } from '../data/venues';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, MapWaypoint, RadarSnapshot } from '../types/game';
+import { ArmsCrosshairGlyph } from './ArmsMarkerIcon';
 import { PotLeafGlyph } from './PotLeafIcon';
 
 interface StreetRadarProps {
@@ -236,18 +237,12 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Hidden Back-Alley Arms Container */}
-            <g
-              transform={`translate(${toX(ARMS_DEALER_SPOT.interactX)}, ${toY(
-                ARMS_DEALER_SPOT.interactZ
-              )})`}
-            >
-              <circle r={4} fill="#431407" stroke="#fb923c" strokeWidth={0.8} />
-              <path
-                d="M -2.2 -1.0 L 2.3 -1.0 L 2.3 -0.1 L 0.65 -0.1 L 0.3 1.6 L -0.8 1.6 L -0.5 0.1 L -2.2 0.1 Z"
-                fill="#fed7aa"
-              />
-            </g>
+            {/* Hidden Back-Alley Arms Container (Crimson-Amber Crosshair Reticle) */}
+            <ArmsCrosshairGlyph
+              x={toX(ARMS_DEALER_SPOT.interactX)}
+              y={toY(ARMS_DEALER_SPOT.interactZ)}
+              scale={0.48}
+            />
 
             {/* Direct-Sale Street Buyers */}
             {DISTRIBUTOR_SPOTS.map((spot) => {

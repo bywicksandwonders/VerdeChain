@@ -22,7 +22,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import { FACILITY_PORTALS } from './data/cityMap';
 import { getGrowPropertyDef, STRAINS } from './data/catalog';
-import { STORY_FLYOVER_SCRIPT } from './data/story';
+import { STORY_FLYOVER_DURATION_SEC, STORY_FLYOVER_SCRIPT } from './data/story';
 import { getVenueById } from './data/venues';
 import {
   deleteCloudSlot,
@@ -65,6 +65,7 @@ import {
   recordHitmanAmbush,
   recordTransaction,
   rentFacilityTier,
+  resetActiveSiteInteriorLayout,
   rewardHitmanDefeat,
   sellProductDirect,
   switchActiveSite,
@@ -75,6 +76,7 @@ import {
   triggerRaidIfNeeded,
   trimAllBatchesInActiveSite,
   trimBatchInActiveSite,
+  updateActiveSiteInteriorLayout,
   upgradeBuildingExterior,
   upgradeCityBusiness,
 } from './state/gameReducer';
@@ -105,6 +107,9 @@ import {
   GameState,
   GrowPropertyId,
   GrowTool,
+  InteriorItemId,
+  InteriorItemPlacement,
+  InteriorQuarterTurn,
   MapWaypoint,
   NearbyPrompt,
   PhoneAppId,
@@ -117,7 +122,7 @@ import {
 export default function App() {
   const [screen, setScreen] = useState<'title' | 'intro' | 'playing'>('title');
   const [introElapsedSec, setIntroElapsedSec] = useState(0);
-  const [introTotalSec, setIntroTotalSec] = useState(14.5);
+  const [introTotalSec, setIntroTotalSec] = useState(STORY_FLYOVER_DURATION_SEC);
   const [introVoiceReady, setIntroVoiceReady] = useState(false);
   const introAudioRef = useRef<HTMLAudioElement | null>(null);
   const introAudioUrlRef = useRef<string | null>(null);
@@ -141,6 +146,10 @@ export default function App() {
   const [bagOpen, setBagOpen] = useState(false);
   const [armsDealerOpen, setArmsDealerOpen] = useState(false);
   const [mobileAimActive, setMobileAimActive] = useState(false);
+  const [interiorLayoutMode, setInteriorLayoutMode] = useState(false);
+  const [layoutItems, setLayoutItems] = useState<Array<{ id: InteriorItemId; label: string }>>([]);
+  const [selectedLayoutItem, setSelectedLayoutItem] = useState<InteriorItemId | null>('growZone');
+  const [selectedLayoutRot, setSelectedLayoutRot] = useState<InteriorQuarterTurn>(0);
   const [bribeCopTargetId, setBribeCopTargetId] = useState<string | null>(null);
   const [buildingModalTarget, setBuildingModalTarget] = useState<BuildingModalTarget | null>(null);
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
@@ -644,6 +653,16 @@ export default function App() {
           };
         });
       },
+      onInteriorLayoutChange: (itemId: InteriorItemId, placement: InteriorItemPlacement) => {
+        setGameState((prev) => updateActiveSiteInteriorLayout(prev, itemId, placement));
+      },
+      onLayoutSelectionChange: (itemId, _canPlace, rot) => {
+        setSelectedLayoutItem(itemId);
+        setSelectedLayoutRot(rot);
+      },
+      onLayoutItemsChange: (items) => {
+        setLayoutItems(items);
+      },
     });
 
     const canvas = mount.querySelector('canvas');
@@ -744,6 +763,18 @@ export default function App() {
       engineRef.current?.setMobileAim(false);
     }
   }, [screen, overlayBlocksMovement]);
+
+  useEffect(() => {
+    const active =
+      screen === 'playing' &&
+      !overlayBlocksMovement &&
+      gameState.activeZone === 'interior' &&
+      interiorLayoutMode;
+    if (gameState.activeZone !== 'interior' && interiorLayoutMode) {
+      setInteriorLayoutMode(false);
+    }
+    engineRef.current?.setInteriorLayoutMode(active);
+  }, [screen, overlayBlocksMovement, gameState.activeZone, interiorLayoutMode]);
 
   useEffect(() => {
     if (!gameState.equippedWeaponId && mobileAimActive) {
@@ -853,6 +884,16 @@ export default function App() {
         setHudCollapsed((c) => !c);
       } else if (e.key === 'v' || e.key === 'V') {
         handleToggleCameraMode();
+      } else if ((e.key === 'l' || e.key === 'L') && stateRef.current.activeZone === 'interior') {
+        ps1Audio.playClick();
+        setHudCollapsed(false);
+        setInteriorLayoutMode((m) => !m);
+      } else if (
+        (e.key === 'r' || e.key === 'R') &&
+        stateRef.current.activeZone === 'interior' &&
+        interiorLayoutMode
+      ) {
+        engineRef.current?.rotateSelectedInteriorItem();
       } else if (e.key === 'q' || e.key === 'Q') {
         const { state: next } = cycleEquippedWeapon(stateRef.current, 1);
         if (next.equippedWeaponId !== stateRef.current.equippedWeaponId) {
@@ -897,6 +938,7 @@ export default function App() {
     buildingModalTarget,
     gameState.raid.active,
     gameState.isArrested,
+    interiorLayoutMode,
     handleToggleCameraMode,
     showToast,
   ]);
@@ -1574,7 +1616,7 @@ export default function App() {
       let nextElapsed = (performance.now() - startedAt) / 1000;
       if (audio && !audio.paused && audio.duration && Number.isFinite(audio.duration)) {
         nextElapsed = audio.currentTime;
-        if (audio.duration > 14.5) {
+        if (audio.duration > STORY_FLYOVER_DURATION_SEC) {
           setIntroTotalSec(audio.duration);
         }
       } else {
@@ -1610,7 +1652,7 @@ export default function App() {
     stateRef.current = fresh;
     setGameState(fresh);
     setIntroElapsedSec(0);
-    setIntroTotalSec(14.5);
+    setIntroTotalSec(STORY_FLYOVER_DURATION_SEC);
     setPauseOpen(false);
     setPhoneOpen(false);
     setPcOpen(false);
@@ -1625,10 +1667,11 @@ export default function App() {
     engineRef.current?.setTitleOrbit(false);
     engineRef.current?.updatePlayerAppearance(fresh.appearance, fresh.equippedWeaponId);
     engineRef.current?.clearHitmen();
+    engineRef.current?.setIntroFlyoverDuration(STORY_FLYOVER_DURATION_SEC);
     engineRef.current?.setIntroFlyover(true);
     setScreen('intro');
 
-    // Request FineVoice.ai ("Rhythm Kade") with Gemini TTS fallback
+    // Request Kokoro-82M ONNX male narrator with Gemini TTS fallback
     const controller = new AbortController();
     introAbortRef.current = controller;
     const audio = new Audio();
@@ -1650,13 +1693,15 @@ export default function App() {
         for (let i = 0; i < binStr.length; i++) {
           bytes[i] = binStr.charCodeAt(i);
         }
-        const blob = new Blob([bytes], { type: data.mimeType || 'audio/mpeg' });
+        const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
         const url = URL.createObjectURL(blob);
         introAudioUrlRef.current = url;
         audio.src = url;
         audio.onloadedmetadata = () => {
           if (audio.duration && Number.isFinite(audio.duration)) {
-            setIntroTotalSec(Math.max(14.5, audio.duration));
+            const syncedTotal = Math.max(STORY_FLYOVER_DURATION_SEC, audio.duration);
+            setIntroTotalSec(syncedTotal);
+            engineRef.current?.setIntroFlyoverDuration(syncedTotal);
           }
         };
         audio.onended = () => {
@@ -1816,6 +1861,30 @@ export default function App() {
               onToggleMobileAim={() => {
                 ps1Audio.playClick();
                 setMobileAimActive((a) => !a);
+              }}
+              interiorLayoutMode={interiorLayoutMode}
+              layoutItems={layoutItems}
+              selectedLayoutItem={selectedLayoutItem}
+              selectedLayoutRot={selectedLayoutRot}
+              onToggleLayoutMode={() => {
+                ps1Audio.playClick();
+                setHudCollapsed(false);
+                setInteriorLayoutMode((m) => !m);
+              }}
+              onSelectLayoutItem={(itemId) => {
+                ps1Audio.playClick();
+                engineRef.current?.selectInteriorLayoutItem(itemId);
+              }}
+              onRotateLayoutItem={() => {
+                engineRef.current?.rotateSelectedInteriorItem();
+              }}
+              onNudgeLayoutItem={(dx, dz) => {
+                engineRef.current?.nudgeSelectedInteriorItem(dx, dz);
+              }}
+              onResetLayout={() => {
+                ps1Audio.playClick();
+                setGameState((prev) => resetActiveSiteInteriorLayout(prev));
+                showToast('Reset room layout to default floorplan.');
               }}
               isMobileMode={isMobileMode}
             />

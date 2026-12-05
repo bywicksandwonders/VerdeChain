@@ -31,24 +31,44 @@ export interface IntroSubtitleBeat {
   location: string;
 }
 
+export const STORY_FLYOVER_DURATION_SEC = 32.5;
+
 export const STORY_FLYOVER_BEATS: IntroSubtitleBeat[] = [
   {
     startSec: 0,
-    endSec: 4.5,
-    location: 'Oak Boulevard West',
-    line: 'Ten years gone, and they let six blocks of this town rot behind plywood and For Sale signs.',
+    endSec: 5.5,
+    location: 'Westside · Maple & Oak Park',
+    line: 'Ten years away, and your old brick block still carries the scars—boarded rowhouses, a dry park fountain, and a neighborhood running on fumes.',
   },
   {
-    startSec: 4.5,
-    endSec: 9.2,
-    location: 'Foundry Row & Civic Square',
-    line: 'The Hollow Veil taxes every dark corner—betting nobody has the coin or the nerve to turn the lights back on.',
+    startSec: 5.5,
+    endSec: 11.0,
+    location: 'Old Foundry Row · Arms Alley',
+    line: 'Up along Foundry Row, brick mills sit behind chain-link while The Hollow Veil bleeds every dark corner with street tax and masked collectors.',
   },
   {
-    startSec: 9.2,
-    endSec: 14.5,
-    location: '208 Maple Street',
-    line: 'Two starter pots inside your old house, a cold wallet, and a city waiting to be bought back block by block.',
+    startSec: 11.0,
+    endSec: 16.5,
+    location: 'Civic Square & Midtown',
+    line: 'Civic Square went quiet years ago—yet corner allies like Tasha at the bodega and Dr. Okafor still hold out, waiting for someone to push back.',
+  },
+  {
+    startSec: 16.5,
+    endSec: 22.0,
+    location: 'Harbor Freight & Metro Precinct',
+    line: 'Past the freight docks and the Metro Precinct, patrol captains turn a blind eye for the right retainer—while heavy hardware moves behind Foundry steel.',
+  },
+  {
+    startSec: 22.0,
+    endSec: 27.5,
+    location: 'Eastside Commons & Mercy Clinic',
+    line: 'From Mercy Clinic to the old Carnegie Library, every shopfront you reopen and civic lot you fund steals turf straight out from under the cult.',
+  },
+  {
+    startSec: 27.5,
+    endSec: 32.5,
+    location: '208 Maple Rowhouse',
+    line: 'Two starter pots wait inside your childhood house alongside a cold Litecoin wallet and a compact nine. Reclaim these six blocks—one light at a time.',
   },
 ];
 

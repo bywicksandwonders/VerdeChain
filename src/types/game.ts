@@ -138,6 +138,25 @@ export interface GrowPropertyDef {
   description: string;
 }
 
+export type InteriorItemId =
+  | 'growZone'
+  | 'bench'
+  | 'desk'
+  | 'reservoir'
+  | 'co2'
+  | 'climateFan'
+  | 'hygro';
+
+export type InteriorQuarterTurn = 0 | 1 | 2 | 3;
+
+export interface InteriorItemPlacement {
+  x: number;
+  z: number;
+  rot: InteriorQuarterTurn;
+}
+
+export type InteriorLayoutMap = Partial<Record<InteriorItemId, InteriorItemPlacement>>;
+
 export interface FacilitySiteState {
   siteId: GrowPropertyId;
   tierId: FacilityTierId;
@@ -147,6 +166,7 @@ export interface FacilitySiteState {
   processingBatches: ProcessingBatch[];
   employees: HiredEmployee[];
   interiorPos: { x: number; z: number };
+  interiorLayout?: InteriorLayoutMap;
 }
 
 export interface Inventory {

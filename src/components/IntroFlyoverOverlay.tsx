@@ -1,6 +1,6 @@
 import React from 'react';
 import { FastForward, MapPin, Volume2, VolumeX } from 'lucide-react';
-import { STORY_FLYOVER_BEATS } from '../data/story';
+import { STORY_FLYOVER_BEATS, STORY_FLYOVER_DURATION_SEC } from '../data/story';
 
 interface IntroFlyoverOverlayProps {
   elapsedSec: number;
@@ -21,10 +21,18 @@ export const IntroFlyoverOverlay: React.FC<IntroFlyoverOverlayProps> = ({
 }) => {
   const safeTotal = Math.max(1, totalSec);
   const pct = Math.min(100, Math.max(0, (elapsedSec / safeTotal) * 100));
+  const scaledSec = (pct / 100) * STORY_FLYOVER_DURATION_SEC;
 
+  const beatIndex = Math.max(
+    0,
+    STORY_FLYOVER_BEATS.findIndex((b) => scaledSec >= b.startSec && scaledSec < b.endSec)
+  );
   const currentBeat =
-    STORY_FLYOVER_BEATS.find((b) => elapsedSec >= b.startSec && elapsedSec < b.endSec) ||
-    STORY_FLYOVER_BEATS[STORY_FLYOVER_BEATS.length - 1];
+    scaledSec >= STORY_FLYOVER_DURATION_SEC
+      ? STORY_FLYOVER_BEATS[STORY_FLYOVER_BEATS.length - 1]
+      : STORY_FLYOVER_BEATS[beatIndex] || STORY_FLYOVER_BEATS[0];
+  const displayBeatNum =
+    scaledSec >= STORY_FLYOVER_DURATION_SEC ? STORY_FLYOVER_BEATS.length : beatIndex + 1;
 
   const formatSec = (s: number) => {
     const clamped = Math.max(0, Math.floor(s));
@@ -76,7 +84,7 @@ export const IntroFlyoverOverlay: React.FC<IntroFlyoverOverlayProps> = ({
       <div className="bg-gradient-to-t from-[#0b0e14] via-[#0b0e14]/90 to-transparent px-4 sm:px-8 pt-10 pb-5 sm:pb-8 flex flex-col items-center pointer-events-auto">
         <div className="w-full max-w-3xl rounded-xl border border-slate-800 bg-[#10141c]/95 px-4 sm:px-6 py-3.5 sm:py-4 shadow-2xl space-y-2.5">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-wider text-amber-300">
-            <span>Oak &amp; 4th District · Homecoming</span>
+            <span>Oak &amp; 4th District · Part {displayBeatNum}/{STORY_FLYOVER_BEATS.length}</span>
             <span className="text-slate-400 tabular-nums sm:hidden">
               {formatSec(elapsedSec)} / {formatSec(safeTotal)}
             </span>

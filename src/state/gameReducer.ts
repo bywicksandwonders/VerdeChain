@@ -63,6 +63,10 @@ import {
   GrowPropertyId,
   GrowSlot,
   GrowTool,
+  InteriorItemId,
+  InteriorItemPlacement,
+  InteriorLayoutMap,
+  InteriorQuarterTurn,
   LifetimeStats,
   OwnedBusinessState,
   PlantStage,
@@ -308,6 +312,44 @@ export function resolvePropertyId(id: string | null | undefined): GrowPropertyId
   return 'prop_childhood_home';
 }
 
+const VALID_INTERIOR_ITEM_IDS = new Set<InteriorItemId>([
+  'growZone',
+  'bench',
+  'desk',
+  'reservoir',
+  'co2',
+  'climateFan',
+  'hygro',
+]);
+
+export function sanitizeInteriorLayout(raw?: unknown): InteriorLayoutMap {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: InteriorLayoutMap = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!VALID_INTERIOR_ITEM_IDS.has(key as InteriorItemId) || !val || typeof val !== 'object') {
+      continue;
+    }
+    const candidate = val as Partial<InteriorItemPlacement>;
+    if (
+      typeof candidate.x !== 'number' ||
+      !Number.isFinite(candidate.x) ||
+      typeof candidate.z !== 'number' ||
+      !Number.isFinite(candidate.z)
+    ) {
+      continue;
+    }
+    const rotNum = typeof candidate.rot === 'number' && Number.isFinite(candidate.rot)
+      ? (((Math.round(candidate.rot) % 4) + 4) % 4)
+      : 0;
+    out[key as InteriorItemId] = {
+      x: Math.max(-18, Math.min(18, Math.round(candidate.x * 2) / 2)),
+      z: Math.max(-18, Math.min(18, Math.round(candidate.z * 2) / 2)),
+      rot: rotNum as InteriorQuarterTurn,
+    };
+  }
+  return out;
+}
+
 export function createSiteState(
   siteId: GrowPropertyId | FacilityTierId,
   unlocked: boolean,
@@ -325,6 +367,7 @@ export function createSiteState(
     processingBatches: [],
     employees: [],
     interiorPos: { x: 0, z: spawnZ },
+    interiorLayout: {},
   };
 }
 
@@ -589,6 +632,7 @@ export function hydrateGameState(raw: GameState): GameState {
         processingBatches: existing.processingBatches || [],
         employees: existing.employees || [],
         interiorPos: existing.interiorPos || fallback.interiorPos,
+        interiorLayout: sanitizeInteriorLayout(existing.interiorLayout),
       };
     }
   } else {
@@ -605,6 +649,7 @@ export function hydrateGameState(raw: GameState): GameState {
       processingBatches: raw.processingBatches || [],
       employees: raw.employees || [],
       interiorPos: raw.interiorPos || baseSites[legacyPropId].interiorPos,
+      interiorLayout: {},
     };
   }
 
@@ -4195,6 +4240,39 @@ export function dismissClinicNotice(state: GameState): GameState {
       pendingClinicNotice: null,
     },
   };
+}
+
+export function updateActiveSiteInteriorLayout(
+  state: GameState,
+  itemId: InteriorItemId,
+  placement: InteriorItemPlacement
+): GameState {
+  if (!state.activeSiteId || !VALID_INTERIOR_ITEM_IDS.has(itemId)) return state;
+  const curSite = state.sites?.[state.activeSiteId];
+  if (!curSite) return state;
+  const rotNorm = (((Math.round(placement.rot) % 4) + 4) % 4) as InteriorQuarterTurn;
+  const nextPlacement: InteriorItemPlacement = {
+    x: Math.round(placement.x * 2) / 2,
+    z: Math.round(placement.z * 2) / 2,
+    rot: rotNorm,
+  };
+  return updateSiteAndSync(state, state.activeSiteId, (site) => ({
+    ...site,
+    interiorLayout: {
+      ...(site.interiorLayout || {}),
+      [itemId]: nextPlacement,
+    },
+  }));
+}
+
+export function resetActiveSiteInteriorLayout(state: GameState): GameState {
+  if (!state.activeSiteId) return state;
+  const curSite = state.sites?.[state.activeSiteId];
+  if (!curSite) return state;
+  return updateSiteAndSync(state, state.activeSiteId, (site) => ({
+    ...site,
+    interiorLayout: {},
+  }));
 }
 
 

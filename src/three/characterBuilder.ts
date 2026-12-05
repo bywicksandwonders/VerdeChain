@@ -645,19 +645,28 @@ export function buildCharacterRig(
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 1.24, 0);
 
+  // Tapered upper skull prevents boxy head corners from poking through hats, afros, or sculpted hair
   const cranium = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.27, 0.28, 0.27)),
+    trackGeo(new THREE.BoxGeometry(0.262, 0.232, 0.264)),
     skinMat
   );
+  cranium.position.set(0, -0.024, 0);
   cranium.castShadow = true;
-  headGroup.add(cranium);
+
+  const upperCranium = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.222, 0.048, 0.224)),
+    skinMat
+  );
+  upperCranium.position.set(0, 0.114, -0.002);
+  upperCranium.castShadow = true;
+  headGroup.add(cranium, upperCranium);
 
   // Ears
-  const earGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.085, 0.06));
+  const earGeo = trackGeo(new THREE.BoxGeometry(0.038, 0.082, 0.058));
   const earL = new THREE.Mesh(earGeo, skinShadeMat);
-  earL.position.set(-0.145, 0, -0.01);
+  earL.position.set(-0.14, 0, -0.01);
   const earR = new THREE.Mesh(earGeo, skinShadeMat);
-  earR.position.set(0.145, 0, -0.01);
+  earR.position.set(0.14, 0, -0.01);
   headGroup.add(earL, earR);
 
   // Nose bridge (protrudes cleanly below glasses bridge)
@@ -665,7 +674,7 @@ export function buildCharacterRig(
     trackGeo(new THREE.BoxGeometry(0.042, 0.052, 0.026)),
     skinShadeMat
   );
-  nose.position.set(0, -0.022, 0.144);
+  nose.position.set(0, -0.022, 0.141);
   headGroup.add(nose);
 
   // Mouth
@@ -681,7 +690,7 @@ export function buildCharacterRig(
     trackGeo(new THREE.BoxGeometry(isFemale ? 0.084 : 0.095, isFemale ? 0.024 : 0.02, 0.016)),
     mouthMat
   );
-  mouth.position.set(0, -0.082, 0.136);
+  mouth.position.set(0, -0.082, 0.134);
   headGroup.add(mouth);
 
   // Eyes & Brows (face points +Z)
@@ -690,7 +699,7 @@ export function buildCharacterRig(
   );
   if (appearance.eyeStyle === 'cyber') {
     const visor = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.23, 0.055, 0.035)),
+      trackGeo(new THREE.BoxGeometry(0.226, 0.055, 0.035)),
       trackMat(
         new THREE.MeshStandardMaterial({
           color: '#0ea5e9',
@@ -701,7 +710,7 @@ export function buildCharacterRig(
         })
       )
     );
-    visor.position.set(0, 0.03, 0.14);
+    visor.position.set(0, 0.03, 0.137);
     headGroup.add(visor);
   } else {
     const scleraMat = trackMat(
@@ -720,13 +729,13 @@ export function buildCharacterRig(
     const lashGeo = isFemale ? trackGeo(new THREE.BoxGeometry(0.022, 0.012, 0.016)) : null;
 
     for (const side of [-1, 1]) {
-      const ex = side * 0.062;
+      const ex = side * 0.061;
       const sclera = new THREE.Mesh(scleraGeo, scleraMat);
-      sclera.position.set(ex, 0.03, 0.135);
+      sclera.position.set(ex, 0.03, 0.132);
       const pupil = new THREE.Mesh(pupilGeo, pupilMat);
-      pupil.position.set(ex, 0.03, 0.137);
+      pupil.position.set(ex, 0.03, 0.134);
       const brow = new THREE.Mesh(browGeo, browMat);
-      brow.position.set(ex, appearance.eyeStyle === 'wide' ? 0.072 : 0.064, 0.138);
+      brow.position.set(ex, appearance.eyeStyle === 'wide' ? 0.072 : 0.064, 0.135);
       if (appearance.eyeStyle === 'focused') {
         brow.rotation.z = side * 0.16;
       } else if (appearance.eyeStyle === 'chill') {
@@ -735,7 +744,7 @@ export function buildCharacterRig(
       headGroup.add(sclera, pupil, brow);
       if (lashGeo) {
         const lash = new THREE.Mesh(lashGeo, pupilMat);
-        lash.position.set(side * 0.092, 0.046, 0.137);
+        lash.position.set(side * 0.091, 0.046, 0.134);
         lash.rotation.z = side * 0.28;
         headGroup.add(lash);
       }
@@ -753,7 +762,7 @@ export function buildCharacterRig(
     );
     if (appearance.facialHair === 'stubble') {
       const jawStubble = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.274, 0.085, 0.255)),
+        trackGeo(new THREE.BoxGeometry(0.268, 0.085, 0.252)),
         beardMat
       );
       jawStubble.position.set(0, -0.095, 0.012);
@@ -763,16 +772,16 @@ export function buildCharacterRig(
         trackGeo(new THREE.BoxGeometry(0.11, 0.022, 0.024)),
         beardMat
       );
-      stache.position.set(0, -0.056, 0.138);
+      stache.position.set(0, -0.056, 0.135);
       const chin = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(0.105, 0.075, 0.045)),
         beardMat
       );
-      chin.position.set(0, -0.11, 0.128);
+      chin.position.set(0, -0.11, 0.125);
       headGroup.add(stache, chin);
     } else if (appearance.facialHair === 'full_beard') {
       const beardBase = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.285, 0.115, 0.265)),
+        trackGeo(new THREE.BoxGeometry(0.278, 0.115, 0.26)),
         beardMat
       );
       beardBase.position.set(0, -0.095, 0.016);
@@ -780,7 +789,7 @@ export function buildCharacterRig(
         trackGeo(new THREE.BoxGeometry(0.14, 0.028, 0.032)),
         beardMat
       );
-      stache.position.set(0, -0.054, 0.14);
+      stache.position.set(0, -0.054, 0.137);
       headGroup.add(beardBase, stache);
     }
   }
@@ -821,13 +830,13 @@ export function buildCharacterRig(
       trackGeo(new THREE.BoxGeometry(0.05, 0.014, 0.018)),
       frameMat
     );
-    bridge.position.set(0, 0.036, 0.156);
+    bridge.position.set(0, 0.036, 0.153);
     headGroup.add(bridge);
 
-    const templeGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.014, 0.18));
+    const templeGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.014, 0.175));
     for (const side of [-1, 1]) {
       const temple = new THREE.Mesh(templeGeo, frameMat);
-      temple.position.set(side * 0.142, 0.034, 0.065);
+      temple.position.set(side * 0.138, 0.034, 0.064);
       headGroup.add(temple);
 
       if (appearance.glasses === 'round') {
@@ -835,12 +844,12 @@ export function buildCharacterRig(
           trackGeo(new THREE.TorusGeometry(0.042, 0.007, 5, 10)),
           frameMat
         );
-        rim.position.set(side * 0.064, 0.03, 0.152);
+        rim.position.set(side * 0.063, 0.03, 0.149);
         const lens = new THREE.Mesh(
           trackGeo(new THREE.CircleGeometry(0.038, 10)),
           lensMat
         );
-        lens.position.set(side * 0.064, 0.03, 0.151);
+        lens.position.set(side * 0.063, 0.03, 0.148);
         headGroup.add(rim, lens);
       } else {
         const lensW = appearance.glasses === 'shades' ? 0.088 : 0.078;
@@ -849,220 +858,275 @@ export function buildCharacterRig(
           trackGeo(new THREE.BoxGeometry(lensW + 0.016, lensH + 0.014, 0.014)),
           frameMat
         );
-        frame.position.set(side * 0.066, 0.028, 0.151);
+        frame.position.set(side * 0.065, 0.028, 0.148);
         const lens = new THREE.Mesh(
           trackGeo(new THREE.BoxGeometry(lensW, lensH, 0.018)),
           lensMat
         );
-        lens.position.set(side * 0.066, 0.028, 0.153);
+        lens.position.set(side * 0.065, 0.028, 0.15);
         headGroup.add(frame, lens);
       }
     }
   }
 
-  // Hair or Headwear (positioned cleanly outside cranium bounds and above brow/glasses line)
+  // Hair or Headwear (cleanly encompasses tapered upperCranium with temple & nape wraps)
   if (appearance.hairOrHat === 'beanie') {
     const cuff = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.305, 0.062, 0.305)),
+      trackGeo(new THREE.BoxGeometry(0.304, 0.068, 0.304)),
       hairTrimMat
     );
-    cuff.position.set(0, 0.132, 0);
+    cuff.position.set(0, 0.116, 0);
     const dome = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.285, 0.088, 0.285)),
+      trackGeo(new THREE.BoxGeometry(0.284, 0.088, 0.284)),
       hairMat
     );
-    dome.position.set(0, 0.194, -0.004);
+    dome.position.set(0, 0.184, -0.004);
     const pom = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.08, 0.045, 0.08)),
+      trackGeo(new THREE.BoxGeometry(0.082, 0.046, 0.082)),
       hairTrimMat
     );
-    pom.position.set(0, 0.246, -0.004);
-    headGroup.add(cuff, dome, pom);
+    pom.position.set(0, 0.238, -0.004);
+    const napeTrim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.268, 0.056, 0.044)),
+      hairTrimMat
+    );
+    napeTrim.position.set(0, 0.056, -0.146);
+    headGroup.add(cuff, dome, pom, napeTrim);
   } else if (appearance.hairOrHat === 'cap') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.30, 0.092, 0.30)),
+      trackGeo(new THREE.BoxGeometry(0.3, 0.094, 0.3)),
       hairMat
     );
-    crown.position.set(0, 0.156, 0);
+    crown.position.set(0, 0.138, 0);
     const brim = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.275, 0.022, 0.145)),
+      trackGeo(new THREE.BoxGeometry(0.274, 0.022, 0.15)),
       hairTrimMat
     );
-    brim.position.set(0, 0.116, 0.205);
+    brim.position.set(0, 0.098, 0.202);
     const button = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.036, 0.016, 0.036)),
       hairTrimMat
     );
-    button.position.set(0, 0.208, 0);
-    headGroup.add(crown, brim, button);
+    button.position.set(0, 0.192, 0);
+    const backStrap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.268, 0.052, 0.042)),
+      hairTrimMat
+    );
+    backStrap.position.set(0, 0.056, -0.145);
+    headGroup.add(crown, brim, button, backStrap);
   } else if (appearance.hairOrHat === 'bucket') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.21, 0.228, 0.105, 8)),
+      trackGeo(new THREE.CylinderGeometry(0.204, 0.224, 0.108, 8)),
       hairMat
     );
     crown.rotation.y = Math.PI / 8;
-    crown.position.set(0, 0.165, 0);
+    crown.position.set(0, 0.148, 0);
     const band = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.23, 0.234, 0.026, 8)),
+      trackGeo(new THREE.CylinderGeometry(0.226, 0.23, 0.026, 8)),
       hairTrimMat
     );
     band.rotation.y = Math.PI / 8;
-    band.position.set(0, 0.128, 0);
+    band.position.set(0, 0.106, 0);
     const brim = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.234, 0.308, 0.034, 8)),
+      trackGeo(new THREE.CylinderGeometry(0.228, 0.306, 0.032, 8)),
       hairTrimMat
     );
     brim.rotation.y = Math.PI / 8;
-    brim.position.set(0, 0.112, 0);
+    brim.position.set(0, 0.09, 0);
     headGroup.add(crown, band, brim);
   } else if (appearance.hairOrHat === 'short_hair') {
     const top = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.292, 0.078, 0.296)),
+      trackGeo(new THREE.BoxGeometry(0.294, 0.074, 0.296)),
       hairMat
     );
-    top.position.set(0, 0.156, -0.006);
+    top.position.set(0, 0.136, -0.006);
     const frontWave = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.245, 0.044, 0.078)),
+      trackGeo(new THREE.BoxGeometry(0.25, 0.046, 0.082)),
       hairMat
     );
-    frontWave.position.set(0, 0.156, 0.118);
+    frontWave.position.set(0, 0.13, 0.11);
     const backHair = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.284, 0.175, 0.046)),
+      trackGeo(new THREE.BoxGeometry(0.282, 0.182, 0.048)),
       hairTrimMat
     );
-    backHair.position.set(0, 0.048, -0.152);
+    backHair.position.set(0, 0.044, -0.148);
+    const templeGeo = trackGeo(new THREE.BoxGeometry(0.034, 0.096, 0.155));
+    for (const side of [-1, 1]) {
+      const templeFade = new THREE.Mesh(templeGeo, hairTrimMat);
+      templeFade.position.set(side * 0.138, 0.068, -0.036);
+      headGroup.add(templeFade);
+    }
     headGroup.add(top, frontWave, backHair);
   } else if (appearance.hairOrHat === 'afro') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.DodecahedronGeometry(0.215, 0)),
+      trackGeo(new THREE.DodecahedronGeometry(0.224, 0)),
       hairMat
     );
-    crown.scale.set(1.02, 0.82, 1.0);
-    crown.position.set(0, 0.212, -0.042);
-    headGroup.add(crown);
+    crown.scale.set(1.06, 0.86, 1.04);
+    crown.position.set(0, 0.172, -0.022);
+    const baseCore = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.176, 0.172, 0.118, 8)),
+      hairMat
+    );
+    baseCore.rotation.y = Math.PI / 8;
+    baseCore.position.set(0, 0.11, -0.022);
+    const napeWrap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.278, 0.125, 0.048)),
+      hairTrimMat
+    );
+    napeWrap.position.set(0, 0.042, -0.146);
+    headGroup.add(crown, baseCore, napeWrap);
   } else if (appearance.hairOrHat === 'buzz') {
     const buzzCap = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.284, 0.038, 0.284)),
+      trackGeo(new THREE.BoxGeometry(0.278, 0.054, 0.28)),
       hairTrimMat
     );
-    buzzCap.position.set(0, 0.144, -0.004);
-    headGroup.add(buzzCap);
+    buzzCap.position.set(0, 0.128, -0.002);
+    const crownDeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.242, 0.024, 0.244)),
+      hairMat
+    );
+    crownDeck.position.set(0, 0.148, -0.002);
+    const backFade = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.274, 0.135, 0.036)),
+      hairTrimMat
+    );
+    backFade.position.set(0, 0.046, -0.14);
+    const sideFadeGeo = trackGeo(new THREE.BoxGeometry(0.026, 0.082, 0.138));
+    for (const side of [-1, 1]) {
+      const sideFade = new THREE.Mesh(sideFadeGeo, hairTrimMat);
+      sideFade.position.set(side * 0.134, 0.066, -0.036);
+      headGroup.add(sideFade);
+    }
+    headGroup.add(buzzCap, crownDeck, backFade);
   } else if (appearance.hairOrHat === 'long_waves') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.305, 0.082, 0.305)),
+      trackGeo(new THREE.BoxGeometry(0.304, 0.08, 0.304)),
       hairMat
     );
-    crown.position.set(0, 0.156, -0.006);
+    crown.position.set(0, 0.136, -0.006);
     const bangsL = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.125, 0.046, 0.058)),
+      trackGeo(new THREE.BoxGeometry(0.126, 0.046, 0.058)),
       hairMat
     );
-    bangsL.position.set(0.068, 0.136, 0.132);
+    bangsL.position.set(0.068, 0.116, 0.126);
     bangsL.rotation.z = -0.14;
     const bangsR = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.125, 0.046, 0.058)),
+      trackGeo(new THREE.BoxGeometry(0.126, 0.046, 0.058)),
       hairMat
     );
-    bangsR.position.set(-0.068, 0.136, 0.132);
+    bangsR.position.set(-0.068, 0.116, 0.126);
     bangsR.rotation.z = 0.14;
     const backCascade = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.312, 0.42, 0.072)),
+      trackGeo(new THREE.BoxGeometry(0.31, 0.42, 0.072)),
       hairTrimMat
     );
-    backCascade.position.set(0, -0.075, -0.154);
+    backCascade.position.set(0, -0.075, -0.15);
     const sideTressGeo = trackGeo(new THREE.BoxGeometry(0.056, 0.36, 0.165));
     for (const side of [-1, 1]) {
       const sideTress = new THREE.Mesh(sideTressGeo, hairMat);
-      sideTress.position.set(side * 0.154, -0.045, -0.042);
+      sideTress.position.set(side * 0.15, -0.045, -0.04);
       headGroup.add(sideTress);
     }
     headGroup.add(crown, bangsL, bangsR, backCascade);
   } else if (appearance.hairOrHat === 'ponytail') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.296, 0.072, 0.298)),
+      trackGeo(new THREE.BoxGeometry(0.294, 0.072, 0.296)),
       hairMat
     );
-    crown.position.set(0, 0.152, -0.006);
+    crown.position.set(0, 0.134, -0.006);
     const sweptFront = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.256, 0.036, 0.064)),
+      trackGeo(new THREE.BoxGeometry(0.258, 0.038, 0.068)),
       hairMat
     );
-    sweptFront.position.set(0, 0.146, 0.122);
+    sweptFront.position.set(0, 0.126, 0.118);
+    const templeGeo = trackGeo(new THREE.BoxGeometry(0.034, 0.092, 0.15));
+    for (const side of [-1, 1]) {
+      const temple = new THREE.Mesh(templeGeo, hairTrimMat);
+      temple.position.set(side * 0.138, 0.066, -0.034);
+      headGroup.add(temple);
+    }
     const backWrap = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.285, 0.16, 0.045)),
+      trackGeo(new THREE.BoxGeometry(0.282, 0.165, 0.046)),
       hairTrimMat
     );
-    backWrap.position.set(0, 0.055, -0.15);
+    backWrap.position.set(0, 0.05, -0.148);
     const scrunchy = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.028, 8)),
       jacketMat
     );
     scrunchy.rotation.x = Math.PI / 2;
-    scrunchy.position.set(0, 0.088, -0.172);
+    scrunchy.position.set(0, 0.088, -0.17);
     const tail = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.105, 0.29, 0.09)),
       hairMat
     );
-    tail.position.set(0, -0.03, -0.222);
+    tail.position.set(0, -0.03, -0.22);
     tail.rotation.x = -0.26;
     const tailTip = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.08, 0.11, 0.068)),
       hairTrimMat
     );
-    tailTip.position.set(0, -0.175, -0.258);
+    tailTip.position.set(0, -0.175, -0.256);
     tailTip.rotation.x = -0.22;
     headGroup.add(crown, sweptFront, backWrap, scrunchy, tail, tailTip);
   } else if (appearance.hairOrHat === 'bob_cut') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.308, 0.078, 0.308)),
+      trackGeo(new THREE.BoxGeometry(0.304, 0.078, 0.304)),
       hairMat
     );
-    crown.position.set(0, 0.154, -0.004);
+    crown.position.set(0, 0.134, -0.004);
     const fringe = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.262, 0.042, 0.055)),
+      trackGeo(new THREE.BoxGeometry(0.262, 0.042, 0.056)),
       hairMat
     );
-    fringe.position.set(0, 0.132, 0.132);
+    fringe.position.set(0, 0.112, 0.126);
     const backBob = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.308, 0.225, 0.062)),
+      trackGeo(new THREE.BoxGeometry(0.306, 0.225, 0.062)),
       hairTrimMat
     );
-    backBob.position.set(0, 0.022, -0.154);
-    const sideBobGeo = trackGeo(new THREE.BoxGeometry(0.054, 0.215, 0.255));
+    backBob.position.set(0, 0.022, -0.15);
+    const sideBobGeo = trackGeo(new THREE.BoxGeometry(0.054, 0.215, 0.25));
     for (const side of [-1, 1]) {
       const sideBob = new THREE.Mesh(sideBobGeo, hairMat);
-      sideBob.position.set(side * 0.154, 0.024, -0.008);
+      sideBob.position.set(side * 0.15, 0.024, -0.008);
       headGroup.add(sideBob);
     }
     headGroup.add(crown, fringe, backBob);
   } else if (appearance.hairOrHat === 'braided_bun') {
     const crown = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.295, 0.07, 0.298)),
+      trackGeo(new THREE.BoxGeometry(0.294, 0.072, 0.296)),
       hairMat
     );
-    crown.position.set(0, 0.152, -0.006);
+    crown.position.set(0, 0.134, -0.006);
     const braidBand = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.305, 0.036, 0.065)),
+      trackGeo(new THREE.BoxGeometry(0.304, 0.038, 0.065)),
       hairTrimMat
     );
-    braidBand.position.set(0, 0.158, 0.065);
+    braidBand.position.set(0, 0.136, 0.062);
+    const templeGeo = trackGeo(new THREE.BoxGeometry(0.034, 0.092, 0.15));
+    for (const side of [-1, 1]) {
+      const temple = new THREE.Mesh(templeGeo, hairTrimMat);
+      temple.position.set(side * 0.138, 0.066, -0.034);
+      headGroup.add(temple);
+    }
     const backCover = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.285, 0.175, 0.045)),
+      trackGeo(new THREE.BoxGeometry(0.282, 0.175, 0.046)),
       hairTrimMat
     );
-    backCover.position.set(0, 0.048, -0.152);
+    backCover.position.set(0, 0.046, -0.148);
     const bunBase = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.078, 0.088, 0.082, 8)),
       hairMat
     );
     bunBase.rotation.x = Math.PI / 2;
-    bunBase.position.set(0, 0.105, -0.185);
+    bunBase.position.set(0, 0.105, -0.184);
     const bunCap = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.056, 0.072, 0.044, 8)),
       hairTrimMat
     );
     bunCap.rotation.x = Math.PI / 2;
-    bunCap.position.set(0, 0.105, -0.228);
+    bunCap.position.set(0, 0.105, -0.226);
     headGroup.add(crown, braidBand, backCover, bunBase, bunCap);
   }
 
@@ -1106,11 +1170,26 @@ export function buildCharacterRig(
     const padMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.65 })
     );
+    const isWideHair =
+      appearance.hairOrHat === 'long_waves' || appearance.hairOrHat === 'bob_cut';
+    const isTallCrown =
+      appearance.hairOrHat === 'beanie' ||
+      appearance.hairOrHat === 'cap' ||
+      appearance.hairOrHat === 'afro';
+    const isBucket = appearance.hairOrHat === 'bucket';
+    const cupX = isBucket ? 0.205 : isWideHair ? 0.194 : 0.168;
+    const archY = isTallCrown ? 0.082 : isBucket ? 0.048 : 0.066;
+    const cupY = isBucket ? 0.002 : 0.012;
+    const archZ = isBucket ? -0.032 : -0.01;
+
     const arch = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.165, 0.015, 5, 12, Math.PI)),
+      trackGeo(new THREE.TorusGeometry(cupX, 0.015, 5, 14, Math.PI)),
       phoneMat
     );
-    arch.position.set(0, 0.075, -0.01);
+    arch.position.set(0, archY, archZ);
+    if (isBucket) {
+      arch.rotation.x = -0.22;
+    }
     headGroup.add(arch);
     for (const side of [-1, 1]) {
       const cup = new THREE.Mesh(
@@ -1118,13 +1197,13 @@ export function buildCharacterRig(
         phoneMat
       );
       cup.rotation.z = Math.PI / 2;
-      cup.position.set(side * 0.165, 0.01, -0.01);
+      cup.position.set(side * cupX, cupY, archZ);
       const pad = new THREE.Mesh(
         trackGeo(new THREE.CylinderGeometry(0.046, 0.046, 0.02, 8)),
         padMat
       );
       pad.rotation.z = Math.PI / 2;
-      pad.position.set(side * 0.148, 0.01, -0.01);
+      pad.position.set(side * (cupX - 0.017), cupY, archZ);
       headGroup.add(cup, pad);
     }
   }

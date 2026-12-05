@@ -16,6 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { ArmsBadgeIcon, ArmsCrosshairGlyph } from './ArmsMarkerIcon';
 import { PotLeafGlyph, PotLeafIcon } from './PotLeafIcon';
 import {
   BUILDING_RENOVATIONS,
@@ -63,8 +64,6 @@ interface CityMapModalProps {
 type MapFilter = 'all' | 'ops' | 'businesses' | 'arms' | 'civic' | 'buildings' | 'buyers';
 
 // Crisp inline SVG path constants in centered -4.5..4.5 local marker coordinates
-const GUN_SYMBOL_PATH =
-  'M -4.2 -1.9 L 4.4 -1.9 L 4.4 -0.15 L 1.25 -0.15 L 0.55 3.1 L -1.55 3.1 L -0.9 0.25 L -4.2 0.25 Z';
 const SHOP_SYMBOL_PATH =
   'M -3.2 -1.1 L 3.2 -1.1 L 3.6 3.4 L -3.6 3.4 Z M -1.6 -1.1 L -1.6 -2.5 C -1.6 -3.3 1.6 -3.3 1.6 -2.5 L 1.6 -1.1';
 const CIVIC_SYMBOL_PATH =
@@ -73,12 +72,6 @@ const BUILDING_SYMBOL_PATH =
   'M 0 -3.7 L 3.9 -0.3 L 2.7 -0.3 L 2.7 3.4 L -2.7 3.4 L -2.7 -0.3 L -3.9 -0.3 Z';
 const BUYER_SYMBOL_PATH =
   'M -3.6 -1.3 L 3.6 -1.3 L 3.6 3.2 L -3.6 3.2 Z M -1.5 -1.3 L -1.5 -2.8 L 1.5 -2.8 L 1.5 -1.3';
-
-const GunMiniIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
-  <svg viewBox="-5 -5 10 10" className={className} fill="currentColor" aria-hidden="true">
-    <path d={GUN_SYMBOL_PATH} />
-  </svg>
-);
 
 interface MapPoi {
   key: string;
@@ -799,33 +792,33 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                               setSelectedKey(poi.key);
                             }}
                           >
-                            {isSel && (
-                              <circle
-                                cx={px}
-                                cy={py}
-                                r={14}
-                                fill="none"
-                                stroke="#ffffff"
-                                strokeWidth={2}
-                              />
-                            )}
-                            <circle
-                              cx={px}
-                              cy={py}
-                              r={10}
-                              fill="#431407"
-                              stroke={isSel ? '#ffffff' : '#fb923c'}
-                              strokeWidth={isSel ? 2.2 : 1.7}
+                            <ArmsCrosshairGlyph
+                              x={px}
+                              y={py}
+                              scale={1.08}
+                              selected={isSel}
                             />
-                            <g transform={`translate(${px}, ${py}) scale(1.25)`}>
-                              <path
-                                d={GUN_SYMBOL_PATH}
-                                fill="#fed7aa"
-                                stroke="#1c1917"
-                                strokeWidth={0.45}
-                                strokeLinejoin="round"
-                              />
-                            </g>
+                            <rect
+                              x={px - 14}
+                              y={py + 12.2}
+                              width={28}
+                              height={9.5}
+                              rx={2}
+                              fill="#26090b"
+                              stroke={isSel ? '#ffffff' : '#f59e0b'}
+                              strokeWidth={0.95}
+                            />
+                            <text
+                              x={px}
+                              y={py + 19}
+                              textAnchor="middle"
+                              fill="#fde68a"
+                              fontSize="6.4"
+                              fontFamily="monospace"
+                              fontWeight="900"
+                            >
+                              ARMS
+                            </text>
                           </g>
                         );
                       }
@@ -1349,7 +1342,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       poi.category === 'ops'
                         ? PotLeafIcon
                         : poi.category === 'arms'
-                        ? GunMiniIcon
+                        ? ArmsBadgeIcon
                         : poi.category === 'businesses'
                         ? Store
                         : poi.category === 'civic'
@@ -1370,11 +1363,11 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                       >
                         <div className="min-w-0 flex items-center gap-2">
                           <Icon
-                            className={`w-3.5 h-3.5 shrink-0 ${
+                            className={`w-4 h-4 shrink-0 ${
                               poi.category === 'ops'
                                 ? 'text-emerald-400'
                                 : poi.category === 'arms'
-                                ? 'text-orange-400'
+                                ? 'text-amber-300'
                                 : 'text-slate-400'
                             }`}
                           />
@@ -1396,7 +1389,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                               : poi.statusTone === 'amber'
                               ? 'text-amber-300'
                               : poi.statusTone === 'rose'
-                              ? 'text-orange-400'
+                              ? 'text-amber-300'
                               : 'text-slate-400'
                           }`}
                         >
@@ -1417,8 +1410,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     <PotLeafIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     Grow Ops
                   </span>
-                  <span className="flex items-center gap-1.5 text-orange-300">
-                    <GunMiniIcon className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                  <span className="flex items-center gap-1.5 text-amber-300">
+                    <ArmsBadgeIcon className="w-4 h-4 shrink-0" />
                     Arms Shop
                   </span>
                   <span className="flex items-center gap-1.5 text-sky-300">
