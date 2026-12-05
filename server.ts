@@ -18,7 +18,7 @@ const KOKORO_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 // Top-rated deep dramatic American male narrator in Kokoro-82M ('am_fenrir')
 const KOKORO_MALE_VOICE = 'am_fenrir' as const;
 
-// Dedicated module-scope TTS fallback client using v1beta (required for speechMetadata & speechConfig)
+// Dedicated module-scope TTS client using v1beta (required for speechMetadata & speechConfig)
 const ttsAi = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
@@ -31,12 +31,18 @@ const ttsAi = process.env.GEMINI_API_KEY
     })
   : null;
 
+interface BeatWindow {
+  startSec: number;
+  endSec: number;
+}
+
 interface CachedIntroAudio {
   audioBase64: string;
   mimeType: string;
   provider: 'kokoro' | 'gemini';
   voice: string;
   durationSec: number;
+  beatWindows?: BeatWindow[];
 }
 
 const audioCache = new Map<string, CachedIntroAudio>();
@@ -53,24 +59,176 @@ function runSerializedTts<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function measureWavDurationSec(buf: Buffer): number {
-  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') {
-    return 5.5;
-  }
-  const byteRate = buf.readUInt32LE(28);
-  if (!byteRate) return 5.5;
-
+function findWavDataChunk(buf: Buffer): { dataOffset: number; dataSize: number } | null {
+  if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return null;
   let offset = 12;
   while (offset + 8 <= buf.length) {
     const chunkId = buf.toString('ascii', offset, offset + 4);
     const chunkSize = buf.readUInt32LE(offset + 4);
     if (chunkId === 'data') {
-      const clampedBytes = Math.min(chunkSize, Math.max(0, buf.length - (offset + 8)));
-      return Math.max(1.0, +(clampedBytes / byteRate).toFixed(3));
+      return {
+        dataOffset: offset + 8,
+        dataSize: Math.min(chunkSize, Math.max(0, buf.length - (offset + 8))),
+      };
     }
     offset += 8 + chunkSize + (chunkSize % 2);
   }
-  return Math.max(1.0, +((buf.length - 44) / byteRate).toFixed(3));
+  return { dataOffset: 44, dataSize: Math.max(0, buf.length - 44) };
+}
+
+function measureWavDurationSec(buf: Buffer): number {
+  const chunk = findWavDataChunk(buf);
+  if (!chunk) return 5.5;
+  const byteRate = buf.readUInt32LE(28);
+  if (!byteRate) return 5.5;
+  return Math.max(1.0, +(chunk.dataSize / byteRate).toFixed(3));
+}
+
+function buildProportionalBeatWindows(lines: string[], totalSec: number): BeatWindow[] {
+  const weights = lines.map((l) => Math.max(10, l.length + 4));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  let cursor = 0;
+  return weights.map((w, idx) => {
+    const startSec = +cursor.toFixed(3);
+    cursor = idx === weights.length - 1 ? totalSec : cursor + (w / totalWeight) * totalSec;
+    return { startSec, endSec: +cursor.toFixed(3) };
+  });
+}
+
+function computeBeatWindowsFromWav(
+  buf: Buffer,
+  lines: string[],
+  totalSec: number
+): BeatWindow[] {
+  const nBeats = lines.length;
+  if (nBeats <= 1) return [{ startSec: 0, endSec: totalSec }];
+
+  const chunk = findWavDataChunk(buf);
+  if (!chunk || chunk.dataSize < 1024) {
+    return buildProportionalBeatWindows(lines, totalSec);
+  }
+
+  const audioFormat = buf.readUInt16LE(20);
+  const channels = Math.max(1, buf.readUInt16LE(22));
+  const sampleRate = Math.max(8000, buf.readUInt32LE(24));
+  const bitsPerSample = Math.max(8, buf.readUInt16LE(34));
+  const bytesPerFrame = channels * (bitsPerSample / 8);
+  const totalFrames = Math.floor(chunk.dataSize / bytesPerFrame);
+  const frameWin = Math.max(160, Math.floor(sampleRate * 0.02)); // 20ms windows
+
+  const rmsList: number[] = [];
+  let peakRms = 0;
+
+  for (let f = 0; f + frameWin <= totalFrames; f += frameWin) {
+    let sumSq = 0;
+    for (let k = 0; k < frameWin; k++) {
+      const bytePos = chunk.dataOffset + (f + k) * bytesPerFrame;
+      let sample = 0;
+      if (audioFormat === 3 && bitsPerSample === 32) {
+        sample = buf.readFloatLE(bytePos);
+      } else if (bitsPerSample === 16) {
+        sample = buf.readInt16LE(bytePos) / 32768;
+      }
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / frameWin);
+    rmsList.push(rms);
+    if (rms > peakRms) peakRms = rms;
+  }
+
+  const threshold = Math.max(0.011, peakRms * 0.042);
+  const valleys: { mid: number; len: number }[] = [];
+  let startWin = -1;
+
+  for (let i = 0; i < rmsList.length; i++) {
+    if (rmsList[i] < threshold) {
+      if (startWin < 0) startWin = i;
+    } else if (startWin >= 0) {
+      const len = (i - startWin) * 0.02;
+      const mid = ((startWin + i) / 2) * 0.02;
+      if (len >= 0.24 && mid > 2.0 && mid < totalSec - 2.0) {
+        valleys.push({ mid, len });
+      }
+      startWin = -1;
+    }
+  }
+
+  const weights = lines.map((l) => Math.max(10, l.length + 4));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const expectedBounds: number[] = [];
+  let acc = 0;
+  for (let i = 0; i < nBeats - 1; i++) {
+    acc += weights[i];
+    expectedBounds.push((acc / totalWeight) * totalSec);
+  }
+
+  // Pick optimal increasing silence-valley split points matching the beat script proportions
+  const numBounds = nBeats - 1;
+  if (valleys.length < numBounds) {
+    return buildProportionalBeatWindows(lines, totalSec);
+  }
+
+  // DP: dp[b][v] = best score placing boundary b (0..numBounds-1) at valley v
+  const dp: number[][] = Array.from({ length: numBounds }, () =>
+    new Array(valleys.length).fill(-Infinity)
+  );
+  const parent: number[][] = Array.from({ length: numBounds }, () =>
+    new Array(valleys.length).fill(-1)
+  );
+
+  for (let v = 0; v < valleys.length; v++) {
+    const exp = expectedBounds[0];
+    if (valleys[v].mid >= exp * 0.45 && valleys[v].mid <= exp * 1.65) {
+      dp[0][v] = valleys[v].len - Math.abs(valleys[v].mid - exp) * 0.55;
+    }
+  }
+
+  for (let b = 1; b < numBounds; b++) {
+    const exp = expectedBounds[b];
+    const minSeg = ((weights[b] / totalWeight) * totalSec) * 0.42;
+    for (let v = b; v < valleys.length; v++) {
+      if (Math.abs(valleys[v].mid - exp) > totalSec * 0.16) continue;
+      const selfScore = valleys[v].len - Math.abs(valleys[v].mid - exp) * 0.55;
+      for (let pv = b - 1; pv < v; pv++) {
+        if (dp[b - 1][pv] === -Infinity) continue;
+        if (valleys[v].mid - valleys[pv].mid < minSeg) continue;
+        const cand = dp[b - 1][pv] + selfScore;
+        if (cand > dp[b][v]) {
+          dp[b][v] = cand;
+          parent[b][v] = pv;
+        }
+      }
+    }
+  }
+
+  let bestLastV = -1;
+  let bestScore = -Infinity;
+  for (let v = numBounds - 1; v < valleys.length; v++) {
+    if (dp[numBounds - 1][v] > bestScore) {
+      bestScore = dp[numBounds - 1][v];
+      bestLastV = v;
+    }
+  }
+
+  if (bestLastV < 0) {
+    return buildProportionalBeatWindows(lines, totalSec);
+  }
+
+  const chosenBounds = new Array<number>(numBounds);
+  let curV = bestLastV;
+  for (let b = numBounds - 1; b >= 0; b--) {
+    chosenBounds[b] = +valleys[curV].mid.toFixed(3);
+    curV = parent[b][curV];
+  }
+
+  const windows: BeatWindow[] = [];
+  let prevT = 0;
+  for (let i = 0; i < nBeats; i++) {
+    const endT = i === nBeats - 1 ? +totalSec.toFixed(3) : chosenBounds[i];
+    windows.push({ startSec: prevT, endSec: endT });
+    prevT = endT;
+  }
+  return windows;
 }
 
 async function getKokoroTTS(): Promise<KokoroTTS> {
@@ -87,40 +245,97 @@ async function getKokoroTTS(): Promise<KokoroTTS> {
 }
 
 async function synthesizeWithKokoro(text: string): Promise<CachedIntroAudio | null> {
-  try {
-    const tts = await getKokoroTTS();
-    const rawAudio = await tts.generate(text, {
-      voice: KOKORO_MALE_VOICE,
-      speed: 1.04,
-    });
-    const wavArrayBuffer = rawAudio.toWav();
-    if (!wavArrayBuffer || wavArrayBuffer.byteLength <= 256) {
+  return runSerializedTts(async () => {
+    try {
+      const tts = await getKokoroTTS();
+      const rawAudio = await tts.generate(text, {
+        voice: KOKORO_MALE_VOICE,
+        speed: 1.04,
+      });
+      const wavArrayBuffer = rawAudio.toWav();
+      if (!wavArrayBuffer || wavArrayBuffer.byteLength <= 256) {
+        return null;
+      }
+      const wavBuf = Buffer.from(wavArrayBuffer);
+      return {
+        audioBase64: wavBuf.toString('base64'),
+        mimeType: 'audio/wav',
+        provider: 'kokoro',
+        voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
+        durationSec: measureWavDurationSec(wavBuf),
+      };
+    } catch (err) {
+      console.warn(
+        'Kokoro-82M ONNX backup narration failed:',
+        err instanceof Error ? err.message : err
+      );
       return null;
     }
-    const wavBuf = Buffer.from(wavArrayBuffer);
-    return {
-      audioBase64: wavBuf.toString('base64'),
-      mimeType: 'audio/wav',
-      provider: 'kokoro',
-      voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
-      durationSec: measureWavDurationSec(wavBuf),
-    };
-  } catch (err) {
-    console.warn(
-      'Kokoro-82M ONNX narration failed, attempting Gemini TTS fallback:',
-      err instanceof Error ? err.message : err
-    );
-    return null;
-  }
+  });
 }
 
-async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> {
-  if (!ttsAi) {
-    throw new Error('Kokoro-82M model unavailable and no GEMINI_API_KEY configured for fallback.');
-  }
+async function synthesizeUnifiedWithKokoro(lines: string[]): Promise<CachedIntroAudio | null> {
+  return runSerializedTts(async () => {
+    try {
+      const tts = await getKokoroTTS();
+      const pcmParts: Buffer[] = [];
+      let templateHeader: Buffer | null = null;
+      const windows: BeatWindow[] = [];
+      let cursorSec = 0;
+
+      for (const line of lines) {
+        const rawAudio = await tts.generate(line, {
+          voice: KOKORO_MALE_VOICE,
+          speed: 1.04,
+        });
+        const wavAb = rawAudio.toWav();
+        if (!wavAb || wavAb.byteLength <= 44) return null;
+        const buf = Buffer.from(wavAb);
+        const chunk = findWavDataChunk(buf);
+        if (!chunk) return null;
+        if (!templateHeader) {
+          templateHeader = Buffer.from(buf.subarray(0, chunk.dataOffset));
+        }
+        const pcm = buf.subarray(chunk.dataOffset, chunk.dataOffset + chunk.dataSize);
+        const byteRate = Math.max(1, buf.readUInt32LE(28));
+        const dur = pcm.length / byteRate;
+        windows.push({ startSec: +cursorSec.toFixed(3), endSec: +(cursorSec + dur).toFixed(3) });
+        cursorSec += dur;
+        pcmParts.push(pcm);
+      }
+
+      if (!templateHeader || pcmParts.length === 0) return null;
+      const totalPcmBytes = pcmParts.reduce((a, b) => a + b.length, 0);
+      const out = Buffer.concat([templateHeader, ...pcmParts]);
+      out.writeUInt32LE(out.length - 8, 4);
+      out.writeUInt32LE(totalPcmBytes, templateHeader.length - 4);
+
+      return {
+        audioBase64: out.toString('base64'),
+        mimeType: 'audio/wav',
+        provider: 'kokoro',
+        voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
+        durationSec: +cursorSec.toFixed(3),
+        beatWindows: windows,
+      };
+    } catch (err) {
+      console.warn(
+        'Kokoro-82M unified backup narration failed:',
+        err instanceof Error ? err.message : err
+      );
+      return null;
+    }
+  });
+}
+
+async function callGeminiTTSOnce(
+  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts',
+  text: string
+): Promise<CachedIntroAudio | null> {
+  if (!ttsAi) return null;
 
   const response = await ttsAi.models.generateContent({
-    model: 'gemini-3.8-flash-tts',
+    model,
     contents: [
       {
         role: 'user',
@@ -129,7 +344,7 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> 
             text,
             speechMetadata: {
               style:
-                'Grounded, gritty, calm cinematic narrator recounting a homecoming across a faded 1990s brick neighborhood',
+                'Consistent, grounded, gritty deep male narrator speaking evenly across one continuous scene without shifting tone or accent',
             },
           },
         ],
@@ -146,31 +361,104 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio> 
   });
 
   const part = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-  if (!part?.data) {
-    throw new Error('Gemini TTS returned no audio data.');
-  }
+  if (!part?.data) return null;
 
   const wavBuf = Buffer.from(part.data, 'base64');
   return {
     audioBase64: part.data,
     mimeType: part.mimeType || 'audio/wav',
     provider: 'gemini',
-    voice: 'Fenrir (Gemini TTS fallback)',
+    voice: `Fenrir (${model})`,
     durationSec: measureWavDurationSec(wavBuf),
   };
 }
 
-function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
-  const cacheKey = `beat:${KOKORO_MALE_VOICE}:${text}`;
+async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio | null> {
+  if (!ttsAi) return null;
+
+  // Retry primary gemini-3.8-flash-tts once so transient hiccups never mix voices across beats
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await callGeminiTTSOnce('gemini-3.8-flash-tts', text);
+      if (res) return res;
+    } catch (err) {
+      console.warn(
+        `Gemini TTS (gemini-3.8-flash-tts attempt ${attempt + 1}) failed:`,
+        err instanceof Error ? err.message : err
+      );
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    }
+  }
+
+  try {
+    return await callGeminiTTSOnce('gemini-3.8-flash-lite-tts', text);
+  } catch (err) {
+    console.warn(
+      'Gemini TTS (gemini-3.8-flash-lite-tts) failed:',
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
+}
+
+function getOrSynthesizeUnifiedIntro(): Promise<CachedIntroAudio> {
+  const cacheKey = 'unified-intro:fenrir-v2';
   const cached = audioCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
   const inFlight = pendingSyntheses.get(cacheKey);
   if (inFlight) return inFlight;
 
-  const task = runSerializedTts(async () => {
+  const lines = STORY_FLYOVER_BEATS.map((b) => b.line);
+  const fullScript = lines.join('\n\n');
+
+  const task = (async () => {
     const again = audioCache.get(cacheKey);
     if (again) return again;
+
+    const geminiAudio = await synthesizeWithGeminiTTS(fullScript);
+    if (geminiAudio) {
+      const wavBuf = Buffer.from(geminiAudio.audioBase64, 'base64');
+      const beatWindows = computeBeatWindowsFromWav(wavBuf, lines, geminiAudio.durationSec);
+      const unified: CachedIntroAudio = { ...geminiAudio, beatWindows };
+      audioCache.set(cacheKey, unified);
+      return unified;
+    }
+
+    const kokoroUnified = await synthesizeUnifiedWithKokoro(lines);
+    if (kokoroUnified) {
+      audioCache.set(cacheKey, kokoroUnified);
+      return kokoroUnified;
+    }
+
+    throw new Error('Unable to synthesize intro narration with Gemini TTS or Kokoro-82M.');
+  })().finally(() => {
+    pendingSyntheses.delete(cacheKey);
+  });
+
+  pendingSyntheses.set(cacheKey, task);
+  return task;
+}
+
+function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
+  const cacheKey = `beat:fenrir-primary:${text}`;
+  const cached = audioCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  const inFlight = pendingSyntheses.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const task = (async () => {
+    const again = audioCache.get(cacheKey);
+    if (again) return again;
+
+    const geminiAudio = await synthesizeWithGeminiTTS(text);
+    if (geminiAudio) {
+      audioCache.set(cacheKey, geminiAudio);
+      return geminiAudio;
+    }
 
     const kokoroAudio = await synthesizeWithKokoro(text);
     if (kokoroAudio) {
@@ -178,10 +466,8 @@ function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
       return kokoroAudio;
     }
 
-    const geminiAudio = await synthesizeWithGeminiTTS(text);
-    audioCache.set(cacheKey, geminiAudio);
-    return geminiAudio;
-  }).finally(() => {
+    throw new Error('Unable to synthesize narration with Gemini TTS or Kokoro-82M.');
+  })().finally(() => {
     pendingSyntheses.delete(cacheKey);
   });
 
@@ -190,19 +476,26 @@ function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
 }
 
 async function prewarmIntroBeats() {
-  for (const beat of STORY_FLYOVER_BEATS) {
-    try {
-      await getOrSynthesizeBeat(beat.line);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    } catch {
-      break;
-    }
+  try {
+    await getOrSynthesizeUnifiedIntro();
+  } catch {
+    // Non-fatal; client falls back cleanly if TTS is unavailable
   }
 }
 
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+
+  app.post('/api/tts/intro-session', async (_req, res) => {
+    try {
+      const audio = await getOrSynthesizeUnifiedIntro();
+      res.json(audio);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to synthesize intro narration.';
+      res.status(502).json({ error: message });
+    }
+  });
 
   app.post('/api/tts/beat', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';

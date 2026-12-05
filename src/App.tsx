@@ -132,14 +132,12 @@ export default function App() {
     aborted: boolean;
     mode: 'loading' | 'voice' | 'silent';
     beatIndex: number;
-    beatDurations: number[];
-    beatStartedAtMs: number;
-    beatStartedAtCtxTime: number;
+    beatWindows: { startSec: number; endSec: number }[];
+    totalDurationSec: number;
+    startedAtMs: number;
+    startedAtCtxTime: number;
     currentSource: AudioBufferSourceNode | null;
-    beatBuffers: (AudioBuffer | null)[];
-    beatFailed: boolean[];
     pauseTimeoutId: number | null;
-    waitingForBeatIdx: number | null;
   } | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
@@ -1634,173 +1632,71 @@ export default function App() {
     }
   }, [settings.muted]);
 
-  const startVoiceBeat = useCallback(
-    (
-      session: NonNullable<typeof introSessionRef.current>,
-      idx: number
-    ) => {
-      if (session.aborted || introSessionRef.current !== session) return;
-
-      const finishBeat = () => {
-        if (session.aborted || introSessionRef.current !== session) return;
-        const isLast = idx >= STORY_FLYOVER_BEATS.length - 1;
-        session.pauseTimeoutId = window.setTimeout(() => {
-          session.pauseTimeoutId = null;
-          if (session.aborted || introSessionRef.current !== session) return;
-          if (isLast) {
-            finishIntroToMaple();
-            return;
-          }
-          const nextIdx = idx + 1;
-          if (session.beatBuffers[nextIdx]) {
-            startVoiceBeat(session, nextIdx);
-          } else if (session.beatFailed[nextIdx]) {
-            // Remaining beat TTS failed: advance cleanly to timed caption beat
-            session.mode = 'silent';
-            session.beatIndex = nextIdx;
-            session.beatStartedAtMs = performance.now();
-            setIntroBeatIndex(nextIdx);
-          } else {
-            // Wait cleanly at end of current beat until next beat buffer finishes loading
-            session.waitingForBeatIdx = nextIdx;
-          }
-        }, isLast ? 420 : 240);
-      };
-
-      const ctx = introAudioCtxRef.current;
-      const gain = introGainRef.current;
-      const buf = session.beatBuffers[idx];
-      if (!ctx || !gain || !buf || ctx.state === 'closed') {
-        finishBeat();
-        return;
-      }
-
-      if (session.currentSource) {
-        try {
-          session.currentSource.onended = null;
-          session.currentSource.stop();
-          session.currentSource.disconnect();
-        } catch {
-          // Ignore
-        }
-        session.currentSource = null;
-      }
-
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
-      }
-
-      const source = ctx.createBufferSource();
-      source.buffer = buf;
-      source.connect(gain);
-      session.currentSource = source;
-      session.mode = 'voice';
-      session.beatIndex = idx;
-      session.waitingForBeatIdx = null;
-      session.beatStartedAtCtxTime = ctx.currentTime;
-      session.beatStartedAtMs = performance.now();
-      setIntroBeatIndex(idx);
-
-      source.onended = () => {
-        if (session.currentSource === source) {
-          session.currentSource = null;
-        }
-        finishBeat();
-      };
-
-      source.start(0);
-    },
-    [finishIntroToMaple]
-  );
-
   useEffect(() => {
     if (screen !== 'intro') return;
     const interval = window.setInterval(() => {
       const session = introSessionRef.current;
       if (!session || session.aborted) return;
 
-      const prefixDur = session.beatDurations
-        .slice(0, session.beatIndex)
-        .reduce((acc, d) => acc + d, 0);
-      const totalDur = session.beatDurations.reduce((acc, d) => acc + d, 0);
-      setIntroTotalSec(totalDur);
+      setIntroTotalSec(session.totalDurationSec);
 
       if (session.mode === 'loading') {
-        const waitSec = (performance.now() - session.beatStartedAtMs) / 1000;
+        const waitSec = (performance.now() - session.startedAtMs) / 1000;
         setIntroBeatIndex(0);
         setIntroElapsedSec(0);
         engineRef.current?.setIntroFlyoverProgress(Math.min(0.03, waitSec * 0.004));
         if (waitSec > 16) {
           session.mode = 'silent';
-          session.beatIndex = 0;
-          session.beatStartedAtMs = performance.now();
+          session.startedAtMs = performance.now();
         }
         return;
       }
 
       if (session.mode === 'voice') {
         const ctx = introAudioCtxRef.current;
-        const curDur = session.beatDurations[session.beatIndex] || 5.5;
-        const wallElapsed = Math.max(0, (performance.now() - session.beatStartedAtMs) / 1000);
-        if (ctx && ctx.state === 'suspended' && wallElapsed >= curDur + 0.35 && session.waitingForBeatIdx === null) {
-          if (session.beatIndex >= STORY_FLYOVER_BEATS.length - 1) {
-            finishIntroToMaple();
-          } else {
-            const nextIdx = session.beatIndex + 1;
-            if (session.beatBuffers[nextIdx]) {
-              startVoiceBeat(session, nextIdx);
-            } else {
-              session.mode = 'silent';
-              session.beatIndex = nextIdx;
-              session.beatStartedAtMs = performance.now();
-              setIntroBeatIndex(nextIdx);
-            }
-          }
+        const wallElapsed = Math.max(0, (performance.now() - session.startedAtMs) / 1000);
+        if (ctx && ctx.state === 'suspended' && wallElapsed >= session.totalDurationSec + 0.4) {
+          finishIntroToMaple();
           return;
         }
-        let beatElapsed: number;
-        if (session.waitingForBeatIdx !== null) {
-          beatElapsed = curDur;
-        } else if (ctx && ctx.state === 'running') {
-          beatElapsed = Math.min(curDur, Math.max(0, ctx.currentTime - session.beatStartedAtCtxTime));
-        } else {
-          beatElapsed = Math.min(curDur, wallElapsed);
+        const t =
+          ctx && ctx.state === 'running'
+            ? Math.min(session.totalDurationSec, Math.max(0, ctx.currentTime - session.startedAtCtxTime))
+            : Math.min(session.totalDurationSec, wallElapsed);
+
+        let idx = session.beatWindows.findIndex((w) => t >= w.startSec && t < w.endSec);
+        if (idx < 0) idx = STORY_FLYOVER_BEATS.length - 1;
+        const win = session.beatWindows[idx] || { startSec: 0, endSec: session.totalDurationSec };
+        const frac = Math.min(1, Math.max(0, (t - win.startSec) / Math.max(0.1, win.endSec - win.startSec)));
+
+        if (session.beatIndex !== idx) {
+          session.beatIndex = idx;
         }
-        const frac = beatElapsed / Math.max(0.1, curDur);
-        setIntroElapsedSec(prefixDur + beatElapsed);
+        setIntroBeatIndex(idx);
+        setIntroElapsedSec(t);
         engineRef.current?.setIntroFlyoverProgress(
-          (session.beatIndex + frac) / STORY_FLYOVER_BEATS.length
+          (idx + frac) / STORY_FLYOVER_BEATS.length
         );
         return;
       }
 
-      // Silent fallback mode (when voice TTS is unavailable): plays each beat sequentially
-      const beatDef = STORY_FLYOVER_BEATS[session.beatIndex];
-      const curDur = beatDef ? beatDef.endSec - beatDef.startSec : 5.5;
-      const beatElapsed = Math.max(0, (performance.now() - session.beatStartedAtMs) / 1000);
-      if (beatElapsed >= curDur) {
-        if (session.beatIndex >= STORY_FLYOVER_BEATS.length - 1) {
-          finishIntroToMaple();
-          return;
-        }
-        const nextIdx = session.beatIndex + 1;
-        if (session.beatBuffers[nextIdx]) {
-          startVoiceBeat(session, nextIdx);
-          return;
-        }
-        session.beatIndex = nextIdx;
-        session.beatStartedAtMs = performance.now();
-        setIntroBeatIndex(nextIdx);
+      // Silent fallback mode (when voice TTS is unavailable)
+      const t = Math.max(0, (performance.now() - session.startedAtMs) / 1000);
+      if (t >= session.totalDurationSec) {
+        finishIntroToMaple();
         return;
       }
-      const frac = beatElapsed / Math.max(0.1, curDur);
-      setIntroElapsedSec(prefixDur + beatElapsed);
-      engineRef.current?.setIntroFlyoverProgress(
-        (session.beatIndex + frac) / STORY_FLYOVER_BEATS.length
-      );
+      let idx = session.beatWindows.findIndex((w) => t >= w.startSec && t < w.endSec);
+      if (idx < 0) idx = STORY_FLYOVER_BEATS.length - 1;
+      const win = session.beatWindows[idx] || { startSec: 0, endSec: session.totalDurationSec };
+      const frac = Math.min(1, Math.max(0, (t - win.startSec) / Math.max(0.1, win.endSec - win.startSec)));
+      session.beatIndex = idx;
+      setIntroBeatIndex(idx);
+      setIntroElapsedSec(t);
+      engineRef.current?.setIntroFlyoverProgress((idx + frac) / STORY_FLYOVER_BEATS.length);
     }, 60);
     return () => window.clearInterval(interval);
-  }, [screen, finishIntroToMaple, startVoiceBeat]);
+  }, [screen, finishIntroToMaple]);
 
   useEffect(() => {
     return () => {
@@ -1855,18 +1751,20 @@ export default function App() {
 
     const controller = new AbortController();
     introAbortRef.current = controller;
+    const defaultWindows = STORY_FLYOVER_BEATS.map((b) => ({
+      startSec: b.startSec,
+      endSec: b.endSec,
+    }));
     const session: NonNullable<typeof introSessionRef.current> = {
       aborted: false,
       mode: 'loading',
       beatIndex: 0,
-      beatDurations: STORY_FLYOVER_BEATS.map((b) => b.endSec - b.startSec),
-      beatStartedAtMs: performance.now(),
-      beatStartedAtCtxTime: 0,
+      beatWindows: defaultWindows,
+      totalDurationSec: STORY_FLYOVER_DURATION_SEC,
+      startedAtMs: performance.now(),
+      startedAtCtxTime: 0,
       currentSource: null,
-      beatBuffers: new Array(STORY_FLYOVER_BEATS.length).fill(null),
-      beatFailed: new Array(STORY_FLYOVER_BEATS.length).fill(false),
       pauseTimeoutId: null,
-      waitingForBeatIdx: null,
     };
     introSessionRef.current = session;
 
@@ -1878,58 +1776,86 @@ export default function App() {
     engineRef.current?.setIntroFlyoverProgress(0);
     setScreen('intro');
 
-    // Fetch each beat in order so Beat 1 starts right alongside Beat 1 text while Beats 2..6 buffer behind it
-    void (async () => {
-      for (let i = 0; i < STORY_FLYOVER_BEATS.length; i++) {
-        if (session.aborted || controller.signal.aborted) return;
-        try {
-          const res = await fetch('/api/tts/beat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ index: i, text: STORY_FLYOVER_BEATS[i].line }),
-            signal: controller.signal,
-          });
-          if (!res.ok) throw new Error('TTS unavailable');
-          const data = (await res.json()) as { audioBase64?: string; durationSec?: number };
-          if (session.aborted || controller.signal.aborted || !data?.audioBase64) return;
+    // Fetch ONE continuous single-voice studio narration + server-aligned beat timestamps
+    void fetch('/api/tts/intro-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('TTS unavailable');
+        const data = (await res.json()) as {
+          audioBase64?: string;
+          durationSec?: number;
+          beatWindows?: { startSec: number; endSec: number }[];
+        };
+        if (session.aborted || controller.signal.aborted || !data?.audioBase64) return;
 
-          const binStr = window.atob(data.audioBase64);
-          const bytes = new Uint8Array(binStr.length);
-          for (let j = 0; j < binStr.length; j++) {
-            bytes[j] = binStr.charCodeAt(j);
-          }
-          const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
-          if (session.aborted || controller.signal.aborted) return;
-
-          session.beatBuffers[i] = decoded;
-          session.beatDurations[i] = decoded.duration || data.durationSec || 5.5;
-          setIntroTotalSec(session.beatDurations.reduce((acc, d) => acc + d, 0));
-
-          if (i === 0 && session.mode === 'loading') {
-            setIntroVoiceReady(true);
-            startVoiceBeat(session, 0);
-          } else if (session.waitingForBeatIdx === i) {
-            setIntroVoiceReady(true);
-            startVoiceBeat(session, i);
-          }
-        } catch {
-          if (session.aborted || controller.signal.aborted) return;
-          session.beatFailed[i] = true;
-          if (i === 0 && session.mode === 'loading') {
-            session.mode = 'silent';
-            session.beatStartedAtMs = performance.now();
-            break;
-          }
-          if (session.waitingForBeatIdx === i) {
-            session.waitingForBeatIdx = null;
-            session.mode = 'silent';
-            session.beatIndex = i;
-            session.beatStartedAtMs = performance.now();
-            setIntroBeatIndex(i);
-          }
+        const binStr = window.atob(data.audioBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let j = 0; j < binStr.length; j++) {
+          bytes[j] = binStr.charCodeAt(j);
         }
-      }
-    })();
+        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+        if (session.aborted || controller.signal.aborted) return;
+
+        const actualDur = decoded.duration || data.durationSec || STORY_FLYOVER_DURATION_SEC;
+        const scale = data.durationSec && data.durationSec > 0 ? actualDur / data.durationSec : 1;
+        const syncedWindows =
+          Array.isArray(data.beatWindows) && data.beatWindows.length === STORY_FLYOVER_BEATS.length
+            ? data.beatWindows.map((w, idx) => ({
+                startSec: idx === 0 ? 0 : w.startSec * scale,
+                endSec:
+                  idx === STORY_FLYOVER_BEATS.length - 1 ? actualDur : w.endSec * scale,
+              }))
+            : STORY_FLYOVER_BEATS.map((_, idx) => ({
+                startSec: (idx / STORY_FLYOVER_BEATS.length) * actualDur,
+                endSec: ((idx + 1) / STORY_FLYOVER_BEATS.length) * actualDur,
+              }));
+
+        const gain = introGainRef.current;
+        if (!gain || ctx.state === 'closed') {
+          session.mode = 'silent';
+          session.startedAtMs = performance.now();
+          return;
+        }
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+
+        const source = ctx.createBufferSource();
+        source.buffer = decoded;
+        source.connect(gain);
+        session.currentSource = source;
+        session.beatWindows = syncedWindows;
+        session.totalDurationSec = actualDur;
+        session.mode = 'voice';
+        session.beatIndex = 0;
+        session.startedAtCtxTime = ctx.currentTime;
+        session.startedAtMs = performance.now();
+        setIntroBeatIndex(0);
+        setIntroTotalSec(actualDur);
+        setIntroVoiceReady(true);
+
+        source.onended = () => {
+          if (session.currentSource === source) {
+            session.currentSource = null;
+          }
+          if (session.aborted || introSessionRef.current !== session) return;
+          session.pauseTimeoutId = window.setTimeout(() => {
+            session.pauseTimeoutId = null;
+            if (session.aborted || introSessionRef.current !== session) return;
+            finishIntroToMaple();
+          }, 380);
+        };
+
+        source.start(0);
+      })
+      .catch(() => {
+        if (session.aborted || controller.signal.aborted) return;
+        session.mode = 'silent';
+        session.startedAtMs = performance.now();
+      });
   };
 
   const activeObjective = useMemo(() => getActiveObjective(gameState), [gameState]);
