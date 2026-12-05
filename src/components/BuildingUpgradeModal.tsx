@@ -94,16 +94,30 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     const curIdx = isOwned ? st.level - 1 : 0;
     const nextIdx = isOwned ? Math.min(2, st.level) : 0;
 
+    const isLocalGrant = def.ownershipModel === 'local_grant';
+
     return (
       <>
         <div className="px-5 py-4 bg-[#151a24] border-b border-slate-800 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400 flex items-center gap-1.5 flex-wrap">
               <Store className="w-3.5 h-3.5 shrink-0" />
               <span>{def.category}</span>
+              {def.isRooftop && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-amber-300">Rooftop</span>
+                </>
+              )}
               <span className="text-slate-600">·</span>
               <span className={isOwned ? 'text-emerald-400' : 'text-amber-300'}>
-                {isOwned ? `Owned Level ${st.level}/3` : 'For Sale'}
+                {isOwned
+                  ? isLocalGrant
+                    ? `Partner Grant Lv.${st.level}/3`
+                    : `Owned Level ${st.level}/3`
+                  : isLocalGrant
+                  ? `Needs Micro-Grant`
+                  : 'For Sale'}
               </span>
             </div>
             <h2 className="text-base font-display font-bold text-slate-100 truncate mt-0.5">
@@ -123,10 +137,27 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
         <div className="p-5 space-y-4">
           <p className="text-xs text-slate-300 leading-relaxed">{def.description}</p>
 
+          {isLocalGrant && def.ownerName && (
+            <div className="px-3 py-2 rounded border border-sky-800/60 bg-sky-950/30 text-[11px] text-sky-200 leading-snug">
+              Owned &amp; operated by <strong className="text-white">{def.ownerName}</strong>. Your micro-grant leaves ownership in local hands while returning a daily profit share plus{' '}
+              <span className="text-emerald-300 font-mono">
+                +{def.vitalityBonus?.[curIdx] ?? 0} vitality
+              </span>{' '}
+              and{' '}
+              <span className="text-emerald-300 font-mono">
+                -{def.heatReliefBonus?.[curIdx] ?? 0} heat
+              </span>.
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
             <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
               <div className="text-[10px] text-slate-500">
-                {isOwned && !isMax ? `Lv.${st.level} → Lv.${st.level + 1} Profit` : 'Daily Profit'}
+                {isOwned && !isMax
+                  ? `Lv.${st.level} → Lv.${st.level + 1} ${isLocalGrant ? 'Share' : 'Profit'}`
+                  : isLocalGrant
+                  ? 'Profit Share'
+                  : 'Daily Profit'}
               </div>
               <div className="text-emerald-400 font-semibold mt-0.5">
                 +{def.dailyNetProfitLTC[curIdx].toFixed(2)}
@@ -173,7 +204,9 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             {isMax ? (
               <div className="w-full py-2.5 px-4 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                 <Check className="w-4 h-4 shrink-0" />
-                <span>Flagship Level 3 Active</span>
+                <span>
+                  {isLocalGrant ? 'Flagship Local Co-Op Level 3 Active' : 'Flagship Level 3 Active'}
+                </span>
               </div>
             ) : !isUnlocked && !isOwned ? (
               <button
@@ -193,7 +226,11 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
                 <Coins className="w-4 h-4 shrink-0" />
                 <span>
                   {isOwned
-                    ? `Renovate Storefront to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                    ? isLocalGrant
+                      ? `Expand Partner Grant to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                      : `Renovate Storefront to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                    : isLocalGrant
+                    ? `Fund Micro-Grant (${nextCost.toFixed(2)} LTC)`
                     : `Buy Storefront Deed (${nextCost.toFixed(2)} LTC)`}
                 </span>
               </button>

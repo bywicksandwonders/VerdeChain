@@ -5,7 +5,9 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Cpu,
   Crosshair,
+  HeartPulse,
   Landmark,
   Map as MapIcon,
   Navigation,
@@ -27,6 +29,7 @@ import {
   FACILITY_TIERS,
   GROW_PROPERTIES,
   GROW_PROPERTY_ORDER,
+  TASHA_MINING_TIERS,
 } from '../data/catalog';
 import {
   ARMS_DEALER_SPOT,
@@ -39,7 +42,10 @@ import {
   CIVIC_LOT_SPOTS,
   CIVIC_SLUM_LOTS,
   DISTRIBUTOR_SPOTS,
+  DOCTOR_HASH_SPOT,
   FACILITY_PORTALS,
+  TASHA_MINING_SPOT,
+  TASHA_ROOF_RIG_SPOT,
 } from '../data/cityMap';
 import { getVenueById } from '../data/venues';
 import {
@@ -59,9 +65,10 @@ interface CityMapModalProps {
   waypoint: MapWaypoint | null;
   onSetWaypoint: (wp: MapWaypoint | null) => void;
   onInspectTarget: (target: BuildingModalTarget) => void;
+  onOpenAlly?: (ally: 'doctor_hash' | 'tasha_mining') => void;
 }
 
-type MapFilter = 'all' | 'ops' | 'businesses' | 'arms' | 'civic' | 'buildings' | 'buyers';
+type MapFilter = 'all' | 'ops' | 'allies' | 'businesses' | 'arms' | 'civic' | 'buildings' | 'buyers';
 
 // Crisp inline SVG path constants in centered -4.5..4.5 local marker coordinates
 const SHOP_SYMBOL_PATH =
@@ -82,6 +89,8 @@ interface MapPoi {
   statusTone: 'emerald' | 'sky' | 'amber' | 'slate' | 'rose';
   x: number;
   z: number;
+  isRooftop?: boolean;
+  allyTarget?: 'doctor_hash' | 'tasha_mining';
   inspectTarget?: BuildingModalTarget;
 }
 
@@ -96,6 +105,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   waypoint,
   onSetWaypoint,
   onInspectTarget,
+  onOpenAlly,
 }) => {
   const [filter, setFilter] = useState<MapFilter>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -233,20 +243,26 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       const lvl = state.ownedBusinesses?.[spot.businessId]?.level ?? 0;
       const unlocked = isBusinessUnlockedByGrowth(state, spot.businessId);
       const reqTier = getBusinessUnlockTier(spot.businessId);
+      const isLocalGrant = def.ownershipModel === 'local_grant';
       list.push({
         key: `biz:${spot.businessId}`,
         category: 'businesses',
-        title: def.name,
+        title: def.isRooftop ? `${def.name} (Roof)` : def.name,
         subtitle: `${def.category} · +${def.dailyNetProfitLTC[Math.max(0, lvl - 1)].toFixed(2)} Ł/d`,
         status:
           lvl > 0
-            ? `Owned Lv.${lvl}/3`
+            ? isLocalGrant
+              ? `Grant Lv.${lvl}/3`
+              : `Owned Lv.${lvl}/3`
             : unlocked
-            ? `Buy ${def.buyCostLTC.toFixed(2)} Ł`
+            ? isLocalGrant
+              ? `Grant ${def.buyCostLTC.toFixed(2)} Ł`
+              : `Buy ${def.buyCostLTC.toFixed(2)} Ł`
             : `Unlocks Tier ${reqTier}`,
-        statusTone: lvl > 0 ? 'emerald' : unlocked ? 'sky' : 'slate',
+        statusTone: lvl > 0 ? 'emerald' : unlocked ? (def.isRooftop ? 'amber' : 'sky') : 'slate',
         x: spot.x,
         z: spot.z,
+        isRooftop: Boolean(def.isRooftop),
         inspectTarget: { kind: 'business', id: spot.businessId },
       });
     }
@@ -317,6 +333,49 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
         statusTone: unlocked ? 'amber' : 'slate',
         x: spot.x,
         z: spot.z,
+      });
+    }
+
+    const dhDone = state.doctorHash?.contractsCompleted ?? 0;
+    const dhFree = Boolean(state.doctorHash?.freeClinicUnlocked);
+    list.push({
+      key: 'ally:doctor_hash',
+      category: 'allies',
+      title: DOCTOR_HASH_SPOT.name,
+      subtitle: `${DOCTOR_HASH_SPOT.title} · Discounted Medical Contracts`,
+      status: dhFree ? `Free Clinic (${dhDone} filled)` : `Contracts (${dhDone}/3 Free Care)`,
+      statusTone: 'emerald',
+      x: DOCTOR_HASH_SPOT.x,
+      z: DOCTOR_HASH_SPOT.z,
+      allyTarget: 'doctor_hash',
+    });
+
+    const tTier = state.tashaMining?.tier ?? 0;
+    const tDef = tTier > 0 ? TASHA_MINING_TIERS.find((t) => t.tier === tTier) : null;
+    list.push({
+      key: 'ally:tasha_mining',
+      category: 'allies',
+      title: `${TASHA_MINING_SPOT.name} · LTC Mining Co-Op`,
+      subtitle: `${TASHA_MINING_SPOT.title} · Roof Rig on Foundry Press`,
+      status: tDef ? `Tier ${tTier}/4 (${tDef.hashRateMHs} MH/s)` : 'Launch Co-Op Mining',
+      statusTone: 'sky',
+      x: TASHA_MINING_SPOT.x,
+      z: TASHA_MINING_SPOT.z,
+      allyTarget: 'tasha_mining',
+    });
+
+    if (tTier > 0) {
+      list.push({
+        key: 'ally:tasha_roof',
+        category: 'allies',
+        title: 'Foundry Press Roof Mining Array',
+        subtitle: `Tasha Co-Op Tier ${tTier} (${tDef?.dailyPayoutLTC.toFixed(2) ?? '0.00'} Ł/d)`,
+        status: 'Walk Stairs to Roof',
+        statusTone: 'sky',
+        x: TASHA_ROOF_RIG_SPOT.x,
+        z: TASHA_ROOF_RIG_SPOT.z,
+        isRooftop: true,
+        allyTarget: 'tasha_mining',
       });
     }
 
@@ -472,7 +531,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     [
                       ['all', 'All'],
                       ['ops', 'Grow Ops'],
-                      ['businesses', 'Shops'],
+                      ['allies', 'Allies'],
+                      ['businesses', 'Shops & Roofs'],
                       ['arms', 'Arms'],
                       ['civic', 'Civic'],
                       ['buildings', 'Buildings'],
@@ -823,6 +883,87 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         );
                       }
 
+                      if (poi.category === 'allies') {
+                        const isHash = poi.key === 'ally:doctor_hash';
+                        const isRoofRig = poi.key === 'ally:tasha_roof';
+                        const tag = isHash ? 'HASH' : isRoofRig ? 'RIG' : 'CO-OP';
+                        return (
+                          <g
+                            key={poi.key}
+                            className="cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (dragRef.current.movedPx > 7) return;
+                              setSelectedKey(poi.key);
+                            }}
+                          >
+                            {isSel && (
+                              <circle
+                                cx={px}
+                                cy={py}
+                                r={13}
+                                fill="none"
+                                stroke="#ffffff"
+                                strokeWidth={1.8}
+                              />
+                            )}
+                            {isHash ? (
+                              <>
+                                <circle
+                                  cx={px}
+                                  cy={py}
+                                  r={9}
+                                  fill="#064e3b"
+                                  stroke={isSel ? '#ffffff' : '#10b981'}
+                                  strokeWidth={1.7}
+                                />
+                                <path
+                                  d={`M ${px - 1.4} ${py - 4.5} H ${px + 1.4} V ${py - 1.4} H ${px + 4.5} V ${py + 1.4} H ${px + 1.4} V ${py + 4.5} H ${px - 1.4} V ${py + 1.4} H ${px - 4.5} V ${py - 1.4} H ${px - 1.4} Z`}
+                                  fill="#ecfdf5"
+                                />
+                              </>
+                            ) : (
+                              <>
+                                <polygon
+                                  points={`${px},${py - 9.5} ${px + 9.5},${py} ${px},${py + 9.5} ${px - 9.5},${py}`}
+                                  fill="#0c4a6e"
+                                  stroke={isSel ? '#ffffff' : '#38bdf8'}
+                                  strokeWidth={1.6}
+                                />
+                                <rect
+                                  x={px - 3}
+                                  y={py - 3}
+                                  width={6}
+                                  height={6}
+                                  fill="#e0f2fe"
+                                />
+                              </>
+                            )}
+                            <rect
+                              x={px - 14}
+                              y={py + 10.5}
+                              width={28}
+                              height={9}
+                              rx={2}
+                              fill="#0b1220"
+                              stroke={isHash ? '#10b981' : '#38bdf8'}
+                              strokeWidth={0.8}
+                            />
+                            <text
+                              x={px}
+                              y={py + 17}
+                              textAnchor="middle"
+                              fill={isHash ? '#a7f3d0' : '#bae6fd'}
+                              fontSize="6.1"
+                              fontFamily="monospace"
+                              fontWeight="800"
+                            >
+                              {tag}
+                            </text>
+                          </g>
+                        );
+                      }
+
                       const symbolPath =
                         poi.category === 'businesses'
                           ? SHOP_SYMBOL_PATH
@@ -842,6 +983,14 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             setSelectedKey(poi.key);
                           }}
                         >
+                          {poi.isRooftop && (
+                            <polygon
+                              points={`${px},${py - 11.5} ${px + 5.5},${py - 7} ${px - 5.5},${py - 7}`}
+                              fill="#fbbf24"
+                              stroke="#090d16"
+                              strokeWidth={0.8}
+                            />
+                          )}
                           <circle
                             cx={px}
                             cy={py}
@@ -1181,12 +1330,16 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <span>Pin</span>
                       </button>
                     )}
-                    {selectedPoi?.inspectTarget && (
+                    {(selectedPoi?.inspectTarget || (selectedPoi?.allyTarget && onOpenAlly)) && (
                       <button
                         type="button"
                         onClick={() => {
                           onClose();
-                          onInspectTarget(selectedPoi.inspectTarget!);
+                          if (selectedPoi.inspectTarget) {
+                            onInspectTarget(selectedPoi.inspectTarget);
+                          } else if (selectedPoi.allyTarget && onOpenAlly) {
+                            onOpenAlly(selectedPoi.allyTarget);
+                          }
                         }}
                         className="min-h-[44px] px-3 rounded-lg bg-[#345D9D] text-white text-xs font-semibold flex items-center gap-1"
                       >
@@ -1315,17 +1468,21 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <Navigation className="w-3 h-3 shrink-0" />
                         <span>Set GPS Pin</span>
                       </button>
-                      {selectedPoi.inspectTarget && (
+                      {(selectedPoi.inspectTarget || (selectedPoi.allyTarget && onOpenAlly)) && (
                         <button
                           type="button"
                           onClick={() => {
                             onClose();
-                            onInspectTarget(selectedPoi.inspectTarget!);
+                            if (selectedPoi.inspectTarget) {
+                              onInspectTarget(selectedPoi.inspectTarget);
+                            } else if (selectedPoi.allyTarget && onOpenAlly) {
+                              onOpenAlly(selectedPoi.allyTarget);
+                            }
                           }}
                           className="flex-1 min-h-[38px] py-1.5 px-2.5 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-[11px] font-semibold flex items-center justify-center gap-1"
                         >
                           <Building2 className="w-3 h-3 shrink-0" />
-                          <span>Upgrade</span>
+                          <span>{selectedPoi.allyTarget ? 'Open Ally' : 'Upgrade'}</span>
                         </button>
                       )}
                     </div>
@@ -1341,6 +1498,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     const Icon =
                       poi.category === 'ops'
                         ? PotLeafIcon
+                        : poi.category === 'allies'
+                        ? poi.key === 'ally:doctor_hash'
+                          ? HeartPulse
+                          : Cpu
                         : poi.category === 'arms'
                         ? ArmsBadgeIcon
                         : poi.category === 'businesses'
@@ -1366,6 +1527,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             className={`w-4 h-4 shrink-0 ${
                               poi.category === 'ops'
                                 ? 'text-emerald-400'
+                                : poi.category === 'allies'
+                                ? poi.key === 'ally:doctor_hash'
+                                  ? 'text-emerald-400'
+                                  : 'text-sky-400'
                                 : poi.category === 'arms'
                                 ? 'text-amber-300'
                                 : 'text-slate-400'
@@ -1410,25 +1575,25 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                     <PotLeafIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     Grow Ops
                   </span>
+                  <span className="flex items-center gap-1.5 text-emerald-300">
+                    <HeartPulse className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    Doctor Hash
+                  </span>
+                  <span className="flex items-center gap-1.5 text-sky-300">
+                    <Cpu className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    Tasha Mining
+                  </span>
                   <span className="flex items-center gap-1.5 text-amber-300">
                     <ArmsBadgeIcon className="w-4 h-4 shrink-0" />
                     Arms Shop
                   </span>
                   <span className="flex items-center gap-1.5 text-sky-300">
                     <Store className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                    Storefronts
+                    Shops &amp; Roofs
                   </span>
                   <span className="flex items-center gap-1.5 text-teal-300">
                     <Landmark className="w-3.5 h-3.5 text-teal-400 shrink-0" />
                     Civic Lots
-                  </span>
-                  <span className="flex items-center gap-1.5 text-slate-300">
-                    <Building2 className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                    Buildings
-                  </span>
-                  <span className="flex items-center gap-1.5 text-amber-300">
-                    <UserCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    Buyers
                   </span>
                   <span className="flex items-center gap-1.5 text-rose-300">
                     <Shield className="w-3.5 h-3.5 text-rose-400 shrink-0" />

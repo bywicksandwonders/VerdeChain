@@ -269,17 +269,25 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
               const hp = Math.round(state.playerHP ?? 100);
               const maxHp = Math.round(state.maxPlayerHP ?? 100);
               const hpPct = Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100));
-              const canHeal = hp < maxHp && state.balanceLTC >= MEDKIT_COST_LTC + 0.0003;
+              const freeClinic = Boolean(state.doctorHash?.freeClinicUnlocked);
+              const canHeal =
+                hp < maxHp && (freeClinic || state.balanceLTC >= MEDKIT_COST_LTC + 0.0003);
               return (
                 <div className="p-3 rounded border border-rose-900/60 bg-[#18141c] space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
                         <HeartPulse className="w-3.5 h-3.5 shrink-0" />
-                        <span>Trauma Medkit (+{MEDKIT_HEAL_AMOUNT} HP)</span>
+                        <span>
+                          {freeClinic
+                            ? 'Mercy Clinic Trauma Care (Full Heal)'
+                            : `Trauma Medkit (+${MEDKIT_HEAL_AMOUNT} HP)`}
+                        </span>
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                        Patches bullet and melee wounds on the spot. Keeps your Carry Bag out of Mercy Clinic extraction.
+                        {freeClinic
+                          ? 'Doctor Hash compassionate care active: restores 100% HP at zero LTC cost.'
+                          : 'Patches bullet and melee wounds on the spot. Keeps your Carry Bag out of Mercy Clinic extraction.'}
                       </div>
                     </div>
                     <button
@@ -292,7 +300,7 @@ export const SupplyMarketApp: React.FC<SupplyMarketAppProps> = ({
                           : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      {hp >= maxHp ? 'Full HP' : `${MEDKIT_COST_LTC.toFixed(2)} LTC`}
+                      {hp >= maxHp ? 'Full HP' : freeClinic ? 'Free (Clinic)' : `${MEDKIT_COST_LTC.toFixed(2)} LTC`}
                     </button>
                   </div>
                   <div className="space-y-1">

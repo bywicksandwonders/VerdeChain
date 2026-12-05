@@ -45,7 +45,8 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
   const hp = Math.round(state.playerHP ?? 100);
   const maxHp = Math.round(state.maxPlayerHP ?? 100);
   const hpPct = Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100));
-  const canHeal = hp < maxHp && state.balanceLTC >= MEDKIT_COST_LTC + 0.0003;
+  const freeClinic = Boolean(state.doctorHash?.freeClinicUnlocked);
+  const canHeal = hp < maxHp && (freeClinic || state.balanceLTC >= MEDKIT_COST_LTC + 0.0003);
   const ownedWeapons = state.ownedWeapons || ['compact_9mm'];
   const ammoMap = state.weaponAmmo || {};
 
@@ -123,10 +124,16 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
                       <HeartPulse className="w-3.5 h-3.5 shrink-0" />
-                      <span>Surplus Trauma Kit (+{MEDKIT_HEAL_AMOUNT} HP)</span>
+                      <span>
+                        {freeClinic
+                          ? 'Mercy Clinic Trauma Care (Full Heal)'
+                          : `Surplus Trauma Kit (+${MEDKIT_HEAL_AMOUNT} HP)`}
+                      </span>
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                      Immediate combat dressing before taking on Hollow Veil squads.
+                      {freeClinic
+                        ? 'Doctor Hash compassionate care active: restores 100% HP at zero LTC cost.'
+                        : 'Immediate combat dressing before taking on Hollow Veil squads.'}
                     </div>
                   </div>
                   <button
@@ -139,7 +146,7 @@ export const ArmsDealerModal: React.FC<ArmsDealerModalProps> = ({
                         : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                     }`}
                   >
-                    {hp >= maxHp ? 'Full HP' : `${MEDKIT_COST_LTC.toFixed(2)} LTC`}
+                    {hp >= maxHp ? 'Full HP' : freeClinic ? 'Free (Clinic)' : `${MEDKIT_COST_LTC.toFixed(2)} LTC`}
                   </button>
                 </div>
                 <div className="space-y-1">

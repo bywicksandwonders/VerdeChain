@@ -84,8 +84,98 @@ function measureWavDurationSec(buf: Buffer): number {
   return Math.max(1.0, +(chunk.dataSize / byteRate).toFixed(3));
 }
 
+function trimWavSilence(
+  buf: Buffer,
+  leadPadSec = 0.05,
+  tailPadSec = 0.14
+): { buffer: Buffer; trimmedLeadSec: number; durationSec: number } {
+  const chunk = findWavDataChunk(buf);
+  if (!chunk || chunk.dataSize < 1024) {
+    return { buffer: buf, trimmedLeadSec: 0, durationSec: measureWavDurationSec(buf) };
+  }
+
+  const audioFormat = buf.readUInt16LE(20);
+  const channels = Math.max(1, buf.readUInt16LE(22));
+  const sampleRate = Math.max(8000, buf.readUInt32LE(24));
+  const bitsPerSample = Math.max(8, buf.readUInt16LE(34));
+  const byteRate = Math.max(1, buf.readUInt32LE(28));
+  const bytesPerFrame = Math.max(1, channels * (bitsPerSample / 8));
+  const totalFrames = Math.floor(chunk.dataSize / bytesPerFrame);
+  const winFrames = Math.max(80, Math.floor(sampleRate * 0.01)); // 10ms resolution
+
+  const rmsList: number[] = [];
+  let peakRms = 0;
+
+  for (let f = 0; f + winFrames <= totalFrames; f += winFrames) {
+    let sumSq = 0;
+    for (let k = 0; k < winFrames; k++) {
+      const bytePos = chunk.dataOffset + (f + k) * bytesPerFrame;
+      let sample = 0;
+      if (audioFormat === 3 && bitsPerSample === 32) {
+        sample = buf.readFloatLE(bytePos);
+      } else if (bitsPerSample === 16) {
+        sample = buf.readInt16LE(bytePos) / 32768;
+      }
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / winFrames);
+    rmsList.push(rms);
+    if (rms > peakRms) peakRms = rms;
+  }
+
+  if (rmsList.length === 0 || peakRms <= 0.001) {
+    return { buffer: buf, trimmedLeadSec: 0, durationSec: +(chunk.dataSize / byteRate).toFixed(3) };
+  }
+
+  const speechThreshold = Math.max(0.012, peakRms * 0.045);
+  let firstWin = 0;
+  while (firstWin < rmsList.length && rmsList[firstWin] < speechThreshold) {
+    firstWin++;
+  }
+  let lastWin = rmsList.length - 1;
+  while (lastWin > firstWin && rmsList[lastWin] < speechThreshold) {
+    lastWin--;
+  }
+
+  if (firstWin >= rmsList.length) {
+    return { buffer: buf, trimmedLeadSec: 0, durationSec: +(chunk.dataSize / byteRate).toFixed(3) };
+  }
+
+  const leadPadFrames = Math.floor(sampleRate * leadPadSec);
+  const tailPadFrames = Math.floor(sampleRate * tailPadSec);
+  const startFrame = Math.max(0, firstWin * winFrames - leadPadFrames);
+  const endFrame = Math.min(totalFrames, (lastWin + 1) * winFrames + tailPadFrames);
+
+  if (endFrame <= startFrame + winFrames) {
+    return { buffer: buf, trimmedLeadSec: 0, durationSec: +(chunk.dataSize / byteRate).toFixed(3) };
+  }
+
+  const header = Buffer.from(buf.subarray(0, chunk.dataOffset));
+  const pcmSlice = buf.subarray(
+    chunk.dataOffset + startFrame * bytesPerFrame,
+    chunk.dataOffset + endFrame * bytesPerFrame
+  );
+  const out = Buffer.concat([header, pcmSlice]);
+  out.writeUInt32LE(out.length - 8, 4);
+  if (chunk.dataOffset >= 4) {
+    out.writeUInt32LE(pcmSlice.length, chunk.dataOffset - 4);
+  }
+
+  const trimmedLeadSec = +(startFrame / sampleRate).toFixed(3);
+  const durationSec = Math.max(1.0, +(pcmSlice.length / byteRate).toFixed(3));
+  return { buffer: out, trimmedLeadSec, durationSec };
+}
+
+function estimateSpokenWeights(lines: string[]): number[] {
+  return lines.map((line) => {
+    const normalized = line.replace(/\bLTC\b/g, 'L T C  ');
+    const pauseMarks = (normalized.match(/[.,—?!]/g) ?? []).length;
+    return Math.max(12, normalized.length + pauseMarks * 4 + 6);
+  });
+}
+
 function buildProportionalBeatWindows(lines: string[], totalSec: number): BeatWindow[] {
-  const weights = lines.map((l) => Math.max(10, l.length + 4));
+  const weights = estimateSpokenWeights(lines);
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   let cursor = 0;
   return weights.map((w, idx) => {
@@ -146,20 +236,21 @@ function computeBeatWindowsFromWav(
     } else if (startWin >= 0) {
       const len = (i - startWin) * 0.02;
       const mid = ((startWin + i) / 2) * 0.02;
-      if (len >= 0.24 && mid > 2.0 && mid < totalSec - 2.0) {
+      if (len >= 0.22 && mid > 1.8 && mid < totalSec - 1.8) {
         valleys.push({ mid, len });
       }
       startWin = -1;
     }
   }
 
-  const weights = lines.map((l) => Math.max(10, l.length + 4));
+  const weights = estimateSpokenWeights(lines);
   const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const expectedSegs = weights.map((w) => (w / totalWeight) * totalSec);
   const expectedBounds: number[] = [];
   let acc = 0;
   for (let i = 0; i < nBeats - 1; i++) {
-    acc += weights[i];
-    expectedBounds.push((acc / totalWeight) * totalSec);
+    acc += expectedSegs[i];
+    expectedBounds.push(acc);
   }
 
   // Pick optimal increasing silence-valley split points matching the beat script proportions
@@ -167,6 +258,8 @@ function computeBeatWindowsFromWav(
   if (valleys.length < numBounds) {
     return buildProportionalBeatWindows(lines, totalSec);
   }
+
+  const boundTolerance = Math.max(4.5, totalSec * 0.18);
 
   // DP: dp[b][v] = best score placing boundary b (0..numBounds-1) at valley v
   const dp: number[][] = Array.from({ length: numBounds }, () =>
@@ -178,20 +271,30 @@ function computeBeatWindowsFromWav(
 
   for (let v = 0; v < valleys.length; v++) {
     const exp = expectedBounds[0];
-    if (valleys[v].mid >= exp * 0.45 && valleys[v].mid <= exp * 1.65) {
-      dp[0][v] = valleys[v].len - Math.abs(valleys[v].mid - exp) * 0.55;
+    if (valleys[v].mid >= expectedSegs[0] * 0.42 && valleys[v].mid <= expectedSegs[0] * 1.85) {
+      dp[0][v] =
+        Math.min(1.8, valleys[v].len) * 2.2 - Math.abs(valleys[v].mid - exp) * 0.45;
     }
   }
 
   for (let b = 1; b < numBounds; b++) {
     const exp = expectedBounds[b];
-    const minSeg = ((weights[b] / totalWeight) * totalSec) * 0.42;
+    const minSeg = expectedSegs[b] * 0.42;
+    const maxSeg = expectedSegs[b] * 1.85;
     for (let v = b; v < valleys.length; v++) {
-      if (Math.abs(valleys[v].mid - exp) > totalSec * 0.16) continue;
-      const selfScore = valleys[v].len - Math.abs(valleys[v].mid - exp) * 0.55;
+      if (Math.abs(valleys[v].mid - exp) > boundTolerance) continue;
+      if (b === numBounds - 1) {
+        const lastSeg = totalSec - valleys[v].mid;
+        if (lastSeg < expectedSegs[nBeats - 1] * 0.45 || lastSeg > expectedSegs[nBeats - 1] * 1.75) {
+          continue;
+        }
+      }
+      const selfScore =
+        Math.min(1.8, valleys[v].len) * 2.2 - Math.abs(valleys[v].mid - exp) * 0.45;
       for (let pv = b - 1; pv < v; pv++) {
         if (dp[b - 1][pv] === -Infinity) continue;
-        if (valleys[v].mid - valleys[pv].mid < minSeg) continue;
+        const segLen = valleys[v].mid - valleys[pv].mid;
+        if (segLen < minSeg || segLen > maxSeg) continue;
         const cand = dp[b - 1][pv] + selfScore;
         if (cand > dp[b][v]) {
           dp[b][v] = cand;
@@ -256,13 +359,13 @@ async function synthesizeWithKokoro(text: string): Promise<CachedIntroAudio | nu
       if (!wavArrayBuffer || wavArrayBuffer.byteLength <= 256) {
         return null;
       }
-      const wavBuf = Buffer.from(wavArrayBuffer);
+      const trimmed = trimWavSilence(Buffer.from(wavArrayBuffer));
       return {
-        audioBase64: wavBuf.toString('base64'),
+        audioBase64: trimmed.buffer.toString('base64'),
         mimeType: 'audio/wav',
         provider: 'kokoro',
         voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
-        durationSec: measureWavDurationSec(wavBuf),
+        durationSec: trimmed.durationSec,
       };
     } catch (err) {
       console.warn(
@@ -280,7 +383,7 @@ async function synthesizeUnifiedWithKokoro(lines: string[]): Promise<CachedIntro
       const tts = await getKokoroTTS();
       const pcmParts: Buffer[] = [];
       let templateHeader: Buffer | null = null;
-      const windows: BeatWindow[] = [];
+      const rawWindows: BeatWindow[] = [];
       let cursorSec = 0;
 
       for (const line of lines) {
@@ -299,23 +402,32 @@ async function synthesizeUnifiedWithKokoro(lines: string[]): Promise<CachedIntro
         const pcm = buf.subarray(chunk.dataOffset, chunk.dataOffset + chunk.dataSize);
         const byteRate = Math.max(1, buf.readUInt32LE(28));
         const dur = pcm.length / byteRate;
-        windows.push({ startSec: +cursorSec.toFixed(3), endSec: +(cursorSec + dur).toFixed(3) });
+        rawWindows.push({ startSec: +cursorSec.toFixed(3), endSec: +(cursorSec + dur).toFixed(3) });
         cursorSec += dur;
         pcmParts.push(pcm);
       }
 
       if (!templateHeader || pcmParts.length === 0) return null;
       const totalPcmBytes = pcmParts.reduce((a, b) => a + b.length, 0);
-      const out = Buffer.concat([templateHeader, ...pcmParts]);
-      out.writeUInt32LE(out.length - 8, 4);
-      out.writeUInt32LE(totalPcmBytes, templateHeader.length - 4);
+      const rawConcat = Buffer.concat([templateHeader, ...pcmParts]);
+      rawConcat.writeUInt32LE(rawConcat.length - 8, 4);
+      rawConcat.writeUInt32LE(totalPcmBytes, templateHeader.length - 4);
+
+      const trimmed = trimWavSilence(rawConcat);
+      const windows = rawWindows.map((w, idx) => ({
+        startSec: idx === 0 ? 0 : Math.max(0, +(w.startSec - trimmed.trimmedLeadSec).toFixed(3)),
+        endSec:
+          idx === rawWindows.length - 1
+            ? trimmed.durationSec
+            : Math.min(trimmed.durationSec, Math.max(0, +(w.endSec - trimmed.trimmedLeadSec).toFixed(3))),
+      }));
 
       return {
-        audioBase64: out.toString('base64'),
+        audioBase64: trimmed.buffer.toString('base64'),
         mimeType: 'audio/wav',
         provider: 'kokoro',
         voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
-        durationSec: +cursorSec.toFixed(3),
+        durationSec: trimmed.durationSec,
         beatWindows: windows,
       };
     } catch (err) {
@@ -344,7 +456,7 @@ async function callGeminiTTSOnce(
             text,
             speechMetadata: {
               style:
-                'Consistent, grounded, gritty deep male narrator speaking evenly across one continuous scene without shifting tone or accent',
+                'Consistent, grounded, gritty deep male narrator speaking evenly across one continuous scene with clear brief pauses between paragraphs, without shifting tone or accent',
             },
           },
         ],
@@ -363,13 +475,13 @@ async function callGeminiTTSOnce(
   const part = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
   if (!part?.data) return null;
 
-  const wavBuf = Buffer.from(part.data, 'base64');
+  const trimmed = trimWavSilence(Buffer.from(part.data, 'base64'));
   return {
-    audioBase64: part.data,
+    audioBase64: trimmed.buffer.toString('base64'),
     mimeType: part.mimeType || 'audio/wav',
     provider: 'gemini',
     voice: `Fenrir (${model})`,
-    durationSec: measureWavDurationSec(wavBuf),
+    durationSec: trimmed.durationSec,
   };
 }
 
@@ -404,15 +516,14 @@ async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio |
 }
 
 function getOrSynthesizeUnifiedIntro(): Promise<CachedIntroAudio> {
-  const cacheKey = 'unified-intro:fenrir-v2';
+  const lines = STORY_FLYOVER_BEATS.map((b) => b.line);
+  const fullScript = lines.join('\n\n');
+  const cacheKey = `unified-intro:fenrir-v3:${fullScript.length}`;
   const cached = audioCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
   const inFlight = pendingSyntheses.get(cacheKey);
   if (inFlight) return inFlight;
-
-  const lines = STORY_FLYOVER_BEATS.map((b) => b.line);
-  const fullScript = lines.join('\n\n');
 
   const task = (async () => {
     const again = audioCache.get(cacheKey);

@@ -8,6 +8,7 @@ import {
   Check,
   Clock,
   Coins,
+  Cpu,
   Flame,
   GraduationCap,
   HeartPulse,
@@ -22,7 +23,12 @@ import {
   Trees,
   Users,
 } from 'lucide-react';
-import { BUILDING_RENOVATIONS, CITY_BUSINESSES, CITY_UPGRADES } from '../../data/catalog';
+import {
+  BUILDING_RENOVATIONS,
+  CITY_BUSINESSES,
+  CITY_UPGRADES,
+  TASHA_MINING_TIERS,
+} from '../../data/catalog';
 import { getEffectiveCitizenBudget, RESIDENTIAL_HOME_LABELS } from '../../data/citizens';
 import {
   getBusinessUnlockTier,
@@ -45,6 +51,7 @@ interface CivicCityAppProps {
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
   onPayPoliceRetainer?: (days: BribeDurationDays) => void;
+  onUpgradeTashaMining?: () => void;
   onOpenEconomy?: () => void;
 }
 
@@ -78,6 +85,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   onUpgradeBusiness,
   onBuyCityUpgrade,
   onPayPoliceRetainer,
+  onUpgradeTashaMining,
   onOpenEconomy,
 }) => {
   const [tab, setTab] = useState<CivicTab>(initialBusinessId ? 'storefronts' : 'overview');
@@ -321,6 +329,83 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Tasha's Oak & 4th LTC Mining Co-Op */}
+            {(() => {
+              const mining = state.tashaMining || {
+                tier: 0,
+                totalInvestedLTC: 0,
+                lifetimeEarnedLTC: 0,
+                lastPayoutDay: state.day,
+                gridSpilloverLTC: 0,
+              };
+              const curTier =
+                mining.tier > 0
+                  ? TASHA_MINING_TIERS.find((t) => t.tier === mining.tier) ?? null
+                  : null;
+              const nextTier =
+                mining.tier < 4
+                  ? TASHA_MINING_TIERS.find((t) => t.tier === mining.tier + 1) ?? null
+                  : null;
+              const canFund = Boolean(
+                onUpgradeTashaMining &&
+                  nextTier &&
+                  state.balanceLTC >= nextTier.upgradeCostLTC + 0.0005
+              );
+
+              return (
+                <div className="p-3 rounded-lg border border-sky-800/60 bg-[#141b25] space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs font-semibold text-sky-200 flex items-center gap-1.5">
+                      <Cpu className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>Tasha Oak &amp; 4th LTC Mining Co-Op</span>
+                    </div>
+                    <span className="text-xs font-mono font-semibold tabular-nums text-emerald-400 shrink-0">
+                      Tier {mining.tier}/4 · {curTier ? `${curTier.hashRateMHs} MH/s` : 'Unfunded'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums">
+                    <div className="p-1.5 rounded bg-[#0d1118] border border-slate-800">
+                      <div className="text-slate-500">Your Share</div>
+                      <div className="text-blue-400 font-semibold">
+                        +{(curTier?.dailyPayoutLTC ?? 0).toFixed(2)} Ł/d
+                      </div>
+                    </div>
+                    <div className="p-1.5 rounded bg-[#0d1118] border border-slate-800">
+                      <div className="text-slate-500">Civic Grid</div>
+                      <div className="text-amber-300 font-semibold">
+                        +{(curTier?.dailyCivicSpilloverLTC ?? 0).toFixed(2)} Ł/d
+                      </div>
+                    </div>
+                    <div className="p-1.5 rounded bg-[#0d1118] border border-slate-800">
+                      <div className="text-slate-500">Lifetime</div>
+                      <div className="text-emerald-400 font-semibold">
+                        {mining.lifetimeEarnedLTC.toFixed(3)} Ł
+                      </div>
+                    </div>
+                  </div>
+                  {onUpgradeTashaMining && nextTier && (
+                    <button
+                      type="button"
+                      disabled={!canFund}
+                      onClick={onUpgradeTashaMining}
+                      className={`w-full py-2 px-3 rounded text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-1.5 transition-colors ${
+                        canFund
+                          ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {mining.tier === 0
+                          ? `Launch Tier 1 Mining Rig (${nextTier.upgradeCostLTC.toFixed(2)} LTC)`
+                          : `Upgrade Co-Op → Tier ${nextTier.tier} (${nextTier.upgradeCostLTC.toFixed(2)} LTC)`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Your Enterprise vs Greater Economy */}
             <div className="p-3 rounded-lg border border-slate-800 bg-[#171c26] space-y-2.5">
@@ -601,6 +686,8 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
               const canAfford = isUnlocked && state.balanceLTC >= nextCost + 0.0004;
               const curIdx = isOwned ? st.level - 1 : 0;
 
+              const isLocalGrant = biz.ownershipModel === 'local_grant';
+
               return (
                 <div
                   key={biz.id}
@@ -625,8 +712,9 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                         <span className="truncate">{biz.name}</span>
                       </div>
                       <div className="text-[11px] text-slate-400 truncate">
-                        {biz.category} · Baseline {biz.baselineLocalRevenueLTC.toFixed(2)} LTC/d ·{' '}
-                        {biz.baselineJobs} base jobs
+                        {biz.isRooftop ? 'Rooftop · ' : ''}
+                        {biz.ownerName ? `Partner: ${biz.ownerName} · ` : `${biz.category} · `}
+                        Baseline {biz.baselineLocalRevenueLTC.toFixed(2)} LTC/d · {biz.baselineJobs} base jobs
                       </div>
                     </div>
                     <span
@@ -634,7 +722,15 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                         isOwned ? 'text-emerald-400' : isUnlocked ? 'text-slate-400' : 'text-amber-300/90'
                       }`}
                     >
-                      {isOwned ? `Level ${st.level}/3` : isUnlocked ? 'For Sale' : `Tier ${reqTier} Lock`}
+                      {isOwned
+                        ? isLocalGrant
+                          ? `Grant Lv.${st.level}/3`
+                          : `Level ${st.level}/3`
+                        : isUnlocked
+                        ? isLocalGrant
+                          ? 'Micro-Grant'
+                          : 'For Sale'
+                        : `Tier ${reqTier} Lock`}
                     </span>
                   </div>
 
@@ -642,7 +738,9 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-mono tabular-nums pt-0.5">
                     <div className="px-2 py-1 rounded bg-[#0d1118] border border-slate-800/80">
-                      <div className="text-[10px] text-slate-500">Profit/Day</div>
+                      <div className="text-[10px] text-slate-500">
+                        {isLocalGrant ? 'Share/Day' : 'Profit/Day'}
+                      </div>
                       <div className="text-emerald-400">
                         +{biz.dailyNetProfitLTC[curIdx].toFixed(2)} Ł
                       </div>
@@ -654,8 +752,14 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                       </div>
                     </div>
                     <div className="px-2 py-1 rounded bg-[#0d1118] border border-slate-800/80">
-                      <div className="text-[10px] text-slate-500">Jobs Funded</div>
-                      <div className="text-sky-300">+{biz.jobsSupported[curIdx]}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {biz.vitalityBonus ? 'Vitality / Jobs' : 'Jobs Funded'}
+                      </div>
+                      <div className="text-sky-300">
+                        {biz.vitalityBonus
+                          ? `+${biz.vitalityBonus[curIdx]} / +${biz.jobsSupported[curIdx]}`
+                          : `+${biz.jobsSupported[curIdx]}`}
+                      </div>
                     </div>
                     <div className="px-2 py-1 rounded bg-[#0d1118] border border-slate-800/80">
                       <div className="text-[10px] text-slate-500">Demand / Cover</div>
@@ -685,7 +789,9 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                     {isMax ? (
                       <div className="w-full py-1.5 px-3 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                         <Check className="w-3.5 h-3.5 shrink-0" />
-                        <span>Flagship Level 3 Active</span>
+                        <span>
+                          {isLocalGrant ? 'Partner Co-Op Level 3 Active' : 'Flagship Level 3 Active'}
+                        </span>
                       </div>
                     ) : !isUnlocked && !isOwned ? (
                       <div className="w-full py-2 px-3 rounded bg-slate-800/90 border border-slate-700 text-amber-200/90 text-[11px] font-mono text-center">
@@ -703,7 +809,11 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                         <Coins className="w-3.5 h-3.5 shrink-0" />
                         <span>
                           {isOwned
-                            ? `Upgrade to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                            ? isLocalGrant
+                              ? `Expand Partner Grant Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                              : `Upgrade to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
+                            : isLocalGrant
+                            ? `Fund Micro-Grant (${nextCost.toFixed(2)} LTC)`
                             : `Buy Storefront Deed (${nextCost.toFixed(2)} LTC)`}
                         </span>
                       </button>

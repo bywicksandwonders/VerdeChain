@@ -271,7 +271,11 @@ export type CityBusinessId =
   | 'biz_cybercafe'
   | 'biz_roastery'
   | 'biz_hardware'
-  | 'biz_bistro';
+  | 'biz_bistro'
+  | 'biz_roof_hydro'
+  | 'biz_roof_lounge'
+  | 'biz_roof_apothecary'
+  | 'biz_roof_skyexchange';
 
 export type CityUpgradeId =
   | 'streetlights'
@@ -285,11 +289,19 @@ export type CityUpgradeId =
   | 'communityHospital'
   | 'newApartments';
 
+export type BusinessOwnershipModel = 'buyout' | 'local_grant';
+
 export interface CityBusinessDef {
   id: CityBusinessId;
   name: string;
   category: string;
   buildingId: string;
+  ownershipModel?: BusinessOwnershipModel;
+  ownerName?: string;
+  isRooftop?: boolean;
+  elevationY?: number;
+  vitalityBonus?: [number, number, number];
+  heatReliefBonus?: [number, number, number];
   buyCostLTC: number;
   upgradeCosts: [number, number];
   dailyNetProfitLTC: [number, number, number];
@@ -629,7 +641,39 @@ export interface CityStatusMetrics {
   autoBuildingBonusLevel: 0 | 1 | 2 | 3;
   unlockedBusinessCount: number;
   totalBusinessCount: number;
+  rooftopGrantsCount?: number;
+  tashaMiningTier?: number;
   drivers: CityStatusDriver[];
+}
+
+export interface DoctorHashContract {
+  id: string;
+  title: string;
+  patientNote: string;
+  product: SellableProduct;
+  quantity: number;
+  payoutLTC: number;
+  streetValueLTC: number;
+  heatRelief: number;
+  policeStandingBoost: number;
+  tier: 1 | 2 | 3;
+}
+
+export interface DoctorHashState {
+  contractsCompleted: number;
+  totalGramsSupplied: number;
+  totalHeatRelieved: number;
+  totalDiscountedLTC: number;
+  freeClinicUnlocked: boolean;
+  activeContracts: DoctorHashContract[];
+}
+
+export interface TashaMiningState {
+  tier: 0 | 1 | 2 | 3 | 4;
+  totalInvestedLTC: number;
+  lifetimeEarnedLTC: number;
+  lastPayoutDay: number;
+  gridSpilloverLTC: number;
 }
 
 export interface StoryChapterDef {
@@ -741,6 +785,8 @@ export interface GameState {
   civicLevels: Record<CityUpgradeId, number>;
   buildingUpgrades: Record<string, number>;
   districtTasks: DistrictTasksState;
+  doctorHash?: DoctorHashState;
+  tashaMining?: TashaMiningState;
   copBribes: Record<string, number>;
   supplyPreferences: SupplyPreferences;
   citizens: CitizenProfile[];
@@ -779,7 +825,9 @@ export interface NearbyPrompt {
     | 'civic_lot'
     | 'building_renovation'
     | 'arms_dealer'
-    | 'police_cop';
+    | 'police_cop'
+    | 'doctor_hash'
+    | 'tasha_mining';
   id: string | number;
   actionText: string;
   subText?: string;

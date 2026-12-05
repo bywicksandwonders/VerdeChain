@@ -9,6 +9,7 @@ export interface GameSettings {
   lofiTrackIndex: number;
   radioAutoMix: boolean;
   cameraMode: CameraViewMode;
+  cameraModeDefaultedThird?: boolean;
   cameraDistance: number; // 0.75 to 1.45 multiplier
   lookSensitivity: number; // 0.5 to 2.0
   buildingCutaway: boolean;
@@ -25,7 +26,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   lofiEnabled: true,
   lofiTrackIndex: 0,
   radioAutoMix: true,
-  cameraMode: 'first',
+  cameraMode: 'third',
+  cameraModeDefaultedThird: true,
   cameraDistance: 1.0,
   lookSensitivity: 1.0,
   buildingCutaway: true,
@@ -37,7 +39,14 @@ export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const merged: GameSettings = { ...DEFAULT_SETTINGS, ...parsed };
+    if (!parsed.cameraModeDefaultedThird) {
+      merged.cameraMode = 'third';
+      merged.cameraModeDefaultedThird = true;
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }

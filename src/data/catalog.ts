@@ -1087,6 +1087,101 @@ export const CITY_BUSINESSES: CityBusinessDef[] = [
     description:
       'Opens at the base of Commons Crest Tower at Town Growth Tier 3, attracting high-spending newcomers and boosting city GDP.',
   },
+  {
+    id: 'biz_roof_hydro',
+    name: 'Oak Rooftop Hydro & Garden',
+    category: 'Rooftop Urban Farm · Local Partner',
+    buildingId: 'b_sw_2',
+    ownershipModel: 'local_grant',
+    ownerName: 'Rosa Delgado',
+    isRooftop: true,
+    elevationY: 6.45,
+    vitalityBonus: [5, 9, 14],
+    heatReliefBonus: [2, 4, 6],
+    buyCostLTC: 1.85,
+    upgradeCosts: [1.55, 2.75],
+    dailyNetProfitLTC: [0.16, 0.3, 0.5],
+    dailyLocalSpilloverLTC: [0.36, 0.65, 1.05],
+    jobsSupported: [2, 4, 6],
+    demandBonus: [0.04, 0.07, 0.12],
+    stealthBonus: [3, 5, 8],
+    baselineLocalRevenueLTC: 0.25,
+    baselineJobs: 1,
+    sector: 'hydro_supply',
+    description:
+      'Locally owned rooftop raised-bed greenhouse above West Corner Bodega. Fund micro-grants so Rosa keeps ownership while sharing daily co-op dividends and district vitality.',
+  },
+  {
+    id: 'biz_roof_lounge',
+    name: 'Vinyl & Sky Rooftop Lounge',
+    category: 'Rooftop Acoustic Patio · Local Partner',
+    buildingId: 'b_cs_1',
+    ownershipModel: 'local_grant',
+    ownerName: 'Marcus Vance',
+    isRooftop: true,
+    elevationY: 6.65,
+    vitalityBonus: [6, 10, 15],
+    heatReliefBonus: [2, 4, 6],
+    buyCostLTC: 2.65,
+    upgradeCosts: [2.15, 3.6],
+    dailyNetProfitLTC: [0.22, 0.42, 0.68],
+    dailyLocalSpilloverLTC: [0.48, 0.85, 1.35],
+    jobsSupported: [3, 5, 8],
+    demandBonus: [0.06, 0.11, 0.17],
+    stealthBonus: [3, 6, 9],
+    baselineLocalRevenueLTC: 0.35,
+    baselineJobs: 2,
+    sector: 'street_demand',
+    description:
+      'Open-air listening terrace atop Wax & Decks Vinyl Shop. Micro-grants help local sound engineer Marcus book live sets, draw evening traffic, and share net table receipts.',
+  },
+  {
+    id: 'biz_roof_apothecary',
+    name: 'Commons Rooftop Apothecary',
+    category: 'Rooftop Botanical Terrace · Local Partner',
+    buildingId: 'b_se_2',
+    ownershipModel: 'local_grant',
+    ownerName: 'Nadia Chen',
+    isRooftop: true,
+    elevationY: 7.25,
+    vitalityBonus: [7, 12, 18],
+    heatReliefBonus: [3, 5, 8],
+    buyCostLTC: 3.4,
+    upgradeCosts: [2.8, 4.7],
+    dailyNetProfitLTC: [0.28, 0.54, 0.86],
+    dailyLocalSpilloverLTC: [0.62, 1.08, 1.68],
+    jobsSupported: [4, 7, 10],
+    demandBonus: [0.07, 0.12, 0.19],
+    stealthBonus: [5, 8, 13],
+    baselineLocalRevenueLTC: 0.45,
+    baselineJobs: 2,
+    sector: 'neighborhood',
+    description:
+      'Sun-drenched medicinal herb conservatory perched atop Eastside Bakery. Micro-grants expand Nadia Chen’s patient wellness bar and elevate Eastside vitality.',
+  },
+  {
+    id: 'biz_roof_skyexchange',
+    name: 'Copper Kettle Sky Terrace',
+    category: 'Rooftop Roastery & Bar · Deed Buyout',
+    buildingId: 'b_cn_4',
+    ownershipModel: 'buyout',
+    isRooftop: true,
+    elevationY: 7.25,
+    vitalityBonus: [4, 7, 11],
+    heatReliefBonus: [2, 3, 5],
+    buyCostLTC: 8.8,
+    upgradeCosts: [6.2, 10.5],
+    dailyNetProfitLTC: [0.72, 1.24, 1.98],
+    dailyLocalSpilloverLTC: [0.85, 1.42, 2.2],
+    jobsSupported: [4, 7, 11],
+    demandBonus: [0.07, 0.12, 0.18],
+    stealthBonus: [5, 9, 14],
+    baselineLocalRevenueLTC: 0.65,
+    baselineJobs: 3,
+    sector: 'street_demand',
+    description:
+      'Private rooftop espresso patio overlooking Civic Square. Full deed buyout delivers 100% owner profit margins alongside skyline foot traffic.',
+  },
 ];
 
 export const BUSINESS_UNLOCK_GROWTH_TIER: Record<CityBusinessId, 0 | 1 | 2 | 3> = {
@@ -1103,7 +1198,80 @@ export const BUSINESS_UNLOCK_GROWTH_TIER: Record<CityBusinessId, 0 | 1 | 2 | 3> 
   biz_roastery: 1,
   biz_hardware: 2,
   biz_bistro: 3,
+  biz_roof_hydro: 0,
+  biz_roof_lounge: 0,
+  biz_roof_apothecary: 0,
+  biz_roof_skyexchange: 1,
 };
+
+export interface TashaMiningTierDef {
+  tier: 1 | 2 | 3 | 4;
+  name: string;
+  subtitle: string;
+  upgradeCostLTC: number;
+  hashRateMHs: number;
+  dailyPayoutLTC: number;
+  dailyCivicSpilloverLTC: number;
+  vitalityBoost: number;
+  jobsSupported: number;
+  heatDelta: number;
+  hardwareSummary: string;
+}
+
+export const TASHA_MINING_TIERS: TashaMiningTierDef[] = [
+  {
+    tier: 1,
+    name: 'Bodega Scrypt Frame',
+    subtitle: 'Foundry Press Roof · 2 Open-Frame Blades',
+    upgradeCostLTC: 1.4,
+    hashRateMHs: 380,
+    dailyPayoutLTC: 0.28,
+    dailyCivicSpilloverLTC: 0.16,
+    vitalityBoost: 4,
+    jobsSupported: 1,
+    heatDelta: 0,
+    hardwareSummary: 'Two quiet open-frame Scrypt blades and battery inverter mounted on Old Foundry Press roof.',
+  },
+  {
+    tier: 2,
+    name: 'Foundry Dual-Rack Array',
+    subtitle: '4 Enclosed ASIC Racks + Acoustic Duct',
+    upgradeCostLTC: 3.2,
+    hashRateMHs: 960,
+    dailyPayoutLTC: 0.68,
+    dailyCivicSpilloverLTC: 0.36,
+    vitalityBoost: 8,
+    jobsSupported: 3,
+    heatDelta: 1,
+    hardwareSummary: 'Four shrouded L7 Scrypt miners feeding filtered waste heat to nearby Foundry workspaces.',
+  },
+  {
+    tier: 3,
+    name: 'Solar-Cooled Hash Shed',
+    subtitle: 'Monocrystalline Solar Canopy + Hydro Chiller',
+    upgradeCostLTC: 6.1,
+    hashRateMHs: 2100,
+    dailyPayoutLTC: 1.38,
+    dailyCivicSpilloverLTC: 0.72,
+    vitalityBoost: 13,
+    jobsSupported: 5,
+    heatDelta: -2,
+    hardwareSummary: 'Solar canopy slashes grid pull and masks neighborhood power draw while hashing 2.1 GH/s.',
+  },
+  {
+    tier: 4,
+    name: 'Oak District Co-Op Pool',
+    subtitle: 'Full Solar Microgrid + Community Dividend Node',
+    upgradeCostLTC: 10.5,
+    hashRateMHs: 4400,
+    dailyPayoutLTC: 2.55,
+    dailyCivicSpilloverLTC: 1.3,
+    vitalityBoost: 20,
+    jobsSupported: 8,
+    heatDelta: -4,
+    hardwareSummary: 'Block-wide renewable Litecoin pool sharing block rewards with you and neighborhood electric bills.',
+  },
+];
 
 export const CITY_UPGRADES: CityUpgradeDef[] = [
   {

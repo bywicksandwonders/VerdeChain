@@ -52,6 +52,10 @@ export const BUSINESS_DOOR_NODES: Record<CityBusinessId, string> = {
   biz_roastery: 'cn_roastery',
   biz_hardware: 'nw_hardware',
   biz_bistro: 'se_bistro',
+  biz_roof_hydro: 'sw_bodega',
+  biz_roof_lounge: 'cs_records',
+  biz_roof_apothecary: 'se_bakery',
+  biz_roof_skyexchange: 'cn_roastery',
 };
 
 // Multi-lane orthogonal sidewalk & crosswalk graph across all 6 blocks so NPCs spread out naturally
@@ -328,6 +332,26 @@ export const SHOP_CITIZEN_MENU: Record<CityBusinessId, ShopProductMenuItem[]> = 
     { label: 'Wood-Fired Flatbread & Mocktail', basePriceLTC: 0.034, category: 'Dining' },
     { label: 'Crestview Chef Tasting Plate', basePriceLTC: 0.046, category: 'Dining' },
     { label: 'Espresso Tonic & Creme Brulee', basePriceLTC: 0.028, category: 'Dining' },
+  ],
+  biz_roof_hydro: [
+    { label: 'Rooftop Hydroponic Basil & Greens Box', basePriceLTC: 0.019, category: 'Hydroponics' },
+    { label: 'Living Microgreens & Herb Tray', basePriceLTC: 0.024, category: 'Hydroponics' },
+    { label: 'Sun-Grown Heirloom Tomato Basket', basePriceLTC: 0.016, category: 'Hydroponics' },
+  ],
+  biz_roof_lounge: [
+    { label: 'Skyline Acoustic Pass & Hibiscus Cooler', basePriceLTC: 0.026, category: 'Hospitality' },
+    { label: 'Rooftop Vinyl Listening Table', basePriceLTC: 0.034, category: 'Hospitality' },
+    { label: 'Botanical Ginger Fizz & Share Plate', basePriceLTC: 0.022, category: 'Hospitality' },
+  ],
+  biz_roof_apothecary: [
+    { label: 'Sun-Terrace Chamomile & Balm Tin', basePriceLTC: 0.023, category: 'Wellness' },
+    { label: 'Full-Spectrum Botanical Relief Tea', basePriceLTC: 0.031, category: 'Wellness' },
+    { label: 'Small-Batch Lavender & Peppermint Mist', basePriceLTC: 0.018, category: 'Wellness' },
+  ],
+  biz_roof_skyexchange: [
+    { label: 'Penthouse Cold Brew & Node Booth', basePriceLTC: 0.032, category: 'Hospitality' },
+    { label: 'Skyline Espresso Flight & Tart', basePriceLTC: 0.041, category: 'Dining' },
+    { label: 'Co-Op Terrace Sunset Tasting Board', basePriceLTC: 0.048, category: 'Dining' },
   ],
 };
 

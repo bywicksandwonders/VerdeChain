@@ -66,11 +66,14 @@ interface PhoneOSProps {
     qty?: number
   ) => void;
   initialDistributorId?: string | null;
-  initialCommsTab?: 'distributors' | 'crew' | 'intel';
+  initialCommsTab?: 'distributors' | 'crew' | 'allies' | 'intel';
   initialBusinessId?: CityBusinessId | null;
   onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
   onToggleAutoRestock?: () => void;
+  onFulfillDoctorHashContract?: (contractId: string) => void;
+  onRefreshDoctorHashContracts?: () => void;
+  onUpgradeTashaMining?: () => void;
   onOpenBag?: () => void;
   onRentTier: (propertyId: GrowPropertyId) => void;
   onBuyBusiness: (businessId: CityBusinessId) => void;
@@ -191,6 +194,9 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onHireEmployee,
   onSwitchSite,
   onToggleAutoRestock,
+  onFulfillDoctorHashContract,
+  onRefreshDoctorHashContracts,
+  onUpgradeTashaMining,
   onOpenBag,
   onRentTier,
   onBuyBusiness,
@@ -374,6 +380,9 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onHireEmployee={onHireEmployee}
                     onSwitchSite={onSwitchSite}
                     onToggleAutoRestock={onToggleAutoRestock}
+                    onFulfillDoctorHashContract={onFulfillDoctorHashContract}
+                    onRefreshDoctorHashContracts={onRefreshDoctorHashContracts}
+                    onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenLeases={() => onSelectApp('rentals')}
                     onOpenBag={onOpenBag}
                   />
@@ -392,6 +401,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
                     onPayPoliceRetainer={onPayPoliceRetainer}
+                    onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenEconomy={() => onSelectApp('economy')}
                   />
                 )}

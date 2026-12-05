@@ -14,6 +14,7 @@ import {
   INITIAL_ECONOMY_SECTORS,
   STRAINS,
   SUPPLY_ITEMS,
+  TASHA_MINING_TIERS,
   TIER_DEFAULT_PROPERTY,
   UPGRADE_CATALOG,
 } from '../data/catalog';
@@ -54,6 +55,8 @@ import {
   CityBusinessId,
   CityUpgradeId,
   DistrictTasksState,
+  DoctorHashContract,
+  DoctorHashState,
   EconomySectorId,
   ElectrumTx,
   FacilitySiteState,
@@ -73,6 +76,7 @@ import {
   SellableProduct,
   StrainId,
   SupplyPreferences,
+  TashaMiningState,
   TxCategory,
   WeaponId,
 } from '../types/game';
@@ -397,6 +401,117 @@ export function createDefaultOwnedBusinesses(): Record<CityBusinessId, OwnedBusi
     biz_roastery: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
     biz_hardware: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
     biz_bistro: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_roof_hydro: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_roof_lounge: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_roof_apothecary: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+    biz_roof_skyexchange: { level: 0, boughtDay: null, totalProfitLTC: 0, totalSpilloverLTC: 0, citizenVisitsToday: 0, citizenRevenueTodayLTC: 0, citizenRevenueTotalLTC: 0 },
+  };
+}
+
+const DOCTOR_HASH_TEMPLATES: Record<
+  1 | 2 | 3,
+  Array<{ title: string; patientNote: string; product: SellableProduct; qty: number; heatRelief: number; policeBoost: number }>
+> = {
+  1: [
+    {
+      title: 'Outpatient Pain Relief Batch',
+      patientNote: 'Mercy Clinic neuropathy patients need clean dried flower at compassionate co-op pricing.',
+      product: 'driedFlower',
+      qty: 14,
+      heatRelief: 7,
+      policeBoost: 3,
+    },
+    {
+      title: 'Foundry Shift Muscle Recovery',
+      patientNote: 'Evening clinic walk-ins from Old Foundry Row need reliable non-opioid analgesic flower.',
+      product: 'driedFlower',
+      qty: 18,
+      heatRelief: 8,
+      policeBoost: 4,
+    },
+  ],
+  2: [
+    {
+      title: 'Oncology Terpene Reserve',
+      patientNote: 'Doctor Hash requests cured top-shelf jars for Mercy Clinic appetite & nausea patients.',
+      product: 'curedFlower',
+      qty: 18,
+      heatRelief: 12,
+      policeBoost: 5,
+    },
+    {
+      title: 'Community Hospice Flower Supply',
+      patientNote: 'Discounted bulk flower supply keeps Mercy’s subsidized shelf full all week.',
+      product: 'driedFlower',
+      qty: 28,
+      heatRelief: 11,
+      policeBoost: 5,
+    },
+  ],
+  3: [
+    {
+      title: 'Solventless Clinical Rosin Drops',
+      patientNote: 'Pure solventless rosin oil for pediatric & chronic epilepsy tincture compounding.',
+      product: 'oil',
+      qty: 10,
+      heatRelief: 16,
+      policeBoost: 7,
+    },
+    {
+      title: 'Micro-Dosed Sleep & Trauma Chews',
+      patientNote: 'Measured-dose artisanal edibles for Mercy outpatient sleep & anxiety support.',
+      product: 'edibles',
+      qty: 8,
+      heatRelief: 15,
+      policeBoost: 7,
+    },
+  ],
+};
+
+export function generateDoctorHashContract(
+  tier: 1 | 2 | 3,
+  seedHint = Math.floor(Math.random() * 10)
+): DoctorHashContract {
+  const pool = DOCTOR_HASH_TEMPLATES[tier];
+  const tpl = pool[Math.abs(seedHint) % pool.length];
+  const streetValueLTC = +(tpl.qty * BASE_PRICES_LTC[tpl.product]).toFixed(4);
+  const payoutLTC = +(streetValueLTC * 0.6).toFixed(4);
+  return {
+    id: `dh_${tier}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    title: tpl.title,
+    patientNote: tpl.patientNote,
+    product: tpl.product,
+    quantity: tpl.qty,
+    payoutLTC,
+    streetValueLTC,
+    heatRelief: tpl.heatRelief,
+    policeStandingBoost: tpl.policeBoost,
+    tier,
+  };
+}
+
+export function createDefaultDoctorHashState(): DoctorHashState {
+  return {
+    contractsCompleted: 0,
+    totalGramsSupplied: 0,
+    totalHeatRelieved: 0,
+    totalDiscountedLTC: 0,
+    freeClinicUnlocked: false,
+    activeContracts: [
+      generateDoctorHashContract(1, 0),
+      generateDoctorHashContract(2, 0),
+      generateDoctorHashContract(3, 0),
+    ],
+  };
+}
+
+export function createDefaultTashaMiningState(): TashaMiningState {
+  return {
+    tier: 0,
+    totalInvestedLTC: 0,
+    lifetimeEarnedLTC: 0,
+    lastPayoutDay: 0,
+    gridSpilloverLTC: 0,
   };
 }
 
@@ -925,6 +1040,27 @@ export function hydrateGameState(raw: GameState): GameState {
         : [],
       panelCollapsed: Boolean(raw.districtTasks?.panelCollapsed),
     },
+    doctorHash: (() => {
+      const def = createDefaultDoctorHashState();
+      const existing = raw.doctorHash;
+      if (!existing) return def;
+      const contracts =
+        Array.isArray(existing.activeContracts) && existing.activeContracts.length >= 3
+          ? existing.activeContracts.slice(0, 3)
+          : def.activeContracts;
+      const completed = typeof existing.contractsCompleted === 'number' ? existing.contractsCompleted : 0;
+      return {
+        ...def,
+        ...existing,
+        contractsCompleted: completed,
+        freeClinicUnlocked: Boolean(existing.freeClinicUnlocked) || completed >= 3,
+        activeContracts: contracts,
+      };
+    })(),
+    tashaMining: {
+      ...createDefaultTashaMiningState(),
+      ...(raw.tashaMining || {}),
+    },
     copBribes: {
       ...(raw.copBribes || {}),
     },
@@ -1179,6 +1315,8 @@ export function createInitialGameState(): GameState {
     civicLevels: createDefaultCivicLevels(),
     buildingUpgrades: createDefaultBuildingUpgrades(),
     districtTasks: createDefaultDistrictTasksState(),
+    doctorHash: createDefaultDoctorHashState(),
+    tashaMining: createDefaultTashaMiningState(),
     copBribes: {},
     citizens: INITIAL_CITIZENS.map((c) => ({
       ...c,
@@ -1286,6 +1424,8 @@ export function getCityCivicModifiers(state: GameState) {
   let totalBaselineLocalDailyLTC = 0;
   let totalBaselineJobs = 0;
 
+  let districtVitality = 0;
+  let civicHeatRelief = 0;
   const owned = state.ownedBusinesses || createDefaultOwnedBusinesses();
   for (const def of CITY_BUSINESSES) {
     totalBaselineLocalDailyLTC += def.baselineLocalRevenueLTC;
@@ -1301,13 +1441,21 @@ export function getCityCivicModifiers(state: GameState) {
       stealthBonus += def.stealthBonus[idx];
       jobsFunded += def.jobsSupported[idx];
       cumulativeSpilloverLTC += st.totalSpilloverLTC;
+      if (def.vitalityBonus) districtVitality += def.vitalityBonus[idx];
+      if (def.heatReliefBonus) civicHeatRelief += def.heatReliefBonus[idx];
     }
+  }
+
+  const tashaTier = state.tashaMining?.tier ?? 0;
+  const tashaDef =
+    tashaTier > 0 ? TASHA_MINING_TIERS.find((t) => t.tier === tashaTier) ?? null : null;
+  if (tashaDef) {
+    districtVitality += tashaDef.vitalityBoost;
+    jobsFunded += tashaDef.jobsSupported;
   }
 
   let districtUpgradesCount = 0;
   let districtCivicLevelsTotal = 0;
-  let districtVitality = 0;
-  let civicHeatRelief = 0;
   const upgrades = state.cityUpgrades || createDefaultCityUpgrades();
   const civicLevels = state.civicLevels || createDefaultCivicLevels();
   for (const u of CITY_UPGRADES) {
@@ -1354,10 +1502,12 @@ export function getCityCivicModifiers(state: GameState) {
   const fireStationLevel = civicLevels.fireStation ?? (upgrades.fireStation ? 1 : 0);
   const raidThreshold =
     precinctLevel >= 3 ? 96 : precinctLevel === 2 ? 94 : precinctLevel === 1 ? 92 : 88;
+  const tashaHeatDelta = tashaDef?.heatDelta ?? 0;
   const civicMitigation = +(
     stealthBonus * 0.5 +
     civicHeatRelief +
-    taskHeatReduction
+    taskHeatReduction -
+    tashaHeatDelta
   ).toFixed(1);
 
   const pnl = state.pnl;
@@ -2450,6 +2600,41 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
       };
     }
 
+    const tashaCur = nextState.tashaMining || createDefaultTashaMiningState();
+    if (tashaCur.tier > 0) {
+      const tashaDef = TASHA_MINING_TIERS.find((t) => t.tier === tashaCur.tier);
+      if (tashaDef) {
+        nextState = recordTransaction(nextState, {
+          amountLTC: tashaDef.dailyPayoutLTC,
+          label: `Tasha Co-Op Mining Yield (Tier ${tashaDef.tier} · ${tashaDef.hashRateMHs} MH/s)`,
+          category: 'business',
+          sector: 'utilities',
+        });
+        const utilSec = { ...nextState.economySectors.utilities };
+        const nbSec = { ...nextState.economySectors.neighborhood };
+        const toUtil = +(tashaDef.dailyCivicSpilloverLTC * 0.65).toFixed(4);
+        const toNb = +(tashaDef.dailyCivicSpilloverLTC * 0.35).toFixed(4);
+        utilSec.inflowLTC = +(utilSec.inflowLTC + toUtil).toFixed(4);
+        utilSec.vitalityIndex = Math.min(100, +(utilSec.vitalityIndex + toUtil * 2.8).toFixed(1));
+        nbSec.inflowLTC = +(nbSec.inflowLTC + toNb).toFixed(4);
+        nbSec.vitalityIndex = Math.min(100, +(nbSec.vitalityIndex + toNb * 2.5).toFixed(1));
+        nextState = {
+          ...nextState,
+          tashaMining: {
+            ...tashaCur,
+            lifetimeEarnedLTC: +(tashaCur.lifetimeEarnedLTC + tashaDef.dailyPayoutLTC).toFixed(4),
+            lastPayoutDay: day,
+            gridSpilloverLTC: +(tashaCur.gridSpilloverLTC + tashaDef.dailyCivicSpilloverLTC).toFixed(4),
+          },
+          economySectors: {
+            ...nextState.economySectors,
+            utilities: utilSec,
+            neighborhood: nbSec,
+          },
+        };
+      }
+    }
+
     nextState = syncTownGrowthState(nextState).state;
   }
 
@@ -3289,12 +3474,13 @@ export function buyCityBusiness(
     return { state, ok: false, message: `${def.name} is already owned (Level ${cur.level}).` };
   }
 
+  const isLocalGrant = def.ownershipModel === 'local_grant';
   const fee = 0.0004;
   if (state.balanceLTC < def.buyCostLTC + fee) {
     return {
       state,
       ok: false,
-      message: `Need ${def.buyCostLTC.toFixed(2)} LTC to acquire ${def.name}.`,
+      message: `Need ${def.buyCostLTC.toFixed(2)} LTC to ${isLocalGrant ? 'fund Tier 1 grant for' : 'acquire'} ${def.name}.`,
     };
   }
 
@@ -3308,16 +3494,20 @@ export function buyCityBusiness(
     },
   };
 
+  const instantHeatDrop = def.heatReliefBonus?.[0] ? Math.max(1, Math.round(def.heatReliefBonus[0] * 0.5)) : 0;
   let next = recordTransaction(
     {
       ...state,
+      heat: Math.max(2, +(state.heat - instantHeatDrop).toFixed(1)),
       ownedBusinesses: nextOwned,
       streetDemandMultiplier: +(state.streetDemandMultiplier + def.demandBonus[0]).toFixed(3),
     },
     {
       amountLTC: -def.buyCostLTC,
       feeLTC: fee,
-      label: `Acquired Storefront Deed: ${def.name}`,
+      label: isLocalGrant
+        ? `Local Micro-Grant Tier 1: ${def.name}`
+        : `Acquired Storefront Deed: ${def.name}`,
       category: 'civic',
       sector: def.sector,
     }
@@ -3342,7 +3532,9 @@ export function buyCityBusiness(
   return {
     state: next,
     ok: true,
-    message: `Acquired ${def.name}! Generates +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day and funds ${def.jobsSupported[0]} local jobs.${moveInSuffix}${taskSuffix}`,
+    message: isLocalGrant
+      ? `Funded ${def.name} (${def.ownerName || 'Local Owner'})! Your share: +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day · +${def.vitalityBonus?.[0] ?? 5} Vitality · ${def.jobsSupported[0]} local jobs.${moveInSuffix}${taskSuffix}`
+      : `Acquired ${def.name}! Generates +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day and funds ${def.jobsSupported[0]} local jobs.${moveInSuffix}${taskSuffix}`,
   };
 }
 
@@ -3362,6 +3554,7 @@ export function upgradeCityBusiness(
     return { state, ok: false, message: `${def.name} is already at max Level 3.` };
   }
 
+  const isLocalGrant = def.ownershipModel === 'local_grant';
   const nextLevel = (cur.level + 1) as 2 | 3;
   const costLTC = def.upgradeCosts[cur.level - 1];
   const fee = 0.0004;
@@ -3369,11 +3562,14 @@ export function upgradeCityBusiness(
     return {
       state,
       ok: false,
-      message: `Need ${costLTC.toFixed(2)} LTC to upgrade ${def.name} to Lv ${nextLevel}.`,
+      message: `Need ${costLTC.toFixed(2)} LTC to ${isLocalGrant ? `fund Tier ${nextLevel} grant for` : 'upgrade'} ${def.name}.`,
     };
   }
 
   const demandDelta = def.demandBonus[nextLevel - 1] - def.demandBonus[cur.level - 1];
+  const heatDrop = def.heatReliefBonus
+    ? Math.max(0, Math.round((def.heatReliefBonus[nextLevel - 1] - def.heatReliefBonus[cur.level - 1]) * 0.5))
+    : 0;
   const nextOwned: Record<CityBusinessId, OwnedBusinessState> = {
     ...owned,
     [businessId]: {
@@ -3385,13 +3581,16 @@ export function upgradeCityBusiness(
   let next = recordTransaction(
     {
       ...state,
+      heat: Math.max(2, +(state.heat - heatDrop).toFixed(1)),
       ownedBusinesses: nextOwned,
       streetDemandMultiplier: +(state.streetDemandMultiplier + demandDelta).toFixed(3),
     },
     {
       amountLTC: -costLTC,
       feeLTC: fee,
-      label: `Storefront Expansion Lv.${nextLevel}: ${def.name}`,
+      label: isLocalGrant
+        ? `Micro-Grant Tier ${nextLevel}: ${def.name}`
+        : `Storefront Expansion Lv.${nextLevel}: ${def.name}`,
       category: 'civic',
       sector: def.sector,
     }
@@ -3409,7 +3608,9 @@ export function upgradeCityBusiness(
   return {
     state: next,
     ok: true,
-    message: `Upgraded ${def.name} to Level ${nextLevel} (+${def.dailyNetProfitLTC[nextLevel - 1].toFixed(2)} LTC/day).${moveInSuffix}`,
+    message: isLocalGrant
+      ? `Funded Tier ${nextLevel} Micro-Grant for ${def.name}! Share now +${def.dailyNetProfitLTC[nextLevel - 1].toFixed(2)} LTC/day · +${def.vitalityBonus?.[nextLevel - 1] ?? 8} Vitality.${moveInSuffix}`
+      : `Upgraded ${def.name} to Level ${nextLevel} (+${def.dailyNetProfitLTC[nextLevel - 1].toFixed(2)} LTC/day).${moveInSuffix}`,
   };
 }
 
@@ -4088,6 +4289,18 @@ export function buyMedkitHeal(state: GameState): { state: GameState; ok: boolean
   if (state.playerHP >= state.maxPlayerHP) {
     return { state, ok: false, message: 'Health is already at 100%.' };
   }
+  if (state.doctorHash?.freeClinicUnlocked) {
+    const nextHP = state.maxPlayerHP;
+    return {
+      state: {
+        ...state,
+        playerHP: nextHP,
+        outOfCombatSeconds: 15,
+      },
+      ok: true,
+      message: `Mercy Clinic Ally Trauma Care: Restored to ${nextHP}/${nextHP} HP (Free via Doctor Hash)!`,
+    };
+  }
   const fee = 0.0002;
   if (state.balanceLTC < MEDKIT_COST_LTC + fee) {
     return {
@@ -4274,6 +4487,144 @@ export function resetActiveSiteInteriorLayout(state: GameState): GameState {
     interiorLayout: {},
   }));
 }
+
+export function fulfillDoctorHashContract(
+  state: GameState,
+  contractId: string
+): { state: GameState; ok: boolean; message: string } {
+  const dh = state.doctorHash || createDefaultDoctorHashState();
+  const idx = dh.activeContracts.findIndex((c) => c.id === contractId);
+  if (idx < 0) {
+    return { state, ok: false, message: 'Medical supply contract no longer active.' };
+  }
+  const contract = dh.activeContracts[idx];
+  const available = getVaultProductAmount(state.inventory, contract.product);
+  if (available < contract.quantity) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${contract.quantity} ${contract.product === 'edibles' ? 'units' : 'g'} in vault (${available.toFixed(1)} available).`,
+    };
+  }
+
+  const nextInv = setVaultProductAmount(
+    state.inventory,
+    contract.product,
+    available - contract.quantity
+  );
+  const completedCount = dh.contractsCompleted + 1;
+  const unlockedPerkNow = !dh.freeClinicUnlocked && completedCount >= 3;
+  const replacement = generateDoctorHashContract(contract.tier, completedCount + idx);
+  const nextContracts = dh.activeContracts.map((c, i) => (i === idx ? replacement : c));
+
+  const nextHeat = Math.max(2, +(state.heat - contract.heatRelief).toFixed(1));
+  const nextPolice = Math.min(100, +(state.policeStanding + contract.policeStandingBoost).toFixed(1));
+  const prevStats = state.stats || createDefaultStats();
+
+  let next = recordTransaction(
+    {
+      ...state,
+      inventory: nextInv,
+      heat: nextHeat,
+      policeStanding: nextPolice,
+      stats: {
+        ...prevStats,
+        totalGramsSold: +(prevStats.totalGramsSold + contract.quantity).toFixed(1),
+        patientsTreated: prevStats.patientsTreated + Math.max(4, Math.round(contract.quantity * 0.5)),
+      },
+      doctorHash: {
+        contractsCompleted: completedCount,
+        totalGramsSupplied: +(dh.totalGramsSupplied + contract.quantity).toFixed(1),
+        totalHeatRelieved: dh.totalHeatRelieved + contract.heatRelief,
+        totalDiscountedLTC: +(dh.totalDiscountedLTC + contract.payoutLTC).toFixed(4),
+        freeClinicUnlocked: dh.freeClinicUnlocked || completedCount >= 3,
+        activeContracts: nextContracts,
+      },
+    },
+    {
+      amountLTC: contract.payoutLTC,
+      label: `Mercy Clinic Co-Op: ${contract.title} (Discounted Medical Supply)`,
+      category: 'sale',
+      sector: 'neighborhood',
+    }
+  );
+
+  next = evaluateDistrictTasks(next).state;
+  next = { ...next, story: syncStoryProgress(next).story };
+
+  return {
+    state: next,
+    ok: true,
+    message: `Supplied Doctor Hash (+${contract.payoutLTC.toFixed(4)} LTC · -${contract.heatRelief} Heat · +${contract.policeStandingBoost} Precinct Standing)${unlockedPerkNow ? ' · Unlocked Free Mercy Clinic Trauma Care!' : ''}`,
+  };
+}
+
+export function refreshDoctorHashContracts(state: GameState): GameState {
+  const dh = state.doctorHash || createDefaultDoctorHashState();
+  const seed = dh.contractsCompleted + state.day;
+  return {
+    ...state,
+    doctorHash: {
+      ...dh,
+      activeContracts: [
+        generateDoctorHashContract(1, seed + 1),
+        generateDoctorHashContract(2, seed + 2),
+        generateDoctorHashContract(3, seed + 3),
+      ],
+    },
+  };
+}
+
+export function upgradeTashaMiningRig(
+  state: GameState
+): { state: GameState; ok: boolean; message: string } {
+  const cur = state.tashaMining || createDefaultTashaMiningState();
+  if (cur.tier >= 4) {
+    return { state, ok: false, message: 'Oak District Co-Op Pool is already at max Tier 4.' };
+  }
+  const nextTierNum = (cur.tier + 1) as 1 | 2 | 3 | 4;
+  const tierDef = TASHA_MINING_TIERS.find((t) => t.tier === nextTierNum);
+  if (!tierDef) {
+    return { state, ok: false, message: 'Mining tier definition not found.' };
+  }
+  const fee = 0.0004;
+  if (state.balanceLTC < tierDef.upgradeCostLTC + fee) {
+    return {
+      state,
+      ok: false,
+      message: `Need ${tierDef.upgradeCostLTC.toFixed(2)} LTC to fund Tier ${nextTierNum}: ${tierDef.name}.`,
+    };
+  }
+
+  let next = recordTransaction(
+    {
+      ...state,
+      tashaMining: {
+        ...cur,
+        tier: nextTierNum,
+        totalInvestedLTC: +(cur.totalInvestedLTC + tierDef.upgradeCostLTC).toFixed(4),
+      },
+    },
+    {
+      amountLTC: -tierDef.upgradeCostLTC,
+      feeLTC: fee,
+      label: `Tasha Co-Op LTC Mining Rig Tier ${nextTierNum}: ${tierDef.name}`,
+      category: 'civic',
+      sector: 'utilities',
+    }
+  );
+
+  next = evaluateDistrictTasks(next).state;
+  next = { ...next, story: syncStoryProgress(next).story };
+  next = syncTownGrowthState(next).state;
+
+  return {
+    state: next,
+    ok: true,
+    message: `Funded ${tierDef.name} (${tierDef.hashRateMHs} MH/s)! Earns +${tierDef.dailyPayoutLTC.toFixed(2)} LTC/day + ${tierDef.vitalityBoost} grid vitality.`,
+  };
+}
+
 
 
 

@@ -10,6 +10,7 @@ import { BuildingModalTarget, BuildingUpgradeModal } from './components/Building
 import { CityMapModal } from './components/CityMapModal';
 import { ComputerOS } from './components/ComputerOS';
 import { DockHUD } from './components/DockHUD';
+import { DoctorHashModal } from './components/DoctorHashModal';
 import { IntroFlyoverOverlay } from './components/IntroFlyoverOverlay';
 import { PauseModal } from './components/PauseModal';
 import { PhoneOS } from './components/PhoneOS';
@@ -18,9 +19,15 @@ import { RaidModal } from './components/RaidModal';
 import { StoryModals } from './components/StoryModals';
 import { StreetBribeModal } from './components/StreetBribeModal';
 import { StreetRadar } from './components/StreetRadar';
+import { TashaMiningModal } from './components/TashaMiningModal';
 import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
-import { FACILITY_PORTALS } from './data/cityMap';
+import {
+  DOCTOR_HASH_SPOT,
+  FACILITY_PORTALS,
+  TASHA_MINING_SPOT,
+  TASHA_ROOF_RIG_SPOT,
+} from './data/cityMap';
 import { getGrowPropertyDef, STRAINS } from './data/catalog';
 import { STORY_FLYOVER_BEATS, STORY_FLYOVER_DURATION_SEC } from './data/story';
 import { getVenueById } from './data/venues';
@@ -55,6 +62,7 @@ import {
   enterFacilitySite,
   enterVenue,
   exitVenue,
+  fulfillDoctorHashContract,
   hangWetBudInActiveSite,
   hireEmployee,
   hydrateGameState,
@@ -64,6 +72,7 @@ import {
   recordCitizenPurchase,
   recordHitmanAmbush,
   recordTransaction,
+  refreshDoctorHashContracts,
   rentFacilityTier,
   resetActiveSiteInteriorLayout,
   rewardHitmanDefeat,
@@ -79,6 +88,7 @@ import {
   updateActiveSiteInteriorLayout,
   upgradeBuildingExterior,
   upgradeCityBusiness,
+  upgradeTashaMiningRig,
 } from './state/gameReducer';
 import { getEquippedWeaponDef, getWeaponCaliber, WEAPON_ORDER } from './data/weapons';
 import { getActiveObjective } from './state/objectives';
@@ -128,6 +138,18 @@ export default function App() {
   const introAudioCtxRef = useRef<AudioContext | null>(null);
   const introGainRef = useRef<GainNode | null>(null);
   const introAbortRef = useRef<AbortController | null>(null);
+  const introPrefetchRef = useRef<{
+    promise: Promise<{
+      durationSec: number;
+      beatWindows?: { startSec: number; endSec: number }[];
+      audioBytes: Uint8Array<ArrayBuffer>;
+    } | null> | null;
+    ready: {
+      durationSec: number;
+      beatWindows?: { startSec: number; endSec: number }[];
+      audioBytes: Uint8Array<ArrayBuffer>;
+    } | null;
+  }>({ promise: null, ready: null });
   const introSessionRef = useRef<{
     aborted: boolean;
     mode: 'loading' | 'voice' | 'silent';
@@ -150,13 +172,15 @@ export default function App() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [phoneApp, setPhoneApp] = useState<PhoneAppId>('home');
   const [commsDistId, setCommsDistId] = useState<string | null>(null);
-  const [commsTab, setCommsTab] = useState<'distributors' | 'crew' | 'intel'>('distributors');
+  const [commsTab, setCommsTab] = useState<'distributors' | 'crew' | 'allies' | 'intel'>('distributors');
   const [selectedBusinessId, setSelectedBusinessId] = useState<CityBusinessId | null>(null);
   const [pcOpen, setPcOpen] = useState(false);
   const [processingOpen, setProcessingOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
   const [armsDealerOpen, setArmsDealerOpen] = useState(false);
+  const [doctorHashOpen, setDoctorHashOpen] = useState(false);
+  const [tashaMiningOpen, setTashaMiningOpen] = useState(false);
   const [mobileAimActive, setMobileAimActive] = useState(false);
   const [interiorLayoutMode, setInteriorLayoutMode] = useState(false);
   const [layoutItems, setLayoutItems] = useState<Array<{ id: InteriorItemId; label: string }>>([]);
@@ -501,6 +525,12 @@ export default function App() {
         } else if (prompt.type === 'arms_dealer') {
           ps1Audio.playClick();
           setArmsDealerOpen(true);
+        } else if (prompt.type === 'doctor_hash') {
+          ps1Audio.playClick();
+          setDoctorHashOpen(true);
+        } else if (prompt.type === 'tasha_mining') {
+          ps1Audio.playClick();
+          setTashaMiningOpen(true);
         } else if (prompt.type === 'police_cop') {
           const copId = String(prompt.id);
           const curDayFloat = cur.day + cur.dayProgress / 100;
@@ -761,6 +791,8 @@ export default function App() {
     mapOpen ||
     bagOpen ||
     armsDealerOpen ||
+    doctorHashOpen ||
+    tashaMiningOpen ||
     bribeCopTargetId !== null ||
     Boolean(buildingModalTarget) ||
     gameState.raid.active ||
@@ -795,7 +827,7 @@ export default function App() {
     engineRef.current?.setMobileAim(Boolean(gameState.equippedWeaponId) && mobileAimActive);
   }, [gameState.equippedWeaponId, mobileAimActive]);
 
-  // Pause simulation while on Title, Portrait Lock, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Bribe/Building modals
+  // Pause simulation while on Title, Portrait Lock, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Allies/Bribe/Building modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -808,6 +840,8 @@ export default function App() {
       mapOpen ||
       bagOpen ||
       armsDealerOpen ||
+      doctorHashOpen ||
+      tashaMiningOpen ||
       bribeCopTargetId !== null ||
       Boolean(buildingModalTarget)
     ) {
@@ -828,6 +862,8 @@ export default function App() {
     mapOpen,
     bagOpen,
     armsDealerOpen,
+    doctorHashOpen,
+    tashaMiningOpen,
     bribeCopTargetId,
     buildingModalTarget,
   ]);
@@ -844,6 +880,10 @@ export default function App() {
           setBribeCopTargetId(null);
         } else if (armsDealerOpen) {
           setArmsDealerOpen(false);
+        } else if (doctorHashOpen) {
+          setDoctorHashOpen(false);
+        } else if (tashaMiningOpen) {
+          setTashaMiningOpen(false);
         } else if (buildingModalTarget) {
           setBuildingModalTarget(null);
         } else if (bagOpen) {
@@ -869,6 +909,8 @@ export default function App() {
         pcOpen ||
         processingOpen ||
         armsDealerOpen ||
+        doctorHashOpen ||
+        tashaMiningOpen ||
         bribeCopTargetId !== null ||
         Boolean(buildingModalTarget) ||
         gameState.raid.active ||
@@ -946,6 +988,8 @@ export default function App() {
     mapOpen,
     bagOpen,
     armsDealerOpen,
+    doctorHashOpen,
+    tashaMiningOpen,
     bribeCopTargetId,
     buildingModalTarget,
     gameState.raid.active,
@@ -1326,6 +1370,39 @@ export default function App() {
     [showToast]
   );
 
+  const handleFulfillDoctorHashContract = useCallback(
+    (contractId: string) => {
+      const res = fulfillDoctorHashContract(stateRef.current, contractId);
+      if (res.ok) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        ps1Audio.playLtcConfirm();
+      } else {
+        ps1Audio.playError();
+      }
+      showToast(res.message);
+    },
+    [showToast]
+  );
+
+  const handleRefreshDoctorHashContracts = useCallback(() => {
+    setGameState((prev) => refreshDoctorHashContracts(prev));
+    ps1Audio.playClick();
+    showToast('Refreshed Mercy Clinic patient supply requests.');
+  }, [showToast]);
+
+  const handleUpgradeTashaMining = useCallback(() => {
+    const res = upgradeTashaMiningRig(stateRef.current);
+    if (res.ok) {
+      stateRef.current = res.state;
+      setGameState(res.state);
+      ps1Audio.playLtcConfirm();
+    } else {
+      ps1Audio.playError();
+    }
+    showToast(res.message);
+  }, [showToast]);
+
   // Processing actions
   const handleHangWetBud = () => {
     const prev = stateRef.current;
@@ -1510,6 +1587,8 @@ export default function App() {
     setMapOpen(false);
     setBagOpen(false);
     setArmsDealerOpen(false);
+    setDoctorHashOpen(false);
+    setTashaMiningOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
@@ -1632,6 +1711,52 @@ export default function App() {
     }
   }, [settings.muted]);
 
+  const loadIntroSessionPrefetch = useCallback(() => {
+    const cache = introPrefetchRef.current;
+    if (cache.ready) return Promise.resolve(cache.ready);
+    if (cache.promise) return cache.promise;
+
+    const req = fetch('/api/tts/intro-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          audioBase64?: string;
+          durationSec?: number;
+          beatWindows?: { startSec: number; endSec: number }[];
+        };
+        if (!data?.audioBase64) return null;
+        const binStr = window.atob(data.audioBase64);
+        const ab = new ArrayBuffer(binStr.length);
+        const audioBytes = new Uint8Array(ab);
+        for (let j = 0; j < binStr.length; j++) {
+          audioBytes[j] = binStr.charCodeAt(j);
+        }
+        const entry = {
+          durationSec: data.durationSec || STORY_FLYOVER_DURATION_SEC,
+          beatWindows: data.beatWindows,
+          audioBytes,
+        };
+        cache.ready = entry;
+        return entry;
+      })
+      .catch(() => null)
+      .finally(() => {
+        cache.promise = null;
+      });
+
+    cache.promise = req;
+    return req;
+  }, []);
+
+  useEffect(() => {
+    if (screen === 'title') {
+      void loadIntroSessionPrefetch();
+    }
+  }, [screen, loadIntroSessionPrefetch]);
+
   useEffect(() => {
     if (screen !== 'intro') return;
     const interval = window.setInterval(() => {
@@ -1644,7 +1769,7 @@ export default function App() {
         const waitSec = (performance.now() - session.startedAtMs) / 1000;
         setIntroBeatIndex(0);
         setIntroElapsedSec(0);
-        engineRef.current?.setIntroFlyoverProgress(Math.min(0.03, waitSec * 0.004));
+        engineRef.current?.setIntroFlyoverProgress(0);
         if (waitSec > 16) {
           session.mode = 'silent';
           session.startedAtMs = performance.now();
@@ -1727,6 +1852,8 @@ export default function App() {
     setMapOpen(false);
     setBagOpen(false);
     setArmsDealerOpen(false);
+    setDoctorHashOpen(false);
+    setTashaMiningOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
     setWaypoint(null);
@@ -1776,27 +1903,18 @@ export default function App() {
     engineRef.current?.setIntroFlyoverProgress(0);
     setScreen('intro');
 
-    // Fetch ONE continuous single-voice studio narration + server-aligned beat timestamps
-    void fetch('/api/tts/intro-session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('TTS unavailable');
-        const data = (await res.json()) as {
-          audioBase64?: string;
-          durationSec?: number;
-          beatWindows?: { startSec: number; endSec: number }[];
-        };
-        if (session.aborted || controller.signal.aborted || !data?.audioBase64) return;
-
-        const binStr = window.atob(data.audioBase64);
-        const bytes = new Uint8Array(binStr.length);
-        for (let j = 0; j < binStr.length; j++) {
-          bytes[j] = binStr.charCodeAt(j);
+    // Use prefetched unified intro narration (or join the in-flight prefetch) for instant playback
+    void loadIntroSessionPrefetch()
+      .then(async (data) => {
+        if (session.aborted || controller.signal.aborted || !data?.audioBytes) {
+          if (!session.aborted && !controller.signal.aborted) {
+            session.mode = 'silent';
+            session.startedAtMs = performance.now();
+          }
+          return;
         }
-        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+
+        const decoded = await ctx.decodeAudioData(data.audioBytes.buffer.slice(0));
         if (session.aborted || controller.signal.aborted) return;
 
         const actualDur = decoded.duration || data.durationSec || STORY_FLYOVER_DURATION_SEC;
@@ -2079,6 +2197,9 @@ export default function App() {
         onUpgradeBusiness={handleUpgradeBusiness}
         onBuyCityUpgrade={handleBuyCityUpgrade}
         onPayPoliceRetainer={handlePayPoliceRetainer}
+        onFulfillDoctorHashContract={handleFulfillDoctorHashContract}
+        onRefreshDoctorHashContracts={handleRefreshDoctorHashContracts}
+        onUpgradeTashaMining={handleUpgradeTashaMining}
         onCreateSave={handleCreateSave}
         onOverwriteSave={handleOverwriteSave}
         onLoadSave={handleLoadSave}
@@ -2118,6 +2239,9 @@ export default function App() {
         onUpgradeBusiness={handleUpgradeBusiness}
         onBuyCityUpgrade={handleBuyCityUpgrade}
         onPayPoliceRetainer={handlePayPoliceRetainer}
+        onFulfillDoctorHashContract={handleFulfillDoctorHashContract}
+        onRefreshDoctorHashContracts={handleRefreshDoctorHashContracts}
+        onUpgradeTashaMining={handleUpgradeTashaMining}
         onCreateSave={handleCreateSave}
         onOverwriteSave={handleOverwriteSave}
         onLoadSave={handleLoadSave}
@@ -2181,6 +2305,11 @@ export default function App() {
           ps1Audio.playClick();
           setBuildingModalTarget(target);
         }}
+        onOpenAlly={(ally) => {
+          ps1Audio.playClick();
+          if (ally === 'doctor_hash') setDoctorHashOpen(true);
+          else setTashaMiningOpen(true);
+        }}
       />
 
       {/* Curbside Property Upgrade / Renovation Modal */}
@@ -2215,6 +2344,56 @@ export default function App() {
         onBuyMedkit={handleBuyMedkit}
       />
 
+      {/* Doctor Hash — Mercy Clinic Compassionate Supply */}
+      <DoctorHashModal
+        open={screen === 'playing' && doctorHashOpen}
+        onClose={() => setDoctorHashOpen(false)}
+        state={gameState}
+        onFulfillContract={handleFulfillDoctorHashContract}
+        onRefreshContracts={handleRefreshDoctorHashContracts}
+        onPinClinicGps={() => {
+          ps1Audio.playClick();
+          setDoctorHashOpen(false);
+          setWaypoint({
+            x: DOCTOR_HASH_SPOT.x,
+            z: DOCTOR_HASH_SPOT.z,
+            label: 'Mercy Clinic · Doctor Hash',
+            color: '#34d399',
+          });
+          showToast('GPS Pin set: Mercy Clinic · Doctor Hash');
+        }}
+      />
+
+      {/* Tasha — Oak & 4th Co-Op LTC Mining Rig */}
+      <TashaMiningModal
+        open={screen === 'playing' && tashaMiningOpen}
+        onClose={() => setTashaMiningOpen(false)}
+        state={gameState}
+        onUpgradeMiningRig={handleUpgradeTashaMining}
+        onPinRoofRigGps={() => {
+          ps1Audio.playClick();
+          setTashaMiningOpen(false);
+          setWaypoint({
+            x: TASHA_ROOF_RIG_SPOT.x,
+            z: TASHA_ROOF_RIG_SPOT.z,
+            label: 'Foundry Press Roof Rig',
+            color: '#38bdf8',
+          });
+          showToast('GPS Pin set: Foundry Press Roof Rig');
+        }}
+        onPinKioskGps={() => {
+          ps1Audio.playClick();
+          setTashaMiningOpen(false);
+          setWaypoint({
+            x: TASHA_MINING_SPOT.x,
+            z: TASHA_MINING_SPOT.z,
+            label: 'Tasha Oak & 4th Co-Op',
+            color: '#38bdf8',
+          });
+          showToast('GPS Pin set: Tasha Oak & 4th Co-Op');
+        }}
+      />
+
         {/* Esc Pause Menu */}
         <PauseModal
           open={screen === 'playing' && pauseOpen}
@@ -2231,6 +2410,8 @@ export default function App() {
             setMapOpen(false);
             setBagOpen(false);
             setArmsDealerOpen(false);
+            setDoctorHashOpen(false);
+            setTashaMiningOpen(false);
             setBribeCopTargetId(null);
             setBuildingModalTarget(null);
             setScreen('title');

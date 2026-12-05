@@ -95,10 +95,32 @@ export interface ElevatedDeckSurface {
   rampEndY?: number;
   minActiveY?: number;
   maxActiveY?: number;
+  /** True when the slab rests directly on top of a building roof (uses flush anchors instead of full street columns) */
+  isRooftopDeck?: boolean;
   /** Guardrail edges that are intentionally open (e.g. facing a building wall or stair throat) */
   openEdges?: Array<'north' | 'south' | 'east' | 'west'>;
   /** Optional gap along a rail edge where a stair flight connects */
   railGaps?: Array<{ edge: 'north' | 'south' | 'east' | 'west'; min: number; max: number }>;
+}
+
+export interface ChainLinkFenceSegment {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  height?: number;
+}
+
+export interface SpecialNpcSpot {
+  id: string;
+  name: string;
+  title: string;
+  x: number;
+  z: number;
+  y: number;
+  facing: number;
+  accentColor: string;
 }
 
 export interface DistributorSpot {
@@ -120,6 +142,7 @@ export interface CityBusinessSpot {
   businessId: CityBusinessId;
   x: number;
   z: number;
+  y?: number;
   facadeX: number;
   facadeZ: number;
   facing: number;
@@ -908,8 +931,29 @@ export const SUBWAY_STATIONS: SubwayStationDef[] = [
   },
 ];
 
+export function subtractRailGaps(
+  start: number,
+  end: number,
+  gaps: Array<{ min: number; max: number }>
+): Array<[number, number]> {
+  let segs: Array<[number, number]> = [[start, end]];
+  for (const g of gaps) {
+    const next: Array<[number, number]> = [];
+    for (const [a, b] of segs) {
+      if (g.max <= a || g.min >= b) {
+        next.push([a, b]);
+      } else {
+        if (g.min > a + 0.12) next.push([a, g.min]);
+        if (g.max < b - 0.12) next.push([g.max, b]);
+      }
+    }
+    segs = next;
+  }
+  return segs;
+}
+
 export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
-  // Foundry Stacked Lofts (b_nw_6): East-to-West stair + 2F South balcony flush against wall z=-28.6
+  // 1. Foundry Stacked Lofts (b_nw_6): East-to-West stair + full guarded top landing + 2F South balcony
   {
     id: 'b_nw_6_stair',
     minX: -22.6,
@@ -925,6 +969,18 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     maxActiveY: 4.3,
   },
   {
+    id: 'b_nw_6_top_landing',
+    minX: -24.0,
+    maxX: -22.6,
+    minZ: -26.8,
+    maxZ: -25.2,
+    y: 3.15,
+    minActiveY: 1.4,
+    maxActiveY: 4.8,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'east', min: -26.8, max: -25.2 }],
+  },
+  {
     id: 'b_nw_6_balcony',
     minX: -24.0,
     maxX: -18.4,
@@ -932,12 +988,12 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     maxZ: -26.8,
     y: 3.15,
     minActiveY: 1.4,
-    maxActiveY: 4.6,
+    maxActiveY: 4.8,
     openEdges: ['north'],
-    railGaps: [{ edge: 'south', min: -23.4, max: -21.2 }],
+    railGaps: [{ edge: 'south', min: -24.0, max: -22.6 }],
   },
 
-  // Midtown Business Center (b_cn_5): Ground->2F stair, 2F balcony, 2F->3F stair, 3F terrace
+  // 2. Midtown Business Center (b_cn_5): Ground->2F stair, guarded top landing, 2F balcony, 2F->3F stair, 3F terrace
   {
     id: 'b_cn_5_stair_2f',
     minX: -5.1,
@@ -953,6 +1009,18 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     maxActiveY: 4.3,
   },
   {
+    id: 'b_cn_5_landing_2f',
+    minX: -0.6,
+    maxX: 1.4,
+    minZ: -27.5,
+    maxZ: -25.9,
+    y: 3.15,
+    minActiveY: 1.4,
+    maxActiveY: 4.8,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'west', min: -27.5, max: -25.9 }],
+  },
+  {
     id: 'b_cn_5_balcony_2f',
     minX: -2.2,
     maxX: 5.75,
@@ -963,7 +1031,7 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     maxActiveY: 4.8,
     openEdges: ['north'],
     railGaps: [
-      { edge: 'south', min: -2.0, max: -0.1 },
+      { edge: 'south', min: -0.6, max: 1.4 },
       { edge: 'north', min: 4.2, max: 5.75 },
     ],
   },
@@ -971,11 +1039,11 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     id: 'b_cn_5_stair_3f',
     minX: 4.2,
     maxX: 5.75,
-    minZ: -33.2,
+    minZ: -32.6,
     maxZ: -29.1,
     y: 3.15,
     rampAxis: 'z',
-    rampMinCoord: -33.2,
+    rampMinCoord: -32.6,
     rampMaxCoord: -29.1,
     rampStartY: 6.2,
     rampEndY: 3.15,
@@ -995,7 +1063,7 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
     railGaps: [{ edge: 'south', min: 4.2, max: 5.75 }],
   },
 
-  // Canal Boiler Works (b_se_3): West alley stair + 2F catwalk flush against wall x=39.4
+  // 3. Canal Boiler Works (b_se_3): West alley stair + full guarded 2F catwalk landing flush against wall x=39.4
   {
     id: 'b_se_3_stair',
     minX: 37.75,
@@ -1012,14 +1080,345 @@ export const ELEVATED_DECK_SURFACES: ElevatedDeckSurface[] = [
   },
   {
     id: 'b_se_3_catwalk',
-    minX: 37.75,
+    minX: 37.55,
     maxX: 39.4,
-    minZ: 11.8,
+    minZ: 11.9,
     maxZ: 15.8,
     y: 3.15,
     minActiveY: 1.4,
+    maxActiveY: 4.8,
+    openEdges: ['east'],
+    railGaps: [{ edge: 'north', min: 37.75, max: 39.4 }],
+  },
+
+  // 4. Rooftop #1 — West Corner Bodega Roof (b_sw_2, h=6.4 -> deck y=6.66) -> Oak Rooftop Hydro & Garden
+  {
+    id: 'b_sw_2_stair_1',
+    minX: -33.2,
+    maxX: -29.2,
+    minZ: 14.8,
+    maxZ: 16.05,
+    y: 0.09,
+    rampAxis: 'x',
+    rampMinCoord: -33.2,
+    rampMaxCoord: -29.2,
+    rampStartY: 3.38,
+    rampEndY: 0.09,
+    maxActiveY: 4.2,
+  },
+  {
+    id: 'b_sw_2_mid',
+    minX: -34.7,
+    maxX: -33.2,
+    minZ: 13.5,
+    maxZ: 16.05,
+    y: 3.38,
+    minActiveY: 1.6,
+    maxActiveY: 4.8,
+    railGaps: [{ edge: 'east', min: 13.5, max: 16.05 }],
+  },
+  {
+    id: 'b_sw_2_stair_2',
+    minX: -33.2,
+    maxX: -30.3,
+    minZ: 13.5,
+    maxZ: 14.8,
+    y: 3.38,
+    rampAxis: 'x',
+    rampMinCoord: -33.2,
+    rampMaxCoord: -30.3,
+    rampStartY: 3.38,
+    rampEndY: 6.66,
+    minActiveY: 1.8,
+    maxActiveY: 7.9,
+  },
+  {
+    id: 'b_sw_2_top_landing',
+    minX: -30.3,
+    maxX: -28.9,
+    minZ: 13.5,
+    maxZ: 14.8,
+    y: 6.66,
+    minActiveY: 4.9,
+    maxActiveY: 8.4,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'west', min: 13.5, max: 14.8 }],
+  },
+  {
+    id: 'b_sw_2_roof',
+    minX: -34.7,
+    maxX: -28.9,
+    minZ: 7.9,
+    maxZ: 13.5,
+    y: 6.66,
+    minActiveY: 5.0,
+    maxActiveY: 8.6,
+    isRooftopDeck: true,
+    railGaps: [{ edge: 'south', min: -30.3, max: -28.9 }],
+  },
+
+  // 5. Rooftop #2 — Wax & Decks Vinyl Shop Roof (b_cs_1, h=6.6 -> deck y=6.86) -> Vinyl & Sky Rooftop Lounge
+  {
+    id: 'b_cs_1_stair_1',
+    minX: -6.7,
+    maxX: -2.5,
+    minZ: 14.68,
+    maxZ: 15.85,
+    y: 0.09,
+    rampAxis: 'x',
+    rampMinCoord: -6.7,
+    rampMaxCoord: -2.5,
+    rampStartY: 3.48,
+    rampEndY: 0.09,
+    maxActiveY: 4.2,
+  },
+  {
+    id: 'b_cs_1_mid',
+    minX: -8.2,
+    maxX: -6.7,
+    minZ: 13.5,
+    maxZ: 15.85,
+    y: 3.48,
+    minActiveY: 1.6,
+    maxActiveY: 4.9,
+    railGaps: [{ edge: 'east', min: 13.5, max: 15.85 }],
+  },
+  {
+    id: 'b_cs_1_stair_2',
+    minX: -6.7,
+    maxX: -3.7,
+    minZ: 13.5,
+    maxZ: 14.68,
+    y: 3.48,
+    rampAxis: 'x',
+    rampMinCoord: -6.7,
+    rampMaxCoord: -3.7,
+    rampStartY: 3.48,
+    rampEndY: 6.86,
+    minActiveY: 1.9,
+    maxActiveY: 8.1,
+  },
+  {
+    id: 'b_cs_1_top_landing',
+    minX: -3.7,
+    maxX: -2.2,
+    minZ: 13.5,
+    maxZ: 14.68,
+    y: 6.86,
+    minActiveY: 5.1,
+    maxActiveY: 8.6,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'west', min: 13.5, max: 14.68 }],
+  },
+  {
+    id: 'b_cs_1_roof',
+    minX: -8.2,
+    maxX: -2.2,
+    minZ: 7.9,
+    maxZ: 13.5,
+    y: 6.86,
+    minActiveY: 5.2,
+    maxActiveY: 8.8,
+    isRooftopDeck: true,
+    railGaps: [{ edge: 'south', min: -3.7, max: -2.2 }],
+  },
+
+  // 6. Rooftop #3 — Eastside Wellness Roof (b_se_2, h=7.2 -> deck y=7.46) -> Commons Rooftop Apothecary
+  {
+    id: 'b_se_2_stair_1',
+    minX: 31.0,
+    maxX: 36.2,
+    minZ: 14.95,
+    maxZ: 16.2,
+    y: 0.09,
+    rampAxis: 'x',
+    rampMinCoord: 31.0,
+    rampMaxCoord: 36.2,
+    rampStartY: 3.78,
+    rampEndY: 0.09,
+    maxActiveY: 4.5,
+  },
+  {
+    id: 'b_se_2_mid',
+    minX: 29.4,
+    maxX: 31.0,
+    minZ: 13.7,
+    maxZ: 16.2,
+    y: 3.78,
+    minActiveY: 1.9,
+    maxActiveY: 5.2,
+    railGaps: [{ edge: 'east', min: 13.7, max: 16.2 }],
+  },
+  {
+    id: 'b_se_2_stair_2',
+    minX: 31.0,
+    maxX: 35.0,
+    minZ: 13.7,
+    maxZ: 14.95,
+    y: 3.78,
+    rampAxis: 'x',
+    rampMinCoord: 31.0,
+    rampMaxCoord: 35.0,
+    rampStartY: 3.78,
+    rampEndY: 7.46,
+    minActiveY: 2.1,
+    maxActiveY: 8.7,
+  },
+  {
+    id: 'b_se_2_top_landing',
+    minX: 35.0,
+    maxX: 36.6,
+    minZ: 13.7,
+    maxZ: 14.95,
+    y: 7.46,
+    minActiveY: 5.6,
+    maxActiveY: 9.2,
+    openEdges: ['north'],
+    railGaps: [{ edge: 'west', min: 13.7, max: 14.95 }],
+  },
+  {
+    id: 'b_se_2_roof',
+    minX: 29.4,
+    maxX: 36.6,
+    minZ: 7.9,
+    maxZ: 13.7,
+    y: 7.46,
+    minActiveY: 5.8,
+    maxActiveY: 9.4,
+    isRooftopDeck: true,
+    railGaps: [{ edge: 'south', min: 35.0, max: 36.6 }],
+  },
+
+  // 7. Rooftop #4 — Copper Kettle Roof (b_cn_4, h=7.2 -> deck y=7.46) -> Copper Kettle Sky Terrace
+  {
+    id: 'b_cn_4_stair_1',
+    minX: 2.7,
+    maxX: 7.0,
+    minZ: -27.4,
+    maxZ: -26.4,
+    y: 0.09,
+    rampAxis: 'x',
+    rampMinCoord: 2.7,
+    rampMaxCoord: 7.0,
+    rampStartY: 0.09,
+    rampEndY: 3.78,
     maxActiveY: 4.6,
-    openEdges: ['east', 'north'],
+  },
+  {
+    id: 'b_cn_4_mid',
+    minX: 7.0,
+    maxX: 8.5,
+    minZ: -27.4,
+    maxZ: -25.4,
+    y: 3.78,
+    minActiveY: 1.9,
+    maxActiveY: 5.2,
+    railGaps: [{ edge: 'west', min: -27.4, max: -25.4 }],
+  },
+  {
+    id: 'b_cn_4_stair_2',
+    minX: 4.0,
+    maxX: 7.0,
+    minZ: -26.4,
+    maxZ: -25.4,
+    y: 3.78,
+    rampAxis: 'x',
+    rampMinCoord: 4.0,
+    rampMaxCoord: 7.0,
+    rampStartY: 7.46,
+    rampEndY: 3.78,
+    minActiveY: 2.1,
+    maxActiveY: 8.7,
+  },
+  {
+    id: 'b_cn_4_top_landing',
+    minX: 2.5,
+    maxX: 4.0,
+    minZ: -26.4,
+    maxZ: -25.4,
+    y: 7.46,
+    minActiveY: 5.6,
+    maxActiveY: 9.2,
+    openEdges: ['south'],
+    railGaps: [{ edge: 'east', min: -26.4, max: -25.4 }],
+  },
+  {
+    id: 'b_cn_4_roof',
+    minX: 2.5,
+    maxX: 8.5,
+    minZ: -25.4,
+    maxZ: -19.4,
+    y: 7.46,
+    minActiveY: 5.8,
+    maxActiveY: 9.4,
+    isRooftopDeck: true,
+    railGaps: [{ edge: 'north', min: 2.5, max: 4.0 }],
+  },
+
+  // 8. Rooftop #5 — Old Foundry Printing Press Roof (b_nw_5, h=7.6 -> deck y=7.86) -> Tasha's Mining Array Roof
+  {
+    id: 'b_nw_5_stair_1',
+    minX: -43.3,
+    maxX: -38.8,
+    minZ: -15.25,
+    maxZ: -14.22,
+    y: 0.09,
+    rampAxis: 'x',
+    rampMinCoord: -43.3,
+    rampMaxCoord: -38.8,
+    rampStartY: 3.98,
+    rampEndY: 0.09,
+    maxActiveY: 4.7,
+  },
+  {
+    id: 'b_nw_5_mid',
+    minX: -44.9,
+    maxX: -43.3,
+    minZ: -15.25,
+    maxZ: -13.2,
+    y: 3.98,
+    minActiveY: 2.1,
+    maxActiveY: 5.4,
+    railGaps: [{ edge: 'east', min: -15.25, max: -13.2 }],
+  },
+  {
+    id: 'b_nw_5_stair_2',
+    minX: -43.3,
+    maxX: -39.8,
+    minZ: -14.22,
+    maxZ: -13.2,
+    y: 3.98,
+    rampAxis: 'x',
+    rampMinCoord: -43.3,
+    rampMaxCoord: -39.8,
+    rampStartY: 3.98,
+    rampEndY: 7.86,
+    minActiveY: 2.2,
+    maxActiveY: 9.1,
+  },
+  {
+    id: 'b_nw_5_top_landing',
+    minX: -39.8,
+    maxX: -38.3,
+    minZ: -14.22,
+    maxZ: -13.2,
+    y: 7.86,
+    minActiveY: 6.0,
+    maxActiveY: 9.6,
+    openEdges: ['south'],
+    railGaps: [{ edge: 'west', min: -14.22, max: -13.2 }],
+  },
+  {
+    id: 'b_nw_5_roof',
+    minX: -44.9,
+    maxX: -38.3,
+    minZ: -13.2,
+    maxZ: -7.8,
+    y: 7.86,
+    minActiveY: 6.1,
+    maxActiveY: 9.8,
+    isRooftopDeck: true,
+    railGaps: [{ edge: 'north', min: -39.8, max: -38.3 }],
   },
 ];
 
@@ -1364,6 +1763,63 @@ const ARMS_BOOTH_COLLIDERS: AABBBox[] = [
   { minX: -35.8, maxX: -32.2, minZ: -16.25, maxZ: -15.35 },
 ];
 
+export const FOUNDRY_CHAIN_FENCES: ChainLinkFenceSegment[] = [
+  // Old Foundry Printing Press (b_nw_5) yard chain-link perimeter (leaves door -40.05,-7.76 & North stairs -38.8,-14.7 open)
+  { id: 'fence_nw5_south_w', x1: -47.2, z1: -7.35, x2: -44.2, z2: -7.35, height: 2.15 },
+  { id: 'fence_nw5_west', x1: -47.2, z1: -15.3, x2: -47.2, z2: -7.35, height: 2.15 },
+  { id: 'fence_nw5_north_w', x1: -47.2, z1: -15.5, x2: -45.0, z2: -15.5, height: 2.15 },
+
+  // Vespera Lockup & Lounge (b_nw_2) brick mill yard fences (leaves dist_vespera -37,-6.4, biz_lounge -33.2,-6.95, & Vance gate -31.2..-27.1 open)
+  { id: 'fence_nw2_west_alley', x1: -36.1, z1: -13.7, x2: -36.1, z2: -8.2, height: 2.2 },
+  { id: 'fence_nw2_east_alley', x1: -27.1, z1: -13.7, x2: -27.1, z2: -8.2, height: 2.2 },
+  { id: 'fence_nw2_north_gate_w', x1: -36.1, z1: -14.1, x2: -31.2, z2: -14.1, height: 2.2 },
+
+  // Foundry Stacked Lofts (b_nw_6) mill yard perimeter (leaves stair & West walkway -28.2..-25.2 clear)
+  { id: 'fence_nw6_west', x1: -24.6, z1: -35.6, x2: -24.6, z2: -28.2, height: 2.15 },
+  { id: 'fence_nw6_north', x1: -24.6, z1: -35.6, x2: -18.0, z2: -35.6, height: 2.15 },
+  { id: 'fence_nw6_east', x1: -18.0, z1: -35.6, x2: -18.0, z2: -31.5, height: 2.15 },
+
+  // Foundry Skyline Lofts (b_nw_7) brick mill perimeter (leaves biz_hardware -39.25,-31.6 & pedestrian gate open)
+  { id: 'fence_nw7_south_w', x1: -46.8, z1: -27.4, x2: -42.8, z2: -27.4, height: 2.15 },
+  { id: 'fence_nw7_west', x1: -46.8, z1: -35.4, x2: -46.8, z2: -27.4, height: 2.15 },
+  { id: 'fence_nw7_north', x1: -46.8, z1: -35.4, x2: -39.8, z2: -35.4, height: 2.15 },
+];
+
+export const FOUNDRY_FENCE_COLLIDERS: AABBBox[] = FOUNDRY_CHAIN_FENCES.map((f) => ({
+  minX: Math.min(f.x1, f.x2) - 0.1,
+  maxX: Math.max(f.x1, f.x2) + 0.1,
+  minZ: Math.min(f.z1, f.z2) - 0.1,
+  maxZ: Math.max(f.z1, f.z2) + 0.1,
+}));
+
+export const DOCTOR_HASH_SPOT: SpecialNpcSpot = {
+  id: 'npc_doctor_hash',
+  name: 'Doctor Hash',
+  title: 'Mercy Street Clinic',
+  x: 37.2,
+  z: 19.3,
+  y: 0.09,
+  facing: Math.PI,
+  accentColor: '#10b981',
+};
+
+export const TASHA_MINING_SPOT: SpecialNpcSpot = {
+  id: 'npc_tasha_mining',
+  name: 'Tasha',
+  title: 'Oak & 4th LTC Mining Co-Op',
+  x: -35.4,
+  z: 7.2,
+  y: 0.09,
+  facing: Math.PI,
+  accentColor: '#38bdf8',
+};
+
+export const TASHA_ROOF_RIG_SPOT = {
+  x: -41.6,
+  z: -10.5,
+  y: 7.86,
+};
+
 const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
   ...CIVIC_LANDMARK_COLLIDERS,
   ...SUBWAY_PARAPET_COLLIDERS,
@@ -1380,8 +1836,58 @@ export const CITY_COLLIDERS: AABBBox[] = [
     maxZ: b.z + b.d / 2 + 0.25,
   })),
   ...BASE_STATIC_CITY_COLLIDERS,
+  ...FOUNDRY_FENCE_COLLIDERS,
   ...PARKED_CAR_COLLIDERS,
 ];
+
+export function getElevatedGuardrailColliders(feetY: number): AABBBox[] {
+  if (feetY < 1.4) return [];
+  const boxes: AABBBox[] = [];
+  const edges: Array<'north' | 'south' | 'west' | 'east'> = ['north', 'south', 'west', 'east'];
+
+  for (const surf of ELEVATED_DECK_SURFACES) {
+    if (surf.rampAxis) continue;
+    if (Math.abs(feetY - surf.y) > 1.15) continue;
+
+    const openSet = new Set(surf.openEdges || []);
+    for (const edge of edges) {
+      if (openSet.has(edge)) continue;
+      const isNS = edge === 'north' || edge === 'south';
+      const rangeMin = isNS ? surf.minX : surf.minZ;
+      const rangeMax = isNS ? surf.maxX : surf.maxZ;
+      const matchingGaps = (surf.railGaps || []).filter((g) => g.edge === edge);
+      const segs = subtractRailGaps(rangeMin, rangeMax, matchingGaps);
+      const fixedCoord =
+        edge === 'north'
+          ? surf.minZ + 0.06
+          : edge === 'south'
+          ? surf.maxZ - 0.06
+          : edge === 'west'
+          ? surf.minX + 0.06
+          : surf.maxX - 0.06;
+
+      for (const [sA, sB] of segs) {
+        if (sB - sA < 0.2) continue;
+        if (isNS) {
+          boxes.push({
+            minX: sA,
+            maxX: sB,
+            minZ: fixedCoord - 0.08,
+            maxZ: fixedCoord + 0.08,
+          });
+        } else {
+          boxes.push({
+            minX: fixedCoord - 0.08,
+            maxX: fixedCoord + 0.08,
+            minZ: sA,
+            maxZ: sB,
+          });
+        }
+      }
+    }
+  }
+  return boxes;
+}
 
 export const CITY_COLLIDERS_2F: AABBBox[] = [
   ...CITY_BUILDINGS.map((b) => ({
@@ -1405,8 +1911,29 @@ export const CITY_COLLIDERS_3F: AABBBox[] = CITY_COLLIDERS_2F.map((box) => {
 });
 
 export function getActiveCityColliders(feetY: number, includeCars = true): AABBBox[] {
-  if (feetY >= 5.0) return CITY_COLLIDERS_3F;
-  if (feetY >= 1.55) return CITY_COLLIDERS_2F;
+  if (feetY >= 1.55) {
+    const buildingBoxes: AABBBox[] = [];
+    for (const b of CITY_BUILDINGS) {
+      if (b.id === 'b_cn_5' && feetY >= 5.0) {
+        buildingBoxes.push({ minX: -5.22, maxX: 1.42, minZ: -35.12, maxZ: -29.28 });
+        continue;
+      }
+      if (b.h > feetY - 0.45) {
+        buildingBoxes.push({
+          minX: b.x - b.w / 2 - 0.02,
+          maxX: b.x + b.w / 2 + 0.02,
+          minZ: b.z - b.d / 2 - 0.02,
+          maxZ: b.z + b.d / 2 + 0.02,
+        });
+      }
+    }
+    return [
+      ...buildingBoxes,
+      ...BASE_STATIC_CITY_COLLIDERS,
+      ...(feetY < 2.35 ? FOUNDRY_FENCE_COLLIDERS : []),
+      ...getElevatedGuardrailColliders(feetY),
+    ];
+  }
   if (!includeCars) {
     return [
       ...CITY_BUILDINGS.map((b) => ({
@@ -1416,6 +1943,7 @@ export function getActiveCityColliders(feetY: number, includeCars = true): AABBB
         maxZ: b.z + b.d / 2 + 0.25,
       })),
       ...BASE_STATIC_CITY_COLLIDERS,
+      ...FOUNDRY_FENCE_COLLIDERS,
     ];
   }
   return CITY_COLLIDERS;
@@ -1757,6 +2285,47 @@ export const CITY_BUSINESS_SPOTS: CityBusinessSpot[] = [
     facadeZ: 30.5,
     facing: Math.PI,
     accentColor: '#f43f5e',
+  },
+  // Curated Rooftop Businesses (Local Grant & Buyout)
+  {
+    businessId: 'biz_roof_hydro',
+    x: -31.8,
+    z: 10.7,
+    y: 6.66,
+    facadeX: -31.8,
+    facadeZ: 10.7,
+    facing: Math.PI,
+    accentColor: '#22c55e',
+  },
+  {
+    businessId: 'biz_roof_lounge',
+    x: -5.2,
+    z: 10.7,
+    y: 6.86,
+    facadeX: -5.2,
+    facadeZ: 10.7,
+    facing: Math.PI,
+    accentColor: '#a855f7',
+  },
+  {
+    businessId: 'biz_roof_apothecary',
+    x: 33.0,
+    z: 10.8,
+    y: 7.46,
+    facadeX: 33.0,
+    facadeZ: 10.8,
+    facing: Math.PI,
+    accentColor: '#14b8a6',
+  },
+  {
+    businessId: 'biz_roof_skyexchange',
+    x: 5.5,
+    z: -22.4,
+    y: 7.46,
+    facadeX: 5.5,
+    facadeZ: -22.4,
+    facing: 0,
+    accentColor: '#f59e0b',
   },
 ];
 

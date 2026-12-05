@@ -63,6 +63,9 @@ interface ComputerOSProps {
   onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
   onToggleAutoRestock?: () => void;
+  onFulfillDoctorHashContract?: (contractId: string) => void;
+  onRefreshDoctorHashContracts?: () => void;
+  onUpgradeTashaMining?: () => void;
   onOpenBag?: () => void;
   onRentTier: (propertyId: GrowPropertyId) => void;
   onBuyBusiness: (businessId: CityBusinessId) => void;
@@ -111,6 +114,9 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onHireEmployee,
   onSwitchSite,
   onToggleAutoRestock,
+  onFulfillDoctorHashContract,
+  onRefreshDoctorHashContracts,
+  onUpgradeTashaMining,
   onOpenBag,
   onRentTier,
   onBuyBusiness,
@@ -233,6 +239,9 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onHireEmployee={onHireEmployee}
                     onSwitchSite={onSwitchSite}
                     onToggleAutoRestock={onToggleAutoRestock}
+                    onFulfillDoctorHashContract={onFulfillDoctorHashContract}
+                    onRefreshDoctorHashContracts={onRefreshDoctorHashContracts}
+                    onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenLeases={() => setApp('rentals')}
                     onOpenBag={onOpenBag}
                   />
@@ -250,6 +259,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onUpgradeBusiness={onUpgradeBusiness}
                     onBuyCityUpgrade={onBuyCityUpgrade}
                     onPayPoliceRetainer={onPayPoliceRetainer}
+                    onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenEconomy={() => setApp('economy')}
                   />
                 )}

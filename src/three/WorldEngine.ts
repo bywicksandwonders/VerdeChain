@@ -14,8 +14,10 @@ import {
   CIVIC_LOT_SPOTS,
   CIVIC_SLUM_LOTS,
   DISTRIBUTOR_SPOTS,
+  DOCTOR_HASH_SPOT,
   ELEVATED_DECK_SURFACES,
   FACILITY_PORTALS,
+  FOUNDRY_CHAIN_FENCES,
   getActiveCityColliders,
   getCityGroundElevation,
   isPointClearOfColliders,
@@ -23,8 +25,11 @@ import {
   POLICE_PATROLS,
   resolveCircleCollisions,
   steerClearStep,
+  subtractRailGaps,
   SUBWAY_STATIONS,
   SubwayStationDef,
+  TASHA_MINING_SPOT,
+  TASHA_ROOF_RIG_SPOT,
 } from '../data/cityMap';
 import { sanitizeAppearance } from '../data/appearance';
 import {
@@ -36,6 +41,7 @@ import {
   FACILITY_TIERS,
   getGrowPropertyDef,
   STRAINS,
+  TASHA_MINING_TIERS,
 } from '../data/catalog';
 import { getStreetCopBribeCost } from '../state/gameReducer';
 import {
@@ -326,7 +332,7 @@ export class WorldEngine {
   private titleOrbit = false;
   private introFlyoverActive = false;
   private introFlyoverTime = 0;
-  private introFlyoverDuration = 33.0;
+  private introFlyoverDuration = 38.0;
   private introTargetU: number | null = null;
   private introSmoothedU = 0;
   private readonly introCamCurve = new THREE.CatmullRomCurve3([
@@ -336,11 +342,11 @@ export class WorldEngine {
     new THREE.Vector3(-34, 11.8, -22),
     new THREE.Vector3(-12, 13.6, -24),
     new THREE.Vector3(6, 13.2, -14),
-    new THREE.Vector3(24, 13.5, -24),
-    new THREE.Vector3(38, 12.2, -10),
-    new THREE.Vector3(34, 12.8, 16),
-    new THREE.Vector3(12, 11.8, 27),
-    new THREE.Vector3(-12, 10.6, 29),
+    new THREE.Vector3(34, 13.0, -10),
+    new THREE.Vector3(37, 12.4, 15),
+    new THREE.Vector3(18, 12.0, 26),
+    new THREE.Vector3(2, 12.2, 27),
+    new THREE.Vector3(-18, 10.6, 28),
     new THREE.Vector3(-35.5, 5.2, 25.8),
   ]);
   private readonly introLookCurve = new THREE.CatmullRomCurve3([
@@ -350,11 +356,11 @@ export class WorldEngine {
     new THREE.Vector3(-24, 2.5, -18),
     new THREE.Vector3(0, 2.8, -15),
     new THREE.Vector3(4, 2.5, -6),
-    new THREE.Vector3(26, 2.8, -18),
-    new THREE.Vector3(30, 2.4, 2),
-    new THREE.Vector3(26, 2.4, 22),
-    new THREE.Vector3(-1, 2.5, 22),
-    new THREE.Vector3(-28, 2.3, 25),
+    new THREE.Vector3(32, 2.6, 8),
+    new THREE.Vector3(35, 2.4, 22),
+    new THREE.Vector3(2, 2.5, 19),
+    new THREE.Vector3(-12, 2.4, 14),
+    new THREE.Vector3(-30, 2.3, 25),
     new THREE.Vector3(-45.2, 2.4, 29.8),
   ]);
 
@@ -453,9 +459,18 @@ export class WorldEngine {
   private civicLotRings: Map<CityUpgradeId, THREE.Mesh> = new Map();
   private venuePortalGroups: Map<string, THREE.Group> = new Map();
   private armsDealerRing: THREE.Mesh | null = null;
+  private doctorHashRing: THREE.Mesh | null = null;
+  private tashaMiningRing: THREE.Mesh | null = null;
   private parkPerkGroup: THREE.Group | null = null;
   private parkPerkRing: THREE.Mesh | null = null;
   private parkPerkRig: CharacterRigHandles | null = null;
+  private static readonly ROOFTOP_TERRACE_IDS = new Set([
+    'b_sw_2',
+    'b_cs_1',
+    'b_se_2',
+    'b_cn_4',
+    'b_nw_5',
+  ]);
 
   private growLightRigFade: {
     minX: number;
@@ -1308,6 +1323,53 @@ export class WorldEngine {
       }
     }
 
+    // 2c. Old Foundry Row Brick Mill Chain-Link Fences (pedestrian gates left clear for doors & stairs)
+    const yardFenceRailMat = new THREE.MeshStandardMaterial({
+      color: '#64748b',
+      metalness: 0.72,
+      roughness: 0.38,
+    });
+    for (const f of FOUNDRY_CHAIN_FENCES) {
+      const fh = f.height ?? 2.15;
+      const dx = f.x2 - f.x1;
+      const dz = f.z2 - f.z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.3) continue;
+      const cx = (f.x1 + f.x2) / 2;
+      const cz = (f.z1 + f.z2) / 2;
+      const isNS = Math.abs(dz) > Math.abs(dx);
+
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(len, fh - 0.14), fenceMeshMat);
+      panel.position.set(cx, 0.09 + fh / 2, cz);
+      if (isNS) panel.rotation.y = Math.PI / 2;
+
+      const topBar = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? 0.06 : len, 0.06, isNS ? len : 0.06),
+        yardFenceRailMat
+      );
+      topBar.position.set(cx, 0.09 + fh, cz);
+
+      const bottomCurb = new THREE.Mesh(
+        new THREE.BoxGeometry(isNS ? 0.1 : len, 0.1, isNS ? len : 0.1),
+        perimCapMat
+      );
+      bottomCurb.position.set(cx, 0.14, cz);
+      this.cityGroup.add(panel, topBar, bottomCurb);
+
+      const postCount = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let pi = 0; pi < postCount; pi++) {
+        const t = postCount === 1 ? 0.5 : pi / (postCount - 1);
+        const px = f.x1 + dx * t;
+        const pz = f.z1 + dz * t;
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.055, fh + 0.06, 6),
+          yardFenceRailMat
+        );
+        post.position.set(px, 0.09 + fh / 2, pz);
+        this.cityGroup.add(post);
+      }
+    }
+
     // Gated Road Terminus Checkpoints + Steel Overpass Bridges at all 6 exits
     const addGatedBridge = (gx: number, gz: number, rotY: number, spanW: number, label: string) => {
       const gg = new THREE.Group();
@@ -1569,6 +1631,10 @@ export class WorldEngine {
           const mechBox = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.46, 0.95, b.d * 0.5), acMat);
           mechBox.position.set(b.w * 0.14, b.h + 0.72, -b.d * 0.1);
           bGroup.add(parapet, mechBox);
+        } else if (WorldEngine.ROOFTOP_TERRACE_IDS.has(b.id)) {
+          const roofDeckCap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), roofMat);
+          roofDeckCap.position.y = b.h + 0.08;
+          bGroup.add(roofDeckCap);
         } else {
           const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.38, b.d + 0.14), roofMat);
           parapet.position.y = b.h + 0.19;
@@ -2266,16 +2332,67 @@ export class WorldEngine {
       });
     });
 
-    // 8. Interactive City Storefronts (All 9 Buyable & Upgradeable Small Businesses)
+    // 8. Interactive City Storefronts & Curated Rooftop Businesses
     const bizHitMat = new THREE.MeshBasicMaterial({ visible: false });
+    const roofTerminalStandMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.65,
+      roughness: 0.35,
+    });
+    const roofHostLooks = [
+      {
+        gender: 'female' as const,
+        skinTone: '#b07246',
+        hairOrHat: 'ponytail' as const,
+        hairColor: '#292524',
+        eyeStyle: 'chill' as const,
+        facialHair: 'none' as const,
+        glasses: 'none' as const,
+        outfitColor: '#16a34a',
+      },
+      {
+        gender: 'male' as const,
+        skinTone: '#7c4e32',
+        hairOrHat: 'beanie' as const,
+        hairColor: '#1e1b4b',
+        eyeStyle: 'focused' as const,
+        facialHair: 'goatee' as const,
+        glasses: 'shades' as const,
+        outfitColor: '#7e22ce',
+      },
+      {
+        gender: 'female' as const,
+        skinTone: '#e8c29e',
+        hairOrHat: 'short_hair' as const,
+        hairColor: '#0f172a',
+        eyeStyle: 'focused' as const,
+        facialHair: 'none' as const,
+        glasses: 'round' as const,
+        outfitColor: '#0f766e',
+      },
+      {
+        gender: 'male' as const,
+        skinTone: '#eab68d',
+        hairOrHat: 'cap' as const,
+        hairColor: '#451a03',
+        eyeStyle: 'wide' as const,
+        facialHair: 'stubble' as const,
+        glasses: 'aviators' as const,
+        outfitColor: '#b45309',
+      },
+    ];
+    let roofHostIdx = 0;
+
     CITY_BUSINESS_SPOTS.forEach((spot) => {
+      const spotY = spot.y ?? 0;
       const bGroup = new THREE.Group();
-      bGroup.position.set(spot.x, 0, spot.z);
+      bGroup.position.set(spot.x, spotY, spot.z);
       bGroup.userData.interact = {
         type: 'city_business',
         id: spot.businessId,
         x: spot.x,
         z: spot.z,
+        y: spot.y,
         reach: 2.8,
       } as InteractMeta;
 
@@ -2284,11 +2401,39 @@ export class WorldEngine {
         new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.11;
+      ring.position.y = spot.y !== undefined ? 0.05 : 0.11;
       this.businessDoorRings.set(spot.businessId, ring);
 
       const hit = new THREE.Mesh(new THREE.BoxGeometry(1.85, 2.25, 1.85), bizHitMat);
-      hit.position.set((spot.facadeX - spot.x) * 0.45, 1.1, (spot.facadeZ - spot.z) * 0.45);
+      if (spot.y !== undefined) {
+        hit.position.set(0, 1.1, 0);
+        // Rooftop Grant / Deed Kiosk + Proprietor NPC
+        const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.96, 0.42), roofTerminalStandMat);
+        pedestal.position.set(0, 0.48, -0.78);
+        const screen = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.44, 0.28),
+          new THREE.MeshBasicMaterial({ color: spot.accentColor })
+        );
+        screen.position.set(0, 0.98, -0.56);
+        screen.rotation.x = -0.35;
+
+        const bizDef = CITY_BUSINESSES.find((b) => b.id === spot.businessId);
+        const hostLook = roofHostLooks[roofHostIdx % roofHostLooks.length];
+        roofHostIdx++;
+        const hostRig = buildCharacterRig(hostLook, {
+          withBackpack: false,
+          withLocatorRing: false,
+          pantsColor: '#1e293b',
+          badgeColor: bizDef?.ownershipModel === 'local_grant' ? '#34d399' : '#fbbf24',
+        });
+        hostRig.group.position.set(-0.92, 0, -0.62);
+        hostRig.group.rotation.y = spot.facing === 0 ? 0.35 : Math.PI - 0.35;
+        this.npcRigs.push(hostRig);
+        this.npcIdleMeshes.push({ obj: hostRig.group, phase: roofHostIdx * 1.15 });
+        bGroup.add(pedestal, screen, hostRig.group);
+      } else {
+        hit.position.set((spot.facadeX - spot.x) * 0.45, 1.1, (spot.facadeZ - spot.z) * 0.45);
+      }
 
       bGroup.add(ring, hit);
       this.cityGroup.add(bGroup);
@@ -2533,8 +2678,9 @@ export class WorldEngine {
       this.parkPerkGroup = pg;
     }
 
-    // 13. Gritty Back-Alley Arms Dealer Booth (Old Foundry Row)
+    // 13. Gritty Back-Alley Arms Dealer Booth (Old Foundry Row) & Special Ally NPCs (Doctor Hash & Tasha)
     this.buildArmsDealerBooth(bizHitMat);
+    this.buildSpecialCityNpcs(bizHitMat);
 
     this.buildCityCitizens();
     this.cityGroup.add(this.cityCitizensGroup);
@@ -2934,27 +3080,6 @@ export class WorldEngine {
   private buildElevatedStairsAndBalconies(ironMat: THREE.Material, deckMat: THREE.Material) {
     const railAccentMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.5 });
 
-    const subtractGaps = (
-      start: number,
-      end: number,
-      gaps: Array<{ min: number; max: number }>
-    ): Array<[number, number]> => {
-      let segs: Array<[number, number]> = [[start, end]];
-      for (const g of gaps) {
-        const next: Array<[number, number]> = [];
-        for (const [a, b] of segs) {
-          if (g.max <= a || g.min >= b) {
-            next.push([a, b]);
-          } else {
-            if (g.min > a + 0.12) next.push([a, g.min]);
-            if (g.max < b - 0.12) next.push([g.max, b]);
-          }
-        }
-        segs = next;
-      }
-      return segs;
-    };
-
     for (const surf of ELEVATED_DECK_SURFACES) {
       const sw = surf.maxX - surf.minX;
       const sd = surf.maxZ - surf.minZ;
@@ -2962,7 +3087,8 @@ export class WorldEngine {
       const cz = (surf.minZ + surf.maxZ) / 2;
 
       if (surf.rampAxis && surf.rampStartY !== undefined && surf.rampEndY !== undefined) {
-        const steps = 12;
+        const span = surf.rampAxis === 'x' ? sw : sd;
+        const steps = Math.max(12, Math.round(span * 3.5));
         const startY = surf.rampStartY;
         const endY = surf.rampEndY;
         for (let i = 0; i < steps; i++) {
@@ -2991,7 +3117,6 @@ export class WorldEngine {
           }
         }
 
-        const span = surf.rampAxis === 'x' ? sw : sd;
         const rise = endY - startY;
         const slopeLen = Math.hypot(span, rise);
         const angle = Math.atan2(rise, span);
@@ -3047,31 +3172,41 @@ export class WorldEngine {
           this.cityGroup.add(pad);
         }
       } else {
-        // Elevated Balcony / Terrace Slab
+        // Elevated Balcony / Terrace / Rooftop Deck Slab
         const slab = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.18, sd), deckMat);
         slab.position.set(cx, surf.y - 0.09, cz);
         slab.castShadow = true;
         slab.receiveShadow = true;
         this.cityGroup.add(slab);
 
-        // Grounded structural columns (only outside building setback footprint; grounded cleanly at 0.09m)
-        const baseY = 0.09;
-        const colH = Math.max(0.4, surf.y - baseY - 0.14);
-        const colY = baseY + colH / 2;
-        if (surf.id === 'b_cn_5_terrace_3f') {
-          // Outer NE corner grounded to sidewalk; stair-side overhang supported cleanly by diagonal bracket to wall
-          const cornerPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, colH, 0.16), ironMat);
-          cornerPost.position.set(surf.maxX - 0.18, colY, surf.minZ + 0.18);
-          const strut = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 0.14), ironMat);
-          strut.position.set(4.85, surf.y - 0.65, surf.maxZ - 0.25);
-          strut.rotation.z = 0.58;
-          this.cityGroup.add(cornerPost, strut);
-        } else {
+        if (surf.isRooftopDeck) {
+          // Rooftop terrace sits flush atop its building parapet with corner steel anchor plates
           for (const px of [surf.minX + 0.2, surf.maxX - 0.2]) {
             for (const pz of [surf.minZ + 0.2, surf.maxZ - 0.2]) {
-              const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, colH, 0.14), ironMat);
-              post.position.set(px, colY, pz);
-              this.cityGroup.add(post);
+              const plate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.24), ironMat);
+              plate.position.set(px, surf.y - 0.16, pz);
+              this.cityGroup.add(plate);
+            }
+          }
+        } else {
+          // Grounded structural columns for balconies & landings (grounded cleanly at 0.09m)
+          const baseY = 0.09;
+          const colH = Math.max(0.4, surf.y - baseY - 0.14);
+          const colY = baseY + colH / 2;
+          if (surf.id === 'b_cn_5_terrace_3f') {
+            const cornerPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, colH, 0.16), ironMat);
+            cornerPost.position.set(surf.maxX - 0.18, colY, surf.minZ + 0.18);
+            const strut = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 0.14), ironMat);
+            strut.position.set(4.85, surf.y - 0.65, surf.maxZ - 0.25);
+            strut.rotation.z = 0.58;
+            this.cityGroup.add(cornerPost, strut);
+          } else {
+            for (const px of [surf.minX + 0.16, surf.maxX - 0.16]) {
+              for (const pz of [surf.minZ + 0.16, surf.maxZ - 0.16]) {
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, colH, 0.14), ironMat);
+                post.position.set(px, colY, pz);
+                this.cityGroup.add(post);
+              }
             }
           }
         }
@@ -3085,7 +3220,7 @@ export class WorldEngine {
           const rangeMin = isNS ? surf.minX : surf.minZ;
           const rangeMax = isNS ? surf.maxX : surf.maxZ;
           const matchingGaps = (surf.railGaps || []).filter((g) => g.edge === edge);
-          const segs = subtractGaps(rangeMin, rangeMax, matchingGaps);
+          const segs = subtractRailGaps(rangeMin, rangeMax, matchingGaps);
           const fixedCoord =
             edge === 'north'
               ? surf.minZ + 0.06
@@ -3915,17 +4050,22 @@ export class WorldEngine {
         if (b.id === 'b_nw_6') {
           addRecessedDoor(0, 1.05, 2.12, 3.15, false);
         }
+        // Decorative Juliette wrought-iron window balconies (all walkable stairs are grounded ELEVATED_DECK_SURFACES)
         const feCenterX = b.id === 'b_nw_6' ? 1.65 : faceSpan * 0.18;
-        const feWidth = b.id === 'b_nw_6' ? 1.65 : 2.15;
+        const feWidth = b.id === 'b_nw_6' ? 1.55 : 1.85;
         for (let fy = 5.65; fy <= b.h - 1.6; fy += 3.8) {
-          const deck = new THREE.Mesh(new THREE.BoxGeometry(feWidth, 0.08, 0.5), ironMat);
-          deck.position.set(feCenterX, fy, faceHalfDepth + 0.25);
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(feWidth, 0.42, 0.05), ironMat);
-          rail.position.set(feCenterX, fy + 0.24, faceHalfDepth + 0.48);
-          const ladder = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.85, 0.06), ironMat);
-          ladder.position.set(feCenterX - feWidth * 0.26, fy - 0.86, faceHalfDepth + 0.34);
-          ladder.rotation.z = 0.18;
-          frontGroup.add(deck, rail, ladder);
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(feWidth, 0.08, 0.42), ironMat);
+          deck.position.set(feCenterX, fy, faceHalfDepth + 0.21);
+          const frontRail = new THREE.Mesh(new THREE.BoxGeometry(feWidth, 0.42, 0.05), ironMat);
+          frontRail.position.set(feCenterX, fy + 0.24, faceHalfDepth + 0.4);
+          for (const side of [-1, 1]) {
+            const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.4), ironMat);
+            sideRail.position.set(feCenterX + side * (feWidth / 2 - 0.03), fy + 0.24, faceHalfDepth + 0.21);
+            const corbel = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.34), ironMat);
+            corbel.position.set(feCenterX + side * (feWidth * 0.35), fy - 0.15, faceHalfDepth + 0.17);
+            frontGroup.add(sideRail, corbel);
+          }
+          frontGroup.add(deck, frontRail);
         }
         break;
       }
@@ -4986,6 +5126,23 @@ export class WorldEngine {
     parapetAccent.position.set(offsetX, b.h + 0.02, 0);
     bv.skylineExtGroup.add(parapetAccent);
 
+    // Preserve walkable open rooftops on rooftop-venue & mining buildings
+    if (WorldEngine.ROOFTOP_TERRACE_IDS.has(b.id)) {
+      if (level >= 2) {
+        const cornerGlowMat = new THREE.MeshBasicMaterial({ color: level >= 3 ? '#fef08a' : b.accentColor || '#38bdf8' });
+        for (const cx of [-topW / 2 + 0.22, topW / 2 - 0.22]) {
+          for (const cz of [-b.d / 2 + 0.22, b.d / 2 - 0.22]) {
+            const beaconPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.25, 0.12), trimMat);
+            beaconPost.position.set(offsetX + cx, b.h + 0.88, cz);
+            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.22), cornerGlowMat);
+            lampCap.position.set(offsetX + cx, b.h + 1.54, cz);
+            bv.skylineExtGroup.add(beaconPost, lampCap);
+          }
+        }
+      }
+      return;
+    }
+
     // Lv.2+: Stepped setback upper stories (+2.5m..+4.2m physically taller)
     const tier2H = isTallTower ? 4.2 : 2.5;
     if (level >= 2) {
@@ -5345,6 +5502,352 @@ export class WorldEngine {
     this.cityInteractables.push(interactGroup);
   }
 
+  private buildSpecialCityNpcs(hitMat: THREE.Material) {
+    // 1. Doctor Hash — Outside Mercy Neighborhood Clinic (Medical Contracts & Heat Relief)
+    const docSpot = DOCTOR_HASH_SPOT;
+    const docGroup = new THREE.Group();
+    docGroup.position.set(docSpot.x, docSpot.y, docSpot.z);
+    docGroup.rotation.y = docSpot.facing;
+    docGroup.userData.interact = {
+      type: 'doctor_hash',
+      id: docSpot.id,
+      x: docSpot.x,
+      z: docSpot.z,
+      y: docSpot.y,
+      reach: 2.9,
+    } as InteractMeta;
+
+    const docRig = buildCharacterRig(
+      {
+        gender: 'male',
+        skinTone: '#7c4e32',
+        hairOrHat: 'short_hair',
+        hairColor: '#1e293b',
+        eyeStyle: 'focused',
+        facialHair: 'full_beard',
+        glasses: 'round',
+        outfitColor: '#f8fafc',
+      },
+      {
+        withBackpack: false,
+        withLocatorRing: false,
+        pantsColor: '#065f46',
+        badgeColor: '#10b981',
+      }
+    );
+    this.npcRigs.push(docRig);
+    this.npcIdleMeshes.push({ obj: docRig.group, phase: 0.4 });
+
+    const docRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.68, 18),
+      new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide })
+    );
+    docRing.rotation.x = -Math.PI / 2;
+    docRing.position.set(0, 0.04, 0.65);
+    this.doctorHashRing = docRing;
+
+    const crateMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.55 });
+    const crossMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
+    const medCrate = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.46), crateMat);
+    medCrate.position.set(-0.75, 0.24, 0.08);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.04), crossMat);
+    crossH.position.set(-0.75, 0.26, 0.32);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.04), crossMat);
+    crossV.position.set(-0.75, 0.26, 0.32);
+
+    const docSign = this.createSignMesh(
+      'DOCTOR HASH',
+      'MERCY CLINIC · MED CONTRACTS',
+      1.68,
+      0.56,
+      '#052e16',
+      '#ecfdf5',
+      '#10b981'
+    );
+    docSign.position.set(-0.75, 0.88, 0.08);
+
+    const docHit = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.0, 8), hitMat);
+    docHit.position.set(0, 1.0, 0.2);
+    docGroup.add(docRig.group, docRing, medCrate, crossH, crossV, docSign, docHit);
+    this.cityGroup.add(docGroup);
+    this.cityInteractables.push(docGroup);
+
+    // 2. Tasha — Oak & 4th LTC Co-Op Mining Hub (Multi-Tier Passive Hash Operations)
+    const tSpot = TASHA_MINING_SPOT;
+    const tGroup = new THREE.Group();
+    tGroup.position.set(tSpot.x, tSpot.y, tSpot.z);
+    tGroup.rotation.y = tSpot.facing;
+    tGroup.userData.interact = {
+      type: 'tasha_mining',
+      id: tSpot.id,
+      x: tSpot.x,
+      z: tSpot.z,
+      y: tSpot.y,
+      reach: 2.9,
+    } as InteractMeta;
+
+    const tashaRig = buildCharacterRig(
+      {
+        gender: 'female',
+        skinTone: '#9e623d',
+        hairOrHat: 'ponytail',
+        hairColor: '#0f172a',
+        eyeStyle: 'focused',
+        facialHair: 'none',
+        glasses: 'shades',
+        outfitColor: '#0284c7',
+      },
+      {
+        withBackpack: false,
+        withLocatorRing: false,
+        pantsColor: '#0f172a',
+        badgeColor: '#38bdf8',
+      }
+    );
+    this.npcRigs.push(tashaRig);
+    this.npcIdleMeshes.push({ obj: tashaRig.group, phase: 2.3 });
+
+    const tRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.68, 18),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
+    );
+    tRing.rotation.x = -Math.PI / 2;
+    tRing.position.set(0, 0.04, 0.68);
+    this.tashaMiningRing = tRing;
+
+    const kioskChassisMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.68,
+      roughness: 0.35,
+    });
+    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.18, 0.44), kioskChassisMat);
+    kiosk.position.set(0.76, 0.59, 0.08);
+    const oled = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.5, 0.32),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    oled.position.set(0.76, 0.86, 0.31);
+    const asicFan = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.14, 0.06, 10),
+      new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.8 })
+    );
+    asicFan.rotation.x = Math.PI / 2;
+    asicFan.position.set(0.76, 0.42, 0.3);
+
+    const tashaSign = this.createSignMesh(
+      'TASHA · LTC CO-OP',
+      'FOUNDRY HASH RIGS',
+      1.68,
+      0.56,
+      '#082f49',
+      '#e0f2fe',
+      '#38bdf8'
+    );
+    tashaSign.position.set(0.76, 1.56, 0.08);
+
+    const tHit = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.0, 8), hitMat);
+    tHit.position.set(0, 1.0, 0.2);
+    tGroup.add(tashaRig.group, tRing, kiosk, oled, asicFan, tashaSign, tHit);
+    this.cityGroup.add(tGroup);
+    this.cityInteractables.push(tGroup);
+  }
+
+  private buildRooftopBusinessProps(
+    businessId: CityBusinessId,
+    rx: number,
+    ry: number,
+    rz: number,
+    level: number,
+    accentColor: string
+  ) {
+    const g = new THREE.Group();
+    g.position.set(rx, ry, rz);
+
+    const woodMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, roughness: 0.78 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.7, roughness: 0.35 });
+    const leafMat = new THREE.MeshStandardMaterial({ map: this.textures.leafPixel, roughness: 0.72 });
+    const glowMat = new THREE.MeshBasicMaterial({ color: accentColor });
+
+    if (businessId === 'biz_roof_hydro') {
+      const bedPositions = level >= 2 ? [-1.5, 1.5] : [-1.45];
+      for (const bx of bedPositions) {
+        for (const bz of [-1.25, 1.15]) {
+          const planter = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.56, 0.85), woodMat);
+          planter.position.set(bx, 0.28, bz);
+          const soil = new THREE.Mesh(
+            new THREE.BoxGeometry(1.38, 0.1, 0.72),
+            new THREE.MeshStandardMaterial({ color: '#3f2e21', roughness: 0.95 })
+          );
+          soil.position.set(bx, 0.54, bz);
+          const foliage = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.34, 0.58), leafMat);
+          foliage.position.set(bx, 0.76, bz);
+          g.add(planter, soil, foliage);
+        }
+      }
+      if (level >= 3) {
+        const trellis = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 3.2), steelMat);
+        trellis.position.set(0, 2.25, 0);
+        for (const px of [-2.05, 2.05]) {
+          for (const pz of [-1.45, 1.45]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.25, 0.1), steelMat);
+            post.position.set(px, 1.12, pz);
+            g.add(post);
+          }
+        }
+        g.add(trellis);
+      }
+    } else if (businessId === 'biz_roof_lounge') {
+      const deckMat = new THREE.MeshStandardMaterial({ color: '#312e81', roughness: 0.55 });
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.92, 0.72), steelMat);
+      booth.position.set(0, 0.46, -1.75);
+      const neonBar = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.08), glowMat);
+      neonBar.position.set(0, 0.96, -1.38);
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.04, 2.1), deckMat);
+      rug.position.set(0, 0.02, 0.45);
+      g.add(booth, neonBar, rug);
+      const tables = level >= 2 ? [[-1.65, 0.85], [1.65, 0.85], [1.65, -0.75]] : [[-1.65, 0.85]];
+      for (const [tx, tz] of tables) {
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 10), woodMat);
+        tbl.position.set(tx, 0.72, tz);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.7, 8), steelMat);
+        leg.position.set(tx, 0.35, tz);
+        g.add(tbl, leg);
+      }
+    } else if (businessId === 'biz_roof_apothecary') {
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: '#99f6e4',
+        transparent: true,
+        opacity: 0.36,
+        roughness: 0.2,
+      });
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.92, 0.68), woodMat);
+      counter.position.set(1.2, 0.46, -1.45);
+      g.add(counter);
+      const rackCount = level >= 2 ? 2 : 1;
+      for (let i = 0; i < rackCount; i++) {
+        const rxOff = -1.9 + i * 1.45;
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.55, 0.65), steelMat);
+        frame.position.set(rxOff, 0.78, -1.3);
+        const herbs = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 0.5), leafMat);
+        herbs.position.set(rxOff, 1.05, -1.3);
+        g.add(frame, herbs);
+      }
+      if (level >= 3) {
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.08, 3.6), glassMat);
+        canopy.position.set(0, 2.35, 0);
+        g.add(canopy);
+      }
+    } else if (businessId === 'biz_roof_skyexchange') {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.94, 0.65), woodMat);
+      bar.position.set(0.8, 0.47, -1.65);
+      const ticker = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.42, 0.12), glowMat);
+      ticker.position.set(0.8, 1.45, -1.95);
+      g.add(bar, ticker);
+      const cafeSets = level >= 2 ? [[-1.4, 1.1], [1.4, 1.1]] : [[1.4, 1.1]];
+      for (const [tx, tz] of cafeSets) {
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.06, 10), woodMat);
+        tbl.position.set(tx, 0.74, tz);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 2.1, 8), steelMat);
+        pole.position.set(tx, 1.05, tz);
+        const umbrella = new THREE.Mesh(
+          new THREE.ConeGeometry(1.05, 0.42, 8),
+          new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.65 })
+        );
+        umbrella.position.set(tx, 2.15, tz);
+        g.add(tbl, pole, umbrella);
+      }
+    }
+
+    this.cityCivicGroup.add(g);
+  }
+
+  private buildTashaRoofMiningArray(tier: number) {
+    if (tier <= 0) return;
+    const g = new THREE.Group();
+    g.position.set(TASHA_ROOF_RIG_SPOT.x, TASHA_ROOF_RIG_SPOT.y, TASHA_ROOF_RIG_SPOT.z);
+
+    const chassisMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.32 });
+    const fanMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.78, roughness: 0.25 });
+    const solarMat = new THREE.MeshStandardMaterial({ color: '#0c4a6e', metalness: 0.55, roughness: 0.2 });
+    const ledMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+
+    const rackPositions: Array<[number, number]> = [
+      [-1.7, -0.75],
+      [-0.5, -0.75],
+      [0.7, -0.75],
+      [1.9, -0.75],
+      [-1.7, 1.15],
+      [-0.5, 1.15],
+      [0.7, 1.15],
+      [1.9, 1.15],
+    ];
+    const rackCount = Math.min(8, tier * 2);
+    for (let i = 0; i < rackCount; i++) {
+      const [rx, rz] = rackPositions[i];
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.38, 0.64), chassisMat);
+      rack.position.set(rx, 0.69, rz);
+      rack.castShadow = true;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.04), ledMat);
+      strip.position.set(rx, 1.18, rz + 0.33);
+      const fan1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10), fanMat);
+      fan1.rotation.x = Math.PI / 2;
+      fan1.position.set(rx - 0.18, 0.68, rz + 0.33);
+      const fan2 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10), fanMat);
+      fan2.rotation.x = Math.PI / 2;
+      fan2.position.set(rx + 0.18, 0.68, rz + 0.33);
+      g.add(rack, strip, fan1, fan2);
+    }
+
+    if (tier >= 2) {
+      const panelCount = Math.min(4, tier);
+      for (let p = 0; p < panelCount; p++) {
+        const px = -1.6 + p * 1.1;
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.9, 0.1), chassisMat);
+        stand.position.set(px, 0.95, -1.85);
+        const solar = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.08, 1.3), solarMat);
+        solar.position.set(px, 1.98, -1.75);
+        solar.rotation.x = 0.34;
+        g.add(stand, solar);
+      }
+    }
+
+    if (tier >= 3) {
+      const cooler = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.92, 0.82), fanMat);
+      cooler.position.set(-2.45, 0.46, 0.2);
+      g.add(cooler);
+    }
+
+    if (tier >= 4) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.4, 8), chassisMat);
+      mast.position.set(2.45, 1.2, 0.2);
+      const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), ledMat);
+      beacon.position.set(2.45, 2.55, 0.2);
+      g.add(mast, beacon);
+    }
+
+    const tierInfo = TASHA_MINING_TIERS.find((t) => t.tier === tier);
+    const rigSub = tierInfo
+      ? `${
+          tierInfo.hashRateMHs >= 1000
+            ? `${(tierInfo.hashRateMHs / 1000).toFixed(2)} GH/s`
+            : `${tierInfo.hashRateMHs} MH/s`
+        } · +${tierInfo.dailyPayoutLTC.toFixed(2)} LTC/DAY`
+      : 'MINING ACTIVE';
+    const rigSign = this.createSignMesh(
+      `OAK CO-OP RIG · TIER ${tier}`,
+      rigSub,
+      2.2,
+      0.58,
+      '#082f49',
+      '#e0f2fe',
+      '#38bdf8'
+    );
+    rigSign.position.set(0.1, 1.75, 2.15);
+    g.add(rigSign);
+
+    this.cityCivicGroup.add(g);
+  }
+
   private getCivicLevel(state: GameState, id: CityUpgradeId): number {
     return state.civicLevels?.[id] ?? (state.cityUpgrades?.[id] ? 1 : 0);
   }
@@ -5354,7 +5857,9 @@ export class WorldEngine {
       state.cityUpgrades || {}
     )}#${JSON.stringify(state.civicLevels || {})}#${JSON.stringify(
       state.buildingUpgrades || {}
-    )}#${state.day}#${JSON.stringify(state.venuePerkUsedDay || {})}#${getTownGrowthTier(state)}`;
+    )}#${state.day}#${JSON.stringify(state.venuePerkUsedDay || {})}#${getTownGrowthTier(state)}#${
+      state.tashaMining?.tier ?? 0
+    }#${state.doctorHash?.contractsCompleted ?? 0}`;
     if (sig === this.lastCivicSig) return;
     this.lastCivicSig = sig;
 
@@ -5509,6 +6014,11 @@ export class WorldEngine {
 
       if (level <= 0) return;
 
+      if (spot.y !== undefined) {
+        this.buildRooftopBusinessProps(spot.businessId, spot.x, spot.y, spot.z, level, spot.accentColor);
+        return;
+      }
+
       const bizDef = CITY_BUSINESSES.find((d) => d.id === spot.businessId);
       const bldg = bizDef ? CITY_BUILDINGS.find((cb) => cb.id === bizDef.buildingId) : undefined;
       const storeGroup = new THREE.Group();
@@ -5523,6 +6033,9 @@ export class WorldEngine {
       );
       this.cityCivicGroup.add(storeGroup);
     });
+
+    // Tasha's Foundry Press Roof Mining Rig (b_nw_5 roof)
+    this.buildTashaRoofMiningArray(state.tashaMining?.tier ?? 0);
 
     // 2. Render all 7 Physical Civic Slum Lots -> Multi-Level Modern Landmarks
     CIVIC_SLUM_LOTS.forEach((lot) => {
@@ -6424,9 +6937,19 @@ export class WorldEngine {
         joist.position.set(0, h - 0.09, jz);
         this.interiorDynamicGroup.add(joist);
       }
-      const stairFrame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.05, 1.4), timberMat);
-      stairFrame.position.set(-w / 2 + 0.72, 2.85, d / 2 - 0.85);
-      this.interiorDynamicGroup.add(stairFrame);
+      // Ground-floor bulkhead door & multi-step wooden cellar stairs in corner
+      const bulkheadHatch = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.14, 1.48), trimDarkMat);
+      bulkheadHatch.position.set(-w / 2 + 0.72, h - 0.07, d / 2 - 0.88);
+      this.interiorDynamicGroup.add(bulkheadHatch);
+      for (let st = 0; st < 6; st++) {
+        const tread = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 0.24), timberMat);
+        tread.position.set(-w / 2 + 0.65, 0.26 + st * 0.38, d / 2 - 1.55 + st * 0.22);
+        this.interiorDynamicGroup.add(tread);
+      }
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.65), conduitMat);
+      railBar.position.set(-w / 2 + 1.12, 1.68, d / 2 - 1.0);
+      railBar.rotation.x = -0.78;
+      this.interiorDynamicGroup.add(railBar);
     } else if (tierId === 'studio') {
       for (const wx of [-w * 0.24, w * 0.24]) {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.08), trimDarkMat);
@@ -7584,7 +8107,10 @@ export class WorldEngine {
       return;
     }
     this.waypointGroup.visible = true;
-    const wpY = getCityGroundElevation(wp.x, wp.z, 0.09);
+    const matchingBizSpot = CITY_BUSINESS_SPOTS.find(
+      (s) => s.y !== undefined && Math.hypot(wp.x - s.x, wp.z - s.z) < 0.85
+    );
+    const wpY = matchingBizSpot?.y ?? getCityGroundElevation(wp.x, wp.z, 0.09);
     this.waypointGroup.position.set(wp.x, wpY, wp.z);
     const col = wp.color || '#10b981';
     this.waypointBeamMat.color.set(col);
@@ -8046,6 +8572,45 @@ export class WorldEngine {
       };
     }
 
+    if (meta.type === 'doctor_hash') {
+      const openCount = this.latestState.doctorHash?.activeContracts?.length ?? 0;
+      const done = this.latestState.doctorHash?.contractsCompleted ?? 0;
+      return {
+        type: 'doctor_hash',
+        id: DOCTOR_HASH_SPOT.id,
+        actionText: 'Speak with Doctor Hash (Mercy Clinic)',
+        subText: inReach
+          ? `${openCount} active medical contracts · ${done} fulfilled${
+              this.latestState.doctorHash?.freeClinicUnlocked ? ' · Free Clinic Care Unlocked' : ''
+            }`
+          : `Walk closer (${dist.toFixed(1)}m) to check Mercy Clinic contracts`,
+        hovered: true,
+        inReach,
+        distanceMeters: dist,
+      };
+    }
+
+    if (meta.type === 'tasha_mining') {
+      const tier = this.latestState.tashaMining?.tier ?? 0;
+      const tierDef = TASHA_MINING_TIERS.find((t) => t.tier === tier);
+      return {
+        type: 'tasha_mining',
+        id: TASHA_MINING_SPOT.id,
+        actionText:
+          tier > 0
+            ? `Inspect Oak Co-Op Mining (Tier ${tier})`
+            : 'Talk to Tasha (Oak & 4th LTC Co-Op)',
+        subText: inReach
+          ? tierDef
+            ? `${tierDef.name} · +${tierDef.dailyPayoutLTC.toFixed(2)} LTC/day passive hash · Roof rigs on Foundry Press`
+            : 'Fund community Litecoin hash rigs for passive daily LTC & civic power'
+          : `Walk closer (${dist.toFixed(1)}m) to coordinate LTC mining`,
+        hovered: true,
+        inReach,
+        distanceMeters: dist,
+      };
+    }
+
     if (meta.type === 'city_business') {
       const bizId = String(meta.id) as CityBusinessId;
       const def = CITY_BUSINESSES.find((b) => b.id === bizId);
@@ -8054,6 +8619,7 @@ export class WorldEngine {
       const level = st?.level ?? 0;
       const reqTier = getBusinessUnlockTier(bizId);
       const unlocked = level > 0 || isBusinessUnlockedByGrowth(this.latestState, bizId);
+      const isGrant = def.ownershipModel === 'local_grant';
       return {
         type: 'city_business',
         id: bizId,
@@ -8061,15 +8627,25 @@ export class WorldEngine {
           level > 0
             ? level >= 3
               ? `Inspect ${def.name} (Max Lv.3)`
+              : isGrant
+              ? `Expand Grant · ${def.name} (Lv.${level} -> Lv.${level + 1})`
               : `Upgrade ${def.name} (Lv.${level} -> Lv.${level + 1})`
             : unlocked
-            ? `Buy / Renovate ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
+            ? isGrant
+              ? `Fund Micro-Grant: ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
+              : `Buy / Renovate ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
             : `${def.name} (Unlocks at Town Growth Tier ${reqTier})`,
         subText: inReach
           ? level > 0
-            ? `Paying +${def.dailyNetProfitLTC[level - 1].toFixed(2)} LTC/day · ${def.jobsSupported[level - 1]} jobs`
+            ? `Paying +${def.dailyNetProfitLTC[level - 1].toFixed(2)} LTC/day · ${def.jobsSupported[level - 1]} jobs${
+                isGrant && def.ownerName ? ` · Owner: ${def.ownerName}` : ''
+              }`
             : unlocked
-            ? `+${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day net · ${def.jobsSupported[0]} local jobs`
+            ? isGrant
+              ? `Owner ${def.ownerName || 'Local'}: +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day share · +${
+                  def.vitalityBonus ?? 4
+                }% vitality`
+              : `+${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day net · ${def.jobsSupported[0]} local jobs`
             : `Repair city districts & grow population to open this storefront`
           : `Walk closer (${dist.toFixed(1)}m) to inspect deed`,
         hovered: true,
@@ -9950,7 +10526,54 @@ export class WorldEngine {
           ringColor = '#f97316';
         }
 
+        const dDoc = Math.hypot(this.playerX - DOCTOR_HASH_SPOT.x, this.playerZ - DOCTOR_HASH_SPOT.z);
+        if (Math.abs(this.playerY - DOCTOR_HASH_SPOT.y) <= 1.8 && dDoc < 2.65 && dDoc < bestDist) {
+          const openCount = this.latestState.doctorHash?.activeContracts?.length ?? 0;
+          const done = this.latestState.doctorHash?.contractsCompleted ?? 0;
+          best = {
+            type: 'doctor_hash',
+            id: DOCTOR_HASH_SPOT.id,
+            actionText: 'Speak with Doctor Hash (Mercy Clinic)',
+            subText: `${openCount} active medical contracts · ${done} fulfilled${
+              this.latestState.doctorHash?.freeClinicUnlocked ? ' · Free Clinic Care' : ''
+            }`,
+            hovered: false,
+            inReach: true,
+            distanceMeters: dDoc,
+          };
+          bestDist = dDoc;
+          ringX = DOCTOR_HASH_SPOT.x;
+          ringZ = DOCTOR_HASH_SPOT.z;
+          ringColor = '#10b981';
+        }
+
+        const dTasha = Math.hypot(this.playerX - TASHA_MINING_SPOT.x, this.playerZ - TASHA_MINING_SPOT.z);
+        if (Math.abs(this.playerY - TASHA_MINING_SPOT.y) <= 1.8 && dTasha < 2.65 && dTasha < bestDist) {
+          const tier = this.latestState.tashaMining?.tier ?? 0;
+          const tierDef = TASHA_MINING_TIERS.find((t) => t.tier === tier);
+          best = {
+            type: 'tasha_mining',
+            id: TASHA_MINING_SPOT.id,
+            actionText:
+              tier > 0
+                ? `Inspect Oak Co-Op Mining (Tier ${tier})`
+                : 'Talk to Tasha (Oak & 4th LTC Co-Op)',
+            subText: tierDef
+              ? `${tierDef.name} · +${tierDef.dailyPayoutLTC.toFixed(2)} LTC/day passive hash`
+              : 'Fund community Litecoin hash rigs for passive daily LTC',
+            hovered: false,
+            inReach: true,
+            distanceMeters: dTasha,
+          };
+          bestDist = dTasha;
+          ringX = TASHA_MINING_SPOT.x;
+          ringZ = TASHA_MINING_SPOT.z;
+          ringColor = '#38bdf8';
+        }
+
         for (const spot of CITY_BUSINESS_SPOTS) {
+          const spotY = spot.y ?? 0.09;
+          if (Math.abs(this.playerY - spotY) > 2.1) continue;
           const d = Math.hypot(this.playerX - spot.x, this.playerZ - spot.z);
           if (d < 2.6 && d < bestDist) {
             const def = CITY_BUSINESSES.find((b) => b.id === spot.businessId);
@@ -9959,6 +10582,7 @@ export class WorldEngine {
               const level = st?.level ?? 0;
               const reqTier = getBusinessUnlockTier(spot.businessId);
               const unlocked = level > 0 || isBusinessUnlockedByGrowth(this.latestState, spot.businessId);
+              const isGrant = def.ownershipModel === 'local_grant';
               best = {
                 type: 'city_business',
                 id: spot.businessId,
@@ -9966,15 +10590,25 @@ export class WorldEngine {
                   level > 0
                     ? level >= 3
                       ? `Inspect ${def.name} (Max Lv.3)`
+                      : isGrant
+                      ? `Expand Grant · ${def.name} (Lv.${level} -> Lv.${level + 1})`
                       : `Upgrade ${def.name} (Lv.${level} -> Lv.${level + 1})`
                     : unlocked
-                    ? `Buy / Renovate ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
+                    ? isGrant
+                      ? `Fund Micro-Grant: ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
+                      : `Buy / Renovate ${def.name} (${def.buyCostLTC.toFixed(2)} LTC)`
                     : `${def.name} (Unlocks at Town Growth Tier ${reqTier})`,
                 subText:
                   level > 0
-                    ? `Paying +${def.dailyNetProfitLTC[level - 1].toFixed(2)} LTC/day · ${def.jobsSupported[level - 1]} jobs`
+                    ? `Paying +${def.dailyNetProfitLTC[level - 1].toFixed(2)} LTC/day · ${def.jobsSupported[level - 1]} jobs${
+                        isGrant && def.ownerName ? ` · Owner: ${def.ownerName}` : ''
+                      }`
                     : unlocked
-                    ? `+${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day net · ${def.jobsSupported[0]} local jobs`
+                    ? isGrant
+                      ? `Owner ${def.ownerName || 'Local'}: +${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day share · +${
+                          def.vitalityBonus ?? 4
+                        }% vitality`
+                      : `+${def.dailyNetProfitLTC[0].toFixed(2)} LTC/day net · ${def.jobsSupported[0]} local jobs`
                     : `Repair city districts & grow population to open this storefront`,
                 hovered: false,
                 inReach: true,
@@ -10700,6 +11334,12 @@ export class WorldEngine {
     this.updatePlayerArmAndWeaponPose(dt);
     if (this.armsDealerRing) {
       this.armsDealerRing.scale.setScalar(0.95 + Math.sin(elapsed * 3.2) * 0.08);
+    }
+    if (this.doctorHashRing) {
+      this.doctorHashRing.scale.setScalar(0.95 + Math.sin(elapsed * 2.8 + 0.8) * 0.08);
+    }
+    if (this.tashaMiningRing) {
+      this.tashaMiningRing.scale.setScalar(0.95 + Math.sin(elapsed * 2.8 + 1.6) * 0.08);
     }
     this.updateCitizens(dt);
     this.updateCityAmbience(dt, elapsed);

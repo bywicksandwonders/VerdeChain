@@ -7,6 +7,7 @@ import {
   FACILITY_TIERS,
   getGrowPropertyDef,
   STRAINS,
+  TASHA_MINING_TIERS,
 } from '../../data/catalog';
 import {
   getHighestUnlockedTierIndex,
@@ -27,8 +28,11 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Cpu,
+  HeartPulse,
   Lock,
   MessageSquare,
+  RefreshCw,
   ShieldAlert,
   ShoppingBag,
   Users,
@@ -37,7 +41,7 @@ import {
 interface CommsAppProps {
   state: GameState;
   initialDistributorId?: string | null;
-  initialTab?: 'distributors' | 'crew' | 'intel';
+  initialTab?: 'distributors' | 'crew' | 'allies' | 'intel';
   onSellDirect: (
     distributorId: string,
     product: SellableProduct,
@@ -46,6 +50,9 @@ interface CommsAppProps {
   onHireEmployee: (empId: string, siteId?: GrowPropertyId) => void;
   onSwitchSite?: (siteId: GrowPropertyId) => void;
   onToggleAutoRestock?: () => void;
+  onFulfillDoctorHashContract?: (contractId: string) => void;
+  onRefreshDoctorHashContracts?: () => void;
+  onUpgradeTashaMining?: () => void;
   onOpenLeases?: () => void;
   onOpenBag?: () => void;
 }
@@ -58,10 +65,15 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   onHireEmployee,
   onSwitchSite,
   onToggleAutoRestock,
+  onFulfillDoctorHashContract,
+  onRefreshDoctorHashContracts,
+  onUpgradeTashaMining,
   onOpenLeases,
   onOpenBag,
 }) => {
-  const [tab, setTab] = useState<'distributors' | 'crew' | 'intel'>(initialTab || 'distributors');
+  const [tab, setTab] = useState<'distributors' | 'crew' | 'allies' | 'intel'>(
+    initialTab || 'distributors'
+  );
   const [selectedDistId, setSelectedDistId] = useState<string>(
     initialDistributorId || DISTRIBUTORS[0].id
   );
@@ -138,11 +150,11 @@ export const CommsApp: React.FC<CommsAppProps> = ({
             Deals pull directly from your Growhouse Vault · Shift windows +15%
           </div>
         </div>
-        <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0">
+        <div className="flex items-center gap-1 bg-slate-900 p-0.5 rounded shrink-0 flex-wrap">
           <button
             type="button"
             onClick={() => setTab('distributors')}
-            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
+            className={`px-2 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
               tab === 'distributors' ? 'bg-emerald-600 text-white' : 'text-slate-400'
             }`}
           >
@@ -152,7 +164,7 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           <button
             type="button"
             onClick={() => setTab('crew')}
-            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
+            className={`px-2 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
               tab === 'crew' ? 'bg-emerald-600 text-white' : 'text-slate-400'
             }`}
           >
@@ -161,13 +173,23 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('allies')}
+            className={`px-2 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
+              tab === 'allies' ? 'bg-sky-600 text-white' : 'text-slate-400'
+            }`}
+          >
+            <HeartPulse className="w-3 h-3 shrink-0" />
+            Allies
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('intel')}
-            className={`px-2.5 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
+            className={`px-2 py-1 text-xs rounded flex items-center gap-1 whitespace-nowrap ${
               tab === 'intel' ? 'bg-rose-600 text-white' : 'text-slate-400'
             }`}
           >
             <BookOpen className="w-3 h-3 shrink-0" />
-            Story &amp; Cult
+            Story
           </button>
         </div>
       </div>
@@ -567,6 +589,156 @@ export const CommsApp: React.FC<CommsAppProps> = ({
           })}
         </div>
       )}
+
+      {tab === 'allies' && (() => {
+        const dh = state.doctorHash || {
+          contractsCompleted: 0,
+          totalGramsSupplied: 0,
+          totalHeatRelieved: 0,
+          totalDiscountedLTC: 0,
+          freeClinicUnlocked: false,
+          activeContracts: [],
+        };
+        const mining = state.tashaMining || {
+          tier: 0,
+          totalInvestedLTC: 0,
+          lifetimeEarnedLTC: 0,
+          lastPayoutDay: state.day,
+          gridSpilloverLTC: 0,
+        };
+        const curTier =
+          mining.tier > 0
+            ? TASHA_MINING_TIERS.find((t) => t.tier === mining.tier) ?? null
+            : null;
+        const nextTier =
+          mining.tier < 4
+            ? TASHA_MINING_TIERS.find((t) => t.tier === mining.tier + 1) ?? null
+            : null;
+        const canFundNext = Boolean(
+          onUpgradeTashaMining &&
+            nextTier &&
+            state.balanceLTC >= nextTier.upgradeCostLTC + 0.0005
+        );
+
+        return (
+          <div className="flex-1 overflow-y-auto os-scroll p-3 space-y-3">
+            {/* Doctor Hash Medical Contracts */}
+            <div className="p-3 rounded-lg border border-emerald-700/60 bg-[#131d1b] space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                    <HeartPulse className="w-3.5 h-3.5 shrink-0" />
+                    <span>Doctor Hash · Mercy Clinic Contracts</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                    Filled {dh.contractsCompleted} contracts ·{' '}
+                    {dh.freeClinicUnlocked
+                      ? 'Free Mercy Clinic Care Unlocked'
+                      : `${Math.max(0, 3 - dh.contractsCompleted)} more for Free Trauma Healing`}
+                  </div>
+                </div>
+                {onRefreshDoctorHashContracts && (
+                  <button
+                    type="button"
+                    onClick={onRefreshDoctorHashContracts}
+                    className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-medium flex items-center gap-1 shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh</span>
+                  </button>
+                )}
+              </div>
+
+              {dh.activeContracts.map((c) => {
+                const meta = productShort[c.product];
+                const inVault = getVaultQty(c.product);
+                const hasEnough = inVault >= c.quantity;
+                return (
+                  <div
+                    key={c.id}
+                    className="p-2.5 rounded border border-slate-800 bg-[#10141c] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-100 truncate">{c.title}</span>
+                      <span className="font-mono text-[11px] text-blue-400 shrink-0">
+                        +{c.payoutLTC.toFixed(4)} Ł
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono tabular-nums text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+                      <span>
+                        Need {c.quantity}
+                        {meta.unit} {meta.name} (Vault {inVault.toFixed(c.product === 'edibles' ? 0 : 1)}
+                        {meta.unit})
+                      </span>
+                      <span className="text-sky-300">
+                        -{c.heatRelief} Heat · +{c.policeStandingBoost} Standing
+                      </span>
+                    </div>
+                    {onFulfillDoctorHashContract && (
+                      <button
+                        type="button"
+                        disabled={!hasEnough}
+                        onClick={() => onFulfillDoctorHashContract(c.id)}
+                        className={`w-full py-1.5 px-3 rounded text-[11px] font-mono font-semibold transition-colors ${
+                          hasEnough
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        }`}
+                      >
+                        {hasEnough
+                          ? `Fulfill Medical Supply (${c.quantity}${meta.unit})`
+                          : `Need ${c.quantity}${meta.unit} in Vault`}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Tasha Mining Co-Op */}
+            <div className="p-3 rounded-lg border border-sky-700/60 bg-[#131a26] space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tasha · Oak &amp; 4th LTC Mining Co-Op</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                    {curTier
+                      ? `Tier ${curTier.tier}: ${curTier.name} (${curTier.hashRateMHs} MH/s)`
+                      : 'Launch Foundry Press rooftop Scrypt rigs for daily passive LTC'}
+                  </div>
+                </div>
+                <span className="text-[11px] font-mono text-emerald-400 shrink-0">
+                  +{(curTier?.dailyPayoutLTC ?? 0).toFixed(2)} Ł/d
+                </span>
+              </div>
+
+              <div className="text-[11px] font-mono tabular-nums text-slate-300 flex items-center justify-between gap-2">
+                <span>Lifetime Mined: {mining.lifetimeEarnedLTC.toFixed(3)} Ł</span>
+                <span>City Spillover: {mining.gridSpilloverLTC.toFixed(3)} Ł</span>
+              </div>
+
+              {onUpgradeTashaMining && nextTier && (
+                <button
+                  type="button"
+                  disabled={!canFundNext}
+                  onClick={onUpgradeTashaMining}
+                  className={`w-full py-2 px-3 rounded text-xs font-mono font-semibold transition-colors ${
+                    canFundNext
+                      ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  {mining.tier === 0
+                    ? `Launch Tier 1 Mining Rig (${nextTier.upgradeCostLTC.toFixed(2)} LTC)`
+                    : `Expand → Tier ${nextTier.tier}: ${nextTier.name} (${nextTier.upgradeCostLTC.toFixed(2)} LTC)`}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {tab === 'intel' && (() => {
         const rebuildScore = computeRebuildScore(state);

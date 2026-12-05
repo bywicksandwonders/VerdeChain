@@ -5,6 +5,7 @@ import {
   CITY_UPGRADES,
   GROW_PROPERTIES,
   GROW_PROPERTY_ORDER,
+  TASHA_MINING_TIERS,
 } from '../data/catalog';
 import { INITIAL_CITIZENS, MOVE_IN_CITIZENS_POOL } from '../data/citizens';
 import {
@@ -87,11 +88,14 @@ export function getTownGrowthScorePct(state: GameState): number {
     }
   }
 
+  const tashaTier = state.tashaMining?.tier ?? 0;
   const civicRatio = civic.maxCivicLevels > 0 ? civic.totalCivicLevels / civic.maxCivicLevels : 0;
-  const bizMax = CITY_BUSINESSES.length * 3;
+  const bizMax = 13 * 3;
   const renoMax = BUILDING_RENOVATIONS.length * 3;
   const privateRatio =
-    bizMax + renoMax > 0 ? (bizLevels + renoLevels) / (bizMax + renoMax) : 0;
+    bizMax + renoMax > 0
+      ? Math.min(1, (bizLevels + renoLevels + tashaTier * 1.25) / (bizMax + renoMax))
+      : 0;
   const siteBonus = Math.min(12, unlockedSites * 2.5);
 
   const raw = civicRatio * 52 + privateRatio * 38 + siteBonus;
@@ -155,6 +159,8 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
   const aptLvl = civic.getLevel('newApartments');
 
   let ownedBizCount = 0;
+  let rooftopGrantsCount = 0;
+  let rooftopVitalityBonus = 0;
   let bizLevelsTotal = 0;
   let dailyBizProfit = 0;
   let dailyBizSpillover = 0;
@@ -172,6 +178,12 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
     if (st && st.level > 0) {
       const idx = Math.min(2, Math.max(0, st.level - 1));
       ownedBizCount += 1;
+      if (def.ownershipModel === 'local_grant') {
+        rooftopGrantsCount += 1;
+      }
+      if (def.vitalityBonus) {
+        rooftopVitalityBonus += def.vitalityBonus[idx];
+      }
       bizLevelsTotal += st.level;
       dailyBizProfit += def.dailyNetProfitLTC[idx];
       dailyBizSpillover += def.dailyLocalSpilloverLTC[idx];
@@ -181,6 +193,14 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
         (st.level >= 3 ? def.upgradeCosts[1] : 0);
     }
   }
+
+  const tashaMiningTier = state.tashaMining?.tier ?? 0;
+  const tashaDef =
+    tashaMiningTier > 0
+      ? TASHA_MINING_TIERS.find((t) => t.tier === tashaMiningTier) ?? null
+      : null;
+  const tashaDailyLTC = tashaDef ? tashaDef.dailyPayoutLTC + tashaDef.dailyCivicSpilloverLTC : 0;
+  const tashaAssetValue = state.tashaMining?.totalInvestedLTC ?? 0;
 
   let renoLevelsTotal = 0;
   let renoAssetValue = 0;
@@ -231,8 +251,18 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
   // Happiness Drivers & Total (0 - 100%)
   const parkCultureBoost = parkLvl * 4 + libraryLvl * 4 + schoolLvl * 3;
   const safetyCareBoost = hospitalLvl * 4 + fireLvl * 3 + policeLvl * 3;
-  const infrastructureBoost = lightsLvl * 2 + roadsLvl * 2 + transitLvl * 2 + aptLvl * 3;
-  const commerceBoost = Math.min(18, ownedBizCount * 2 + Math.round((bizLevelsTotal + renoLevelsTotal) * 0.45));
+  const infrastructureBoost =
+    lightsLvl * 2 +
+    roadsLvl * 2 +
+    transitLvl * 2 +
+    aptLvl * 3 +
+    Math.round((tashaDef?.vitalityBoost ?? 0) * 0.35);
+  const commerceBoost = Math.min(
+    24,
+    ownedBizCount * 2 +
+      Math.round((bizLevelsTotal + renoLevelsTotal) * 0.45) +
+      Math.round(rooftopVitalityBonus * 0.25)
+  );
   const heatDrag = Math.round(Math.max(0, (state.heat - 24) * 0.35));
 
   const rawHappiness =
@@ -251,12 +281,12 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
       positive: true,
     },
     {
-      label: 'Transit, Lights & Housing',
+      label: 'Transit, Lights & Solar Pool',
       delta: infrastructureBoost,
       positive: true,
     },
     {
-      label: 'Open Businesses & Restored Blocks',
+      label: 'Open Shops, Rooftops & Blocks',
       delta: commerceBoost,
       positive: true,
     },
@@ -277,6 +307,7 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
     businessAssetValue * 1.15 +
     civicAssetValue * 1.1 +
     renoAssetValue * 1.1 +
+    tashaAssetValue * 1.15 +
     siteAssetValue +
     citizenLifetimeLTC * 2.5 +
     (state.pnl?.revenueLTC ?? 0) * 0.4
@@ -291,6 +322,7 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
     dailyBizProfit +
     dailyBizSpillover +
     renoDailyRent +
+    tashaDailyLTC +
     citizenDailySpending
   ).toFixed(2);
 
@@ -319,6 +351,8 @@ export function getCityStatusMetrics(state: GameState): CityStatusMetrics {
     autoBuildingBonusLevel,
     unlockedBusinessCount,
     totalBusinessCount: CITY_BUSINESSES.length,
+    rooftopGrantsCount,
+    tashaMiningTier,
     drivers,
   };
 }

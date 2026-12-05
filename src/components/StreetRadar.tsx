@@ -9,7 +9,9 @@ import {
   CITY_STREETS,
   CIVIC_SLUM_LOTS,
   DISTRIBUTOR_SPOTS,
+  DOCTOR_HASH_SPOT,
   FACILITY_PORTALS,
+  TASHA_MINING_SPOT,
 } from '../data/cityMap';
 import {
   CITY_BUSINESSES,
@@ -217,11 +219,23 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               );
             })}
 
-            {/* Storefronts */}
+            {/* Storefronts & Rooftop Venues */}
             {CITY_BUSINESS_SPOTS.map((spot) => {
               const owned = (state.ownedBusinesses?.[spot.businessId]?.level ?? 0) > 0;
+              const def = CITY_BUSINESSES.find((b) => b.id === spot.businessId);
               const bx = toX(spot.x);
               const by = toY(spot.z);
+              if (def?.isRooftop) {
+                return (
+                  <polygon
+                    key={spot.businessId}
+                    points={`${bx},${by - 2.6} ${bx + 2.6},${by} ${bx},${by + 2.6} ${bx - 2.6},${by}`}
+                    fill={owned ? '#10b981' : '#f59e0b'}
+                    stroke="#0f172a"
+                    strokeWidth={0.6}
+                  />
+                );
+              }
               return (
                 <rect
                   key={spot.businessId}
@@ -236,6 +250,51 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
                 />
               );
             })}
+
+            {/* Doctor Hash (Emerald Medical Cross) */}
+            {(() => {
+              const dx = toX(DOCTOR_HASH_SPOT.x);
+              const dy = toY(DOCTOR_HASH_SPOT.z);
+              return (
+                <g>
+                  <circle
+                    cx={dx}
+                    cy={dy}
+                    r={3.5}
+                    fill="#064e3b"
+                    stroke="#10b981"
+                    strokeWidth={0.85}
+                  />
+                  <path
+                    d={`M ${dx - 0.7} ${dy - 2.0} H ${dx + 0.7} V ${dy - 0.7} H ${dx + 2.0} V ${dy + 0.7} H ${dx + 0.7} V ${dy + 2.0} H ${dx - 0.7} V ${dy + 0.7} H ${dx - 2.0} V ${dy - 0.7} H ${dx - 0.7} Z`}
+                    fill="#ecfdf5"
+                  />
+                </g>
+              );
+            })()}
+
+            {/* Tasha Mining Co-Op (Sky Cyan LTC Node) */}
+            {(() => {
+              const tx = toX(TASHA_MINING_SPOT.x);
+              const ty = toY(TASHA_MINING_SPOT.z);
+              return (
+                <g>
+                  <polygon
+                    points={`${tx},${ty - 3.6} ${tx + 3.6},${ty} ${tx},${ty + 3.6} ${tx - 3.6},${ty}`}
+                    fill="#0c4a6e"
+                    stroke="#38bdf8"
+                    strokeWidth={0.85}
+                  />
+                  <rect
+                    x={tx - 1.3}
+                    y={ty - 1.3}
+                    width={2.6}
+                    height={2.6}
+                    fill="#e0f2fe"
+                  />
+                </g>
+              );
+            })()}
 
             {/* Hidden Back-Alley Arms Container (Crimson-Amber Crosshair Reticle) */}
             <ArmsCrosshairGlyph
