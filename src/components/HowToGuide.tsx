@@ -145,11 +145,11 @@ const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       {
         heading: 'Begin at 208 Maple Rowhouse (2 Starter Bays)',
-        body: 'You start inside your childhood rowhouse with 1.50 LTC and 2 rent-free grow bays. Plant both Northern Brick pots, build cash flow, and repair your rowhouse facade outside—then rent 214 Oak Duplex Basement, Westside Abandoned Subway, or Foundry Boiler Cellar via Phone [P] -> Leases.',
+        body: 'You start inside your childhood rowhouse with 1.50 LTC and 2 rent-free grow bays. Plant both Northern Brick pots, dry and trim your first harvest so Dante texts you to meet near Iron & Brass Surplus, then walk up to any "FOR LEASE" door (or pin GPS via Phone [P] -> Leases) to sign new ops in person.',
       },
       {
         heading: '3 Distinct Options Across All 4 Price Tiers',
-        body: 'Each tier offers 3 distinct locations: descend subway stairs into buried transit stations for maximum Stealth, climb exterior steel stairs onto 2F/3F stacked lofts and penthouses for extra bays, or lease convenient street-level units.',
+        body: 'Each tier offers 3 distinct locations: descend subway stairs into buried transit stations for maximum Stealth, climb exterior steel stairs onto 2F/3F stacked lofts and penthouses for extra bays, or lease convenient street-level units right at their doors.',
       },
       {
         heading: 'Shared Vault & Per-Site Hardware/Crew',
@@ -160,14 +160,14 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'civic',
     shortTitle: '06 · City & LTC',
-    title: 'Upgrading 7 Civic Landmarks, 9 Shops & Precinct Cover',
+    title: 'Upgrading 7 Civic Landmarks, 17 Storefronts & Street Works',
     icon: Landmark,
     summary:
-      'Buy 9 signed storefronts, build and expand Parks, Libraries, Schools, Fire Halls, Hospitals, Apartments & Precincts from Lv.1 to Lv.3, and cut police Heat.',
+      'Acquire signed storefronts, build Parks, Libraries, Schools, Fire Halls, Hospitals, Apartments & Precincts from Lv.1 to Lv.3, and fund street infrastructure at city kiosks.',
     steps: [
       {
-        heading: 'Walk Up & Upgrade Every Signed Building & Civic Lot',
-        body: 'Walk up to any of the 25 interactive properties—all 9 storefronts, 7 civic landmarks (Park, Public Library, School, Fire Station, Police Precinct, Hospital, Apartments), and 9 building exteriors—and press E or Click to buy or upgrade from Lv.1 to Lv.3.',
+        heading: 'Walk Up & Purchase Every Property On-Site',
+        body: 'Phone [P] and your PC let you scout listings and drop GPS pins, but every deed, lease, renovation, and civic contract must be signed physically at the building, storefront, or sidewalk kiosk—walk up and press E or Click.',
       },
       {
         heading: 'Metro Precinct & District Tasks Lower Heat',

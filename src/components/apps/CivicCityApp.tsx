@@ -7,13 +7,13 @@ import {
   Building2,
   Check,
   Clock,
-  Coins,
   Cpu,
   Flame,
   GraduationCap,
   HeartPulse,
   Landmark,
   Lightbulb,
+  Navigation,
   Route,
   Shield,
   ShieldCheck,
@@ -29,6 +29,7 @@ import {
   CITY_UPGRADES,
   TASHA_MINING_TIERS,
 } from '../../data/catalog';
+import { CITY_BUSINESS_SPOTS, CIVIC_LOT_SPOTS } from '../../data/cityMap';
 import { getEffectiveCitizenBudget, RESIDENTIAL_HOME_LABELS } from '../../data/citizens';
 import {
   getBusinessUnlockTier,
@@ -42,17 +43,19 @@ import {
   CityBusinessId,
   CityUpgradeId,
   GameState,
+  MapWaypoint,
 } from '../../types/game';
 
 interface CivicCityAppProps {
   state: GameState;
   initialBusinessId?: CityBusinessId | null;
-  onBuyBusiness: (businessId: CityBusinessId) => void;
-  onUpgradeBusiness: (businessId: CityBusinessId) => void;
-  onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
+  onBuyBusiness?: (businessId: CityBusinessId) => void;
+  onUpgradeBusiness?: (businessId: CityBusinessId) => void;
+  onBuyCityUpgrade?: (upgradeId: CityUpgradeId) => void;
   onPayPoliceRetainer?: (days: BribeDurationDays) => void;
   onUpgradeTashaMining?: () => void;
   onOpenEconomy?: () => void;
+  onPinWaypoint?: (wp: MapWaypoint) => void;
 }
 
 type CivicTab = 'overview' | 'civic' | 'storefronts' | 'citizens';
@@ -81,12 +84,10 @@ const UPGRADE_ICONS: Record<CityUpgradeId, React.ComponentType<{ className?: str
 export const CivicCityApp: React.FC<CivicCityAppProps> = ({
   state,
   initialBusinessId,
-  onBuyBusiness,
-  onUpgradeBusiness,
-  onBuyCityUpgrade,
   onPayPoliceRetainer,
   onUpgradeTashaMining,
   onOpenEconomy,
+  onPinWaypoint,
 }) => {
   const [tab, setTab] = useState<CivicTab>(initialBusinessId ? 'storefronts' : 'overview');
   const [citizenFilter, setCitizenFilter] = useState<CitizenFilter>('all');
@@ -555,7 +556,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                   {civic.districtCivicLevelsTotal}/{CITY_UPGRADES.length * 3}
                 </strong>
               </span>
-              <span className="text-slate-400">Upgrades Lv.1 → Lv.3 transform 3D city</span>
+              <span className="text-amber-300/90">Fund &amp; upgrade at physical lots &amp; kiosks</span>
             </div>
 
             {[
@@ -575,6 +576,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                   const nextCost = lvl === 0 ? u.costLTC : isMax ? 0 : u.upgradeCosts[lvl - 1];
                   const canAfford = state.balanceLTC >= nextCost + 0.0004;
                   const Icon = UPGRADE_ICONS[u.id] || Building;
+                  const lotSpot = CIVIC_LOT_SPOTS.find((s) => s.upgradeId === u.id);
                   return (
                     <div
                       key={u.id}
@@ -626,19 +628,35 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                           <span>Flagship Level 3 Active</span>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={!canAfford}
-                          onClick={() => onBuyCityUpgrade(u.id)}
-                          className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>
+                        <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                          <span className="text-[11px] font-mono text-slate-300">
                             {built
-                              ? `Upgrade Lv.${lvl + 1}: ${u.levelNames[nextIdx]} (${nextCost.toFixed(2)} LTC)`
-                              : `Fund Construction → Lv.1 (${nextCost.toFixed(2)} LTC)`}
+                              ? `Next Lv.${lvl + 1}: ${u.levelNames[nextIdx]} (${nextCost.toFixed(2)} Ł)`
+                              : `Build On-Site (${nextCost.toFixed(2)} Ł)`}
+                            {!canAfford ? ' · Low LTC' : ''}
                           </span>
-                        </button>
+                          {onPinWaypoint && lotSpot ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPinWaypoint({
+                                  x: lotSpot.x,
+                                  z: lotSpot.z,
+                                  label: u.name,
+                                  color: '#2dd4bf',
+                                })
+                              }
+                              className="min-h-[36px] px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                            >
+                              <Navigation className="w-3.5 h-3.5 shrink-0" />
+                              <span>Pin GPS</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-mono text-amber-300">
+                              Sign at Site
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -785,7 +803,7 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                     {isMax ? (
                       <div className="w-full py-1.5 px-3 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1.5">
                         <Check className="w-3.5 h-3.5 shrink-0" />
@@ -794,29 +812,68 @@ export const CivicCityApp: React.FC<CivicCityAppProps> = ({
                         </span>
                       </div>
                     ) : !isUnlocked && !isOwned ? (
-                      <div className="w-full py-2 px-3 rounded bg-slate-800/90 border border-slate-700 text-amber-200/90 text-[11px] font-mono text-center">
-                        Unlocks at Town Growth Tier {reqTier} ({GROWTH_TIER_LABELS[reqTier]})
+                      <div className="w-full flex items-center justify-between gap-2 py-1.5 px-2.5 rounded bg-slate-800/90 border border-slate-700 text-amber-200/90 text-[11px] font-mono">
+                        <span className="truncate">
+                          Unlocks at Growth Tier {reqTier} ({GROWTH_TIER_LABELS[reqTier]})
+                        </span>
+                        {onPinWaypoint && (() => {
+                          const bizSpot = CITY_BUSINESS_SPOTS.find((s) => s.businessId === biz.id);
+                          return bizSpot ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPinWaypoint({
+                                  x: bizSpot.x,
+                                  z: bizSpot.z,
+                                  label: biz.name,
+                                  color: '#38bdf8',
+                                })
+                              }
+                              className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-semibold flex items-center gap-1 shrink-0"
+                            >
+                              <Navigation className="w-3 h-3 shrink-0" />
+                              <span>Pin GPS</span>
+                            </button>
+                          ) : null;
+                        })()}
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={!canAfford}
-                        onClick={() =>
-                          isOwned ? onUpgradeBusiness(biz.id) : onBuyBusiness(biz.id)
-                        }
-                        className="w-full py-2 px-3 rounded bg-[#345D9D] hover:bg-[#3f6eb8] disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-                      >
-                        <Coins className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          {isOwned
-                            ? isLocalGrant
-                              ? `Expand Partner Grant Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
-                              : `Upgrade to Lv.${st.level + 1} (${nextCost.toFixed(2)} LTC)`
-                            : isLocalGrant
-                            ? `Fund Micro-Grant (${nextCost.toFixed(2)} LTC)`
-                            : `Buy Storefront Deed (${nextCost.toFixed(2)} LTC)`}
-                        </span>
-                      </button>
+                      (() => {
+                        const bizSpot = CITY_BUSINESS_SPOTS.find((s) => s.businessId === biz.id);
+                        return (
+                          <div className="w-full flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-mono text-slate-300">
+                              {isOwned
+                                ? `Next Lv.${st.level + 1} at Storefront (${nextCost.toFixed(2)} Ł)`
+                                : isLocalGrant
+                                ? `Grant at Site (${nextCost.toFixed(2)} Ł)`
+                                : `Deed at Storefront (${nextCost.toFixed(2)} Ł)`}
+                              {!canAfford ? ' · Low LTC' : ''}
+                            </span>
+                            {onPinWaypoint && bizSpot ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onPinWaypoint({
+                                    x: bizSpot.x,
+                                    z: bizSpot.z,
+                                    label: biz.name,
+                                    color: '#38bdf8',
+                                  })
+                                }
+                                className="min-h-[36px] px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                              >
+                                <Navigation className="w-3.5 h-3.5 shrink-0" />
+                                <span>Pin GPS</span>
+                              </button>
+                            ) : (
+                              <span className="text-[10px] font-mono text-sky-300">
+                                Buy / Upgrade On-Site
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
                 </div>

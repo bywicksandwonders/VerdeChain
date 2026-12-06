@@ -2662,11 +2662,11 @@ export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
 export const DISTRIBUTOR_SPOTS: DistributorSpot[] = [
   {
     distributorId: 'dist_dante',
-    x: -28.25,
-    z: 7.35,
-    facing: 0.2,
+    x: -29.8,
+    z: -17.1,
+    facing: -Math.PI / 2,
     shirtColor: '#f59e0b',
-    spotName: 'West Corner Bodega Alley',
+    spotName: 'Foundry Gun Shop Alley',
   },
   {
     distributorId: 'dist_vespera',
@@ -3069,6 +3069,9 @@ export const CIVIC_LOT_SPOTS: CivicLotSpot[] = [
   { upgradeId: 'policeStation', x: 26.2, z: -21.2, facing: 0 },
   { upgradeId: 'fireStation', x: 22.0, z: 19.6, facing: Math.PI },
   { upgradeId: 'communityHospital', x: 35.0, z: 19.4, facing: Math.PI },
+  { upgradeId: 'streetlights', x: -0.6, z: -7.1, facing: 0 },
+  { upgradeId: 'repavedRoads', x: -0.9, z: 7.1, facing: Math.PI },
+  { upgradeId: 'transitShelters', x: 28.8, z: -6.85, facing: 0 },
 ];
 
 export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [

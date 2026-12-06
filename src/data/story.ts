@@ -272,6 +272,8 @@ export function getCultThreatTier(state: GameState): {
 export function createDefaultStoryState(): StoryProgressState {
   return {
     introSeen: false,
+    danteNotified: false,
+    danteMet: false,
     unlockedChapterIds: ['ch_homecoming'],
     unreadChapterId: null,
     unlockedDispatchIds: ['disp_tasha_welcome'],

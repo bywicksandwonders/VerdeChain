@@ -309,18 +309,34 @@ export const StreetRadar: React.FC<StreetRadarProps> = ({
               if (!dist || FACILITY_ORDER.indexOf(dist.tierRequired) > highestTierIdx) {
                 return null;
               }
+              if (spot.distributorId === 'dist_dante' && !state.story?.danteNotified) {
+                return null;
+              }
+              const isDanteIntroPending =
+                spot.distributorId === 'dist_dante' && !state.story?.danteMet;
               const sx = toX(spot.x);
               const sy = toY(spot.z);
               return (
-                <circle
-                  key={spot.distributorId}
-                  cx={sx}
-                  cy={sy}
-                  r={2.8}
-                  fill="#f59e0b"
-                  stroke="#451a03"
-                  strokeWidth={0.8}
-                />
+                <g key={spot.distributorId}>
+                  {isDanteIntroPending && (
+                    <circle
+                      cx={sx}
+                      cy={sy}
+                      r={5.2}
+                      fill="none"
+                      stroke="#fbbf24"
+                      strokeWidth={0.9}
+                    />
+                  )}
+                  <circle
+                    cx={sx}
+                    cy={sy}
+                    r={isDanteIntroPending ? 3.2 : 2.8}
+                    fill="#f59e0b"
+                    stroke="#451a03"
+                    strokeWidth={0.8}
+                  />
+                </g>
               );
             })}
 

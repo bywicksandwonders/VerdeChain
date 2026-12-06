@@ -39,13 +39,15 @@ import {
   CityBusinessId,
   CityUpgradeId,
   GameState,
+  GrowPropertyId,
   MapWaypoint,
 } from '../types/game';
 
 export type BuildingModalTarget =
   | { kind: 'business'; id: CityBusinessId }
   | { kind: 'civic'; id: CityUpgradeId }
-  | { kind: 'building'; id: string };
+  | { kind: 'building'; id: string }
+  | { kind: 'grow_property'; id: GrowPropertyId };
 
 interface BuildingUpgradeModalProps {
   target: BuildingModalTarget | null;
@@ -55,6 +57,9 @@ interface BuildingUpgradeModalProps {
   onUpgradeBusiness: (businessId: CityBusinessId) => void;
   onBuyCityUpgrade: (upgradeId: CityUpgradeId) => void;
   onUpgradeBuilding: (buildingId: string) => void;
+  onRentProperty?: (propertyId: GrowPropertyId, enterImmediately?: boolean) => void;
+  onEnterFacility?: (propertyId: GrowPropertyId) => void;
+  onOpenRentalsDirectory?: () => void;
   onSetWaypoint: (wp: MapWaypoint) => void;
   onOpenCivicHub: (tabBusinessId?: CityBusinessId) => void;
   onEnterVenue?: (venueId: string) => void;
@@ -70,6 +75,9 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
   onUpgradeBusiness,
   onBuyCityUpgrade,
   onUpgradeBuilding,
+  onRentProperty,
+  onEnterFacility,
+  onOpenRentalsDirectory,
   onSetWaypoint,
   onOpenCivicHub,
   onEnterVenue,
@@ -625,6 +633,159 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
     );
   };
 
+  const renderGrowPropertyContent = (propertyId: GrowPropertyId) => {
+    const def = getGrowPropertyDef(propertyId);
+    const portal = FACILITY_PORTALS[propertyId];
+    const site = state.sites?.[propertyId];
+    const isLeased = Boolean(site?.unlocked);
+    const fee = def.depositLTC > 0 ? 0.0005 : 0;
+    const canAfford = state.balanceLTC >= def.depositLTC + fee;
+
+    return (
+      <>
+        <div className="px-5 py-4 bg-[#151a24] border-b border-slate-800 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-1.5 flex-wrap">
+              <DoorOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>{def.kindLabel}</span>
+              <span className="text-slate-600">·</span>
+              <span className="text-slate-300">{def.districtLabel}</span>
+              <span className="text-slate-600">·</span>
+              <span className={isLeased ? 'text-emerald-300' : 'text-amber-300'}>
+                {isLeased ? 'Active Lease' : 'For Lease On-Site'}
+              </span>
+            </div>
+            <h2 className="text-base font-display font-bold text-slate-100 truncate mt-0.5">
+              {def.name}
+            </h2>
+            <div className="text-[11px] text-slate-400 truncate">{def.subtitle}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white shrink-0"
+            aria-label="Close Property Lease Card"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <p className="text-xs text-slate-300 leading-relaxed">{def.description}</p>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+            <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
+              <div className="text-[10px] text-slate-500">Lease Deposit</div>
+              <div className="text-amber-300 font-semibold mt-0.5">
+                {def.depositLTC > 0 ? `${def.depositLTC.toFixed(2)} LTC` : '0.00 LTC'}
+              </div>
+            </div>
+            <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
+              <div className="text-[10px] text-slate-500">Daily Rent</div>
+              <div className="text-slate-100 font-semibold mt-0.5">
+                {def.rentPerDayLTC > 0 ? `${def.rentPerDayLTC.toFixed(2)} Ł/d` : 'Free'}
+              </div>
+            </div>
+            <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
+              <div className="text-[10px] text-slate-500">Grow Capacity</div>
+              <div className="text-emerald-400 font-semibold mt-0.5">
+                {def.maxGrowSlots} Pots
+              </div>
+            </div>
+            <div className="p-2.5 rounded border border-slate-800 bg-[#0d1118]">
+              <div className="text-[10px] text-slate-500">Crew Cap</div>
+              <div className="text-sky-300 font-semibold mt-0.5">
+                {def.maxEmployees} Staff
+              </div>
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded border border-slate-800 bg-[#171c26] flex items-center justify-between text-[11px] font-mono text-slate-300">
+            <span>Floor Footprint: {def.roomWidth}m × {def.roomDepth}m</span>
+            <span className="text-sky-300">Base Stealth: {def.baseStealth}</span>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {isLeased ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEnterFacility?.(propertyId);
+                }}
+                className="w-full min-h-[42px] py-2.5 px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <DoorOpen className="w-4 h-4 shrink-0" />
+                <span>Enter {def.name}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={!canAfford}
+                  onClick={() => onRentProperty?.(propertyId, true)}
+                  className="w-full min-h-[42px] py-2.5 px-4 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold font-mono tabular-nums flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Coins className="w-4 h-4 shrink-0" />
+                  <span>
+                    {def.depositLTC > 0
+                      ? `Sign Lease & Enter (${def.depositLTC.toFixed(2)} LTC)`
+                      : 'Sign Free Lease & Enter'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canAfford}
+                  onClick={() => onRentProperty?.(propertyId, false)}
+                  className="w-full py-2 px-4 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-mono tabular-nums flex items-center justify-center gap-2 transition-colors"
+                >
+                  <span>Sign Lease Only (Stay Outside)</span>
+                </button>
+                {!canAfford && (
+                  <div className="text-[11px] text-amber-300/90 text-center font-mono">
+                    Need {(def.depositLTC + fee).toFixed(4)} LTC in Electrum Wallet to sign this lease.
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {portal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetWaypoint({
+                      x: portal.x,
+                      z: portal.z,
+                      label: def.name,
+                      color: '#34d399',
+                    });
+                    onClose();
+                  }}
+                  className="py-2 px-3 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5"
+                >
+                  <Navigation className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Pin GPS</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRentalsDirectory?.();
+                }}
+                className="py-2 px-3 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5"
+              >
+                <Building2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>Leases Directory</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  };
+
   return (
     <AnimatePresence>
       {target && (
@@ -647,7 +808,11 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
             className="w-full max-w-lg max-h-[92dvh] rounded-xl border border-slate-700 bg-[#11151d] shadow-2xl overflow-hidden flex flex-col"
           >
             <div className="px-4 sm:px-5 py-1.5 bg-[#0b0e14] border-b border-slate-800/90 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
-              <span className="truncate">Curbside Property Deed Terminal</span>
+              <span className="truncate">
+                {target.kind === 'grow_property'
+                  ? 'Curbside Property Lease Terminal'
+                  : 'Curbside Property Deed Terminal'}
+              </span>
               <span className="text-blue-400 font-semibold shrink-0">
                 Wallet: {state.balanceLTC.toFixed(4)} LTC
               </span>
@@ -657,6 +822,7 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
               {target.kind === 'business' && renderBusinessContent(target.id)}
               {target.kind === 'civic' && renderCivicContent(target.id)}
               {target.kind === 'building' && renderBuildingContent(target.id)}
+              {target.kind === 'grow_property' && renderGrowPropertyContent(target.id)}
             </div>
           </motion.div>
         </motion.div>

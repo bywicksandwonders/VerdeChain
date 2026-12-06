@@ -1668,7 +1668,7 @@ export const DISTRICT_TASKS: DistrictTaskDef[] = [
     id: 'task_buy_bodega',
     title: 'Acquire West Corner Bodega',
     description:
-      'Walk next door to West Corner Bodega ([E]) or open Civic & City to buy your first legitimate storefront.',
+      'Walk next door to West Corner Bodega ([E]) or pin its GPS route in Civic & City to buy your first legitimate storefront.',
     rewardLTC: 0.55,
     perkLabel: '+0.55 LTC · +4% Demand',
     heatReduction: 2,

@@ -721,6 +721,8 @@ export interface LifetimeStats {
 
 export interface StoryProgressState {
   introSeen: boolean;
+  danteNotified?: boolean;
+  danteMet?: boolean;
   unlockedChapterIds: string[];
   unreadChapterId: string | null;
   unlockedDispatchIds: string[];

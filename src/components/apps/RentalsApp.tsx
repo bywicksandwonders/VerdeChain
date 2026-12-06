@@ -6,14 +6,16 @@ import {
   GROW_PROPERTIES,
   GROW_PROPERTY_ORDER,
 } from '../../data/catalog';
+import { FACILITY_PORTALS } from '../../data/cityMap';
 import { getUnlockedSites } from '../../state/gameReducer';
-import { GameState, GrowPropertyId, PropertyKind } from '../../types/game';
-import { Building2, Check, Info, Layers, MapPin, Shield, TrainFront, UserCheck } from 'lucide-react';
+import { GameState, GrowPropertyId, MapWaypoint, PropertyKind } from '../../types/game';
+import { Building2, Check, Info, Layers, MapPin, Navigation, Shield, TrainFront, UserCheck } from 'lucide-react';
 
 interface RentalsAppProps {
   state: GameState;
-  onRentTier: (propertyId: GrowPropertyId) => void;
+  onRentTier?: (propertyId: GrowPropertyId) => void;
   onSwitchSite?: (propertyId: GrowPropertyId) => void;
+  onPinWaypoint?: (wp: MapWaypoint) => void;
 }
 
 const PRODUCT_LABEL: Record<'driedFlower' | 'curedFlower' | 'oil' | 'edibles', string> = {
@@ -35,8 +37,8 @@ function getKindBadgeStyle(kind: PropertyKind): string {
 
 export const RentalsApp: React.FC<RentalsAppProps> = ({
   state,
-  onRentTier,
   onSwitchSite,
+  onPinWaypoint,
 }) => {
   const unlockedSites = getUnlockedSites(state);
   const totalBays = unlockedSites.reduce(
@@ -72,8 +74,9 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
               <span className="font-semibold text-emerald-300">
                 Childhood House Active (208 Maple Rowhouse · 2 Bays):
               </span>{' '}
-              Grow rent-free at home, then expand by leasing 214 Oak Duplex Basement, Westside
-              Subway, or Tier 2–4 properties below. All unlocked sites run simultaneously.
+              Grow rent-free at home, then pin a GPS route below and walk up to any{' '}
+              <span className="font-semibold text-amber-300">&quot;FOR LEASE&quot;</span> doorway to
+              sign new leases in person.
             </div>
           </div>
         ) : unlockedSites.length === 0 ? (
@@ -81,18 +84,18 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
             <MapPin className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <span className="font-semibold text-amber-300">
-                Choose your starter grow op!
+                Walk to any Tier 1 Doorway to Lease:
               </span>{' '}
-              Pick any Tier 1 space below or walk up to any amber door on the map.
+              Pin a GPS route below and visit any amber door in the city to sign the lease on-site.
             </div>
           </div>
         ) : (
           <div className="p-2.5 rounded border border-blue-800/50 bg-[#131b2b] flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
             <Info className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-slate-100">Own &amp; operate every site at once:</span>{' '}
-              Leasing a new property never replaces earlier facilities. All unlocked houses,
-              subways, and stacked lofts keep running simultaneously while sharing your empire stash.
+              <span className="font-semibold text-slate-100">Property Directory (In-Person Signing):</span>{' '}
+              Leases must be signed at the physical building door. Pin GPS on any listing below to
+              navigate directly to its entrance—earlier sites continue running simultaneously.
             </div>
           </div>
         )}
@@ -156,6 +159,7 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
                 const fee = prop.depositLTC > 0 ? 0.0005 : 0;
                 const neededLTC = +(prop.depositLTC + fee - state.balanceLTC).toFixed(2);
                 const canAfford = neededLTC <= 0;
+                const portal = FACILITY_PORTALS[prop.id];
 
                 return (
                   <div
@@ -214,28 +218,27 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
                             </span>
                           )}
                         </div>
-                      ) : (
+                      ) : onPinWaypoint && portal ? (
                         <button
                           type="button"
-                          disabled={!canAfford}
-                          onClick={() => onRentTier(prop.id)}
-                          className={`px-3 py-1.5 text-xs font-mono font-semibold rounded whitespace-nowrap shrink-0 ${
-                            canAfford
-                              ? 'bg-[#345D9D] hover:bg-[#3f6eb8] text-white'
-                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                          }`}
-                          title={
-                            canAfford
-                              ? `Lease ${prop.name}`
-                              : `Need ${neededLTC.toFixed(2)} more LTC to lease`
+                          onClick={() =>
+                            onPinWaypoint({
+                              x: portal.x,
+                              z: portal.z,
+                              label: prop.name,
+                              color: '#f59e0b',
+                            })
                           }
+                          className="px-2.5 py-1.5 text-[11px] font-mono font-semibold rounded bg-amber-600 hover:bg-amber-500 text-white whitespace-nowrap shrink-0 flex items-center gap-1"
+                          title={`Set GPS route to ${prop.name} door`}
                         >
-                          {prop.depositLTC <= 0
-                            ? 'Lease Free (0 Ł)'
-                            : canAfford
-                            ? `Lease ${prop.depositLTC.toFixed(2)} LTC`
-                            : `Need ${prop.depositLTC.toFixed(2)} LTC`}
+                          <Navigation className="w-3 h-3 shrink-0" />
+                          <span>Pin GPS</span>
                         </button>
+                      ) : (
+                        <span className="px-2 py-1 text-[10px] font-mono rounded bg-slate-800 text-amber-300 whitespace-nowrap shrink-0">
+                          Sign On-Site
+                        </span>
                       )}
                     </div>
 
@@ -258,6 +261,12 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
                     )}
 
                     <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
+                      <span>
+                        {prop.depositLTC <= 0
+                          ? 'Free Starter'
+                          : `Deposit ${prop.depositLTC.toFixed(2)} LTC`}
+                      </span>
+                      <span>·</span>
                       <span>{prop.maxGrowSlots} Grow Bays</span>
                       <span>·</span>
                       <span>Max {prop.maxEmployees} Crew</span>
@@ -269,9 +278,11 @@ export const RentalsApp: React.FC<RentalsAppProps> = ({
                       </span>
                     </div>
 
-                    {!isOwned && !canAfford && (
-                      <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                        Need {neededLTC.toFixed(2)} more LTC to lease {prop.name}.
+                    {!isOwned && (
+                      <div className="text-[11px] font-mono tabular-nums text-amber-300/90">
+                        {canAfford
+                          ? `Walk to doorway in ${prop.districtLabel} to sign lease in person.`
+                          : `Sign at doorway in ${prop.districtLabel} (need ${neededLTC.toFixed(2)} more LTC).`}
                       </div>
                     )}
                   </div>

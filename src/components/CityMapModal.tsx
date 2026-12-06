@@ -55,7 +55,6 @@ import {
 } from '../state/cityMetrics';
 import { getHighestUnlockedTierIndex } from '../state/gameReducer';
 import { GameState, GrowPropertyId, MapWaypoint, RadarSnapshot } from '../types/game';
-import { BuildingModalTarget } from './BuildingUpgradeModal';
 
 interface CityMapModalProps {
   open: boolean;
@@ -64,7 +63,6 @@ interface CityMapModalProps {
   radar: RadarSnapshot;
   waypoint: MapWaypoint | null;
   onSetWaypoint: (wp: MapWaypoint | null) => void;
-  onInspectTarget: (target: BuildingModalTarget) => void;
   onOpenAlly?: (ally: 'doctor_hash' | 'tasha_mining') => void;
 }
 
@@ -91,7 +89,6 @@ interface MapPoi {
   z: number;
   isRooftop?: boolean;
   allyTarget?: 'doctor_hash' | 'tasha_mining';
-  inspectTarget?: BuildingModalTarget;
 }
 
 const PS1_EASE = [0.16, 1, 0.3, 1] as const;
@@ -104,7 +101,6 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   radar,
   waypoint,
   onSetWaypoint,
-  onInspectTarget,
   onOpenAlly,
 }) => {
   const [filter, setFilter] = useState<MapFilter>('all');
@@ -256,42 +252,42 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
               : `Owned Lv.${lvl}/3`
             : unlocked
             ? isLocalGrant
-              ? `Grant ${def.buyCostLTC.toFixed(2)} Ł`
-              : `Buy ${def.buyCostLTC.toFixed(2)} Ł`
+              ? `Grant ${def.buyCostLTC.toFixed(2)} Ł (At Site)`
+              : `Buy ${def.buyCostLTC.toFixed(2)} Ł (At Site)`
             : `Unlocks Tier ${reqTier}`,
         statusTone: lvl > 0 ? 'emerald' : unlocked ? (def.isRooftop ? 'amber' : 'sky') : 'slate',
         x: spot.x,
         z: spot.z,
         isRooftop: Boolean(def.isRooftop),
-        inspectTarget: { kind: 'business', id: spot.businessId },
       });
     }
 
-    for (const lot of CIVIC_SLUM_LOTS) {
-      const def = CITY_UPGRADES.find((u) => u.id === lot.upgradeId);
-      const spot = CIVIC_LOT_SPOTS.find((s) => s.upgradeId === lot.upgradeId);
+    for (const spot of CIVIC_LOT_SPOTS) {
+      const def = CITY_UPGRADES.find((u) => u.id === spot.upgradeId);
+      const lot = CIVIC_SLUM_LOTS.find((l) => l.upgradeId === spot.upgradeId);
       if (!def) continue;
       const lvl =
-        state.civicLevels?.[lot.upgradeId] ?? (state.cityUpgrades?.[lot.upgradeId] ? 1 : 0);
+        state.civicLevels?.[spot.upgradeId] ?? (state.cityUpgrades?.[spot.upgradeId] ? 1 : 0);
       const built = lvl > 0;
       const nextCost = lvl === 0 ? def.costLTC : lvl < 3 ? def.upgradeCosts[lvl - 1] : 0;
       list.push({
-        key: `civic:${lot.upgradeId}`,
+        key: `civic:${spot.upgradeId}`,
         category: 'civic',
-        title: built ? def.name : lot.slumName,
+        title: built || !lot ? def.name : lot.slumName,
         subtitle: built
           ? `Lv.${lvl}/3 · ${def.levelPerks[Math.min(2, lvl - 1)]}`
-          : `Rebuild into ${def.name}`,
+          : lot
+          ? `Rebuild into ${def.name}`
+          : `${def.category === 'infrastructure' ? 'Street Kiosk' : 'Civic Site'} · ${def.levelPerks[0]}`,
         status:
           lvl >= 3
             ? 'Max Lv.3'
             : built
             ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)`
-            : `Fund ${nextCost.toFixed(2)} Ł`,
+            : `Fund ${nextCost.toFixed(2)} Ł (On-Site)`,
         statusTone: built ? 'emerald' : 'amber',
-        x: spot?.x ?? lot.x,
-        z: spot?.z ?? lot.z,
-        inspectTarget: { kind: 'civic', id: lot.upgradeId },
+        x: spot.x,
+        z: spot.z,
       });
     }
 
@@ -310,24 +306,29 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             ? 'Renovated Lv.3'
             : lvl > 0
             ? `Lv.${lvl}/3 (Next ${nextCost.toFixed(2)} Ł)`
-            : `Renovate ${nextCost.toFixed(2)} Ł`,
+            : `Renovate ${nextCost.toFixed(2)} Ł (On-Site)`,
         statusTone: lvl > 0 ? 'emerald' : 'slate',
         x: spot.x,
         z: spot.z,
-        inspectTarget: { kind: 'building', id: spot.buildingId },
       });
     }
 
     for (const spot of DISTRIBUTOR_SPOTS) {
+      if (spot.distributorId === 'dist_dante' && !state.story?.danteNotified) {
+        continue;
+      }
       const dist = DISTRIBUTORS.find((d) => d.id === spot.distributorId);
       if (!dist) continue;
       const unlocked = FACILITY_ORDER.indexOf(dist.tierRequired) <= highestTierIdx;
+      const isDantePreMeet = spot.distributorId === 'dist_dante' && !state.story?.danteMet;
       list.push({
         key: `buyer:${spot.distributorId}`,
         category: 'buyers',
-        title: dist.name,
+        title: isDantePreMeet ? `${dist.name} (Meet by Gun Shop)` : dist.name,
         subtitle: `${spot.spotName} · Prefers ${dist.preferredProduct}`,
-        status: unlocked
+        status: isDantePreMeet
+          ? 'Meet In Person'
+          : unlocked
           ? `Direct P2P (${dist.payoutMultiplier.toFixed(2)}x)`
           : `Needs ${FACILITY_TIERS[dist.tierRequired].name}`,
         statusTone: unlocked ? 'amber' : 'slate',
@@ -1330,16 +1331,12 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <span>Pin</span>
                       </button>
                     )}
-                    {(selectedPoi?.inspectTarget || (selectedPoi?.allyTarget && onOpenAlly)) && (
+                    {selectedPoi?.allyTarget && onOpenAlly && (
                       <button
                         type="button"
                         onClick={() => {
                           onClose();
-                          if (selectedPoi.inspectTarget) {
-                            onInspectTarget(selectedPoi.inspectTarget);
-                          } else if (selectedPoi.allyTarget && onOpenAlly) {
-                            onOpenAlly(selectedPoi.allyTarget);
-                          }
+                          onOpenAlly(selectedPoi.allyTarget!);
                         }}
                         className="min-h-[44px] px-3 rounded-lg bg-[#345D9D] text-white text-xs font-semibold flex items-center gap-1"
                       >
@@ -1468,21 +1465,17 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                         <Navigation className="w-3 h-3 shrink-0" />
                         <span>Set GPS Pin</span>
                       </button>
-                      {(selectedPoi.inspectTarget || (selectedPoi.allyTarget && onOpenAlly)) && (
+                      {selectedPoi.allyTarget && onOpenAlly && (
                         <button
                           type="button"
                           onClick={() => {
                             onClose();
-                            if (selectedPoi.inspectTarget) {
-                              onInspectTarget(selectedPoi.inspectTarget);
-                            } else if (selectedPoi.allyTarget && onOpenAlly) {
-                              onOpenAlly(selectedPoi.allyTarget);
-                            }
+                            onOpenAlly(selectedPoi.allyTarget!);
                           }}
                           className="flex-1 min-h-[38px] py-1.5 px-2.5 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-[11px] font-semibold flex items-center justify-center gap-1"
                         >
                           <Building2 className="w-3 h-3 shrink-0" />
-                          <span>{selectedPoi.allyTarget ? 'Open Ally' : 'Upgrade'}</span>
+                          <span>Open Ally</span>
                         </button>
                       )}
                     </div>

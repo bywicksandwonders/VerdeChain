@@ -47,7 +47,7 @@ export function getActiveObjective(state: GameState): ActiveObjective {
       totalSteps,
       title: 'Lease Your First Grow Op',
       detail:
-        'Explore Tier-1 ops (214 Oak Basement, Westside Subway, Foundry Cellar) via any "FOR LEASE" door or Phone [P] -> Leases.',
+        'Explore Tier-1 ops (214 Oak Basement, Westside Subway, Foundry Cellar) and walk up to any "FOR LEASE" door to sign in person.',
     };
   }
 
@@ -84,7 +84,29 @@ export function getActiveObjective(state: GameState): ActiveObjective {
       totalSteps,
       title: 'Harvest, Dry & Trim',
       detail:
-        'Press [E] on ready golden buds, then use the Processing Bench ([E]) to Dry & Trim.',
+        'Press [E] on ready golden buds, then use the Processing Bench ([E]) to Dry & Trim your first batch.',
+    };
+  }
+
+  if (state.story?.danteNotified && !state.story?.danteMet) {
+    return {
+      step: 4,
+      totalSteps,
+      title: 'Meet Dante Near Gun Shop',
+      detail:
+        state.activeZone === 'interior'
+          ? 'Check Phone [P] -> Buyers for Dante’s invite, then step outside ([E]) to meet him beside Iron & Brass Surplus.'
+          : 'Walk to Dante beside Iron & Brass Surplus in Old Foundry Row ([E]) to shake hands and unlock Phone drops.',
+    };
+  }
+
+  if (!state.story?.danteNotified) {
+    return {
+      step: 3,
+      totalSteps,
+      title: 'Finish Drying & Trimming',
+      detail:
+        'Use the Processing Bench ([E]) inside your grow op to dry and trim a harvest batch so your first buyer reaches out.',
     };
   }
 
@@ -94,8 +116,8 @@ export function getActiveObjective(state: GameState): ActiveObjective {
     title: 'Complete First Direct Sale',
     detail:
       state.activeZone === 'interior'
-        ? 'Sell directly in Phone [P] -> Buyers -> Sell Stash Now, or step outside ([E]) to meet Dante.'
-        : 'Walk to Dante nearby ([E]) or open Phone [P] -> Buyers -> Sell Stash Now.',
+        ? 'Sell directly in Phone [P] -> Buyers -> Sell Stash Now, or meet Dante by the Gun Shop.'
+        : 'Open Phone [P] -> Buyers -> Sell Stash Now, or visit Dante beside Iron & Brass Surplus ([E]).',
   };
 }
 

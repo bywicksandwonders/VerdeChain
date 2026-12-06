@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { RotateCw, Smartphone } from 'lucide-react';
+import { MessageSquare, Navigation, RotateCw, Smartphone, X } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { LOFI_TRACKS, lofiRadio } from './audio/lofiRadio';
 import { ps1Audio } from './audio/ps1Audio';
@@ -9,6 +9,7 @@ import { BagModal } from './components/BagModal';
 import { BuildingModalTarget, BuildingUpgradeModal } from './components/BuildingUpgradeModal';
 import { CityMapModal } from './components/CityMapModal';
 import { ComputerOS } from './components/ComputerOS';
+import { DanteMeetupModal } from './components/DanteMeetupModal';
 import { DockHUD } from './components/DockHUD';
 import { DoctorHashModal } from './components/DoctorHashModal';
 import { IntroFlyoverOverlay } from './components/IntroFlyoverOverlay';
@@ -23,6 +24,7 @@ import { TashaMiningModal } from './components/TashaMiningModal';
 import { TitleScreen } from './components/TitleScreen';
 import { sanitizeAppearance, saveDefaultAppearance } from './data/appearance';
 import {
+  DISTRIBUTOR_SPOTS,
   DOCTOR_HASH_SPOT,
   FACILITY_PORTALS,
   TASHA_MINING_SPOT,
@@ -52,6 +54,7 @@ import {
   buySupplyOrder,
   buyWeaponAmmo,
   claimVenuePerk,
+  completeDanteMeetup,
   consumeWeaponAmmo,
   createInitialGameState,
   cycleEquippedWeapon,
@@ -188,6 +191,8 @@ export default function App() {
   const [selectedLayoutRot, setSelectedLayoutRot] = useState<InteriorQuarterTurn>(0);
   const [bribeCopTargetId, setBribeCopTargetId] = useState<string | null>(null);
   const [buildingModalTarget, setBuildingModalTarget] = useState<BuildingModalTarget | null>(null);
+  const [danteMeetupOpen, setDanteMeetupOpen] = useState(false);
+  const [danteBannerOpen, setDanteBannerOpen] = useState(false);
   const [waypoint, setWaypoint] = useState<MapWaypoint | null>(null);
   const [hudCollapsed, setHudCollapsed] = useState(false);
   const [nearbyPrompt, setNearbyPrompt] = useState<NearbyPrompt | null>(null);
@@ -382,6 +387,19 @@ export default function App() {
     prevRaidRef.current = gameState.raid.active;
   }, [gameState.raid.active]);
 
+  // Phone notification alert when Dante texts after first completed trim
+  const prevDanteNotifiedRef = useRef<boolean>(Boolean(gameState.story?.danteNotified));
+  useEffect(() => {
+    const notified = Boolean(gameState.story?.danteNotified);
+    const met = Boolean(gameState.story?.danteMet);
+    if (!prevDanteNotifiedRef.current && notified && !met) {
+      ps1Audio.playMessage();
+      setDanteBannerOpen(true);
+      showToast('Encrypted text from Dante — check Phone or meet him near the Gun Shop.');
+    }
+    prevDanteNotifiedRef.current = notified;
+  }, [gameState.story?.danteNotified, gameState.story?.danteMet, showToast]);
+
   const handleToggleCameraMode = useCallback(() => {
     ps1Audio.playClick();
     setSettings((prev) => {
@@ -449,9 +467,9 @@ export default function App() {
         const cur = stateRef.current;
         if (prompt.type === 'enter_facility') {
           if (String(prompt.id).startsWith('lease_')) {
+            const propId = String(prompt.id).slice('lease_'.length) as GrowPropertyId;
             ps1Audio.playClick();
-            setPhoneApp('rentals');
-            setPhoneOpen(true);
+            setBuildingModalTarget({ kind: 'grow_property', id: propId });
           } else {
             const siteId = (prompt.id as GrowPropertyId) || cur.activeSiteId || 'prop_childhood_home';
             const prop = getGrowPropertyDef(siteId);
@@ -500,10 +518,15 @@ export default function App() {
           const rawId = String(prompt.id);
           const distId = rawId.startsWith('talk_') ? rawId.slice('talk_'.length) : rawId;
           ps1Audio.playMessage();
-          setCommsDistId(distId);
-          setCommsTab('distributors');
-          setPhoneApp('comms');
-          setPhoneOpen(true);
+          if (distId === 'dist_dante' && !cur.story?.danteMet) {
+            setDanteBannerOpen(false);
+            setDanteMeetupOpen(true);
+          } else {
+            setCommsDistId(distId);
+            setCommsTab('distributors');
+            setPhoneApp('comms');
+            setPhoneOpen(true);
+          }
         } else if (prompt.type === 'city_business') {
           ps1Audio.playClick();
           setBuildingModalTarget({
@@ -798,6 +821,7 @@ export default function App() {
     tashaMiningOpen ||
     bribeCopTargetId !== null ||
     Boolean(buildingModalTarget) ||
+    danteMeetupOpen ||
     gameState.raid.active ||
     gameState.isArrested;
 
@@ -830,7 +854,7 @@ export default function App() {
     engineRef.current?.setMobileAim(Boolean(gameState.equippedWeaponId) && mobileAimActive);
   }, [gameState.equippedWeaponId, mobileAimActive]);
 
-  // Pause simulation while on Title, Portrait Lock, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Allies/Bribe/Building modals
+  // Pause simulation while on Title, Portrait Lock, Pause, Story/Clinic Modals, or inside Phone/PC/Processing/Map/Bag/Arms/Allies/Bribe/Building/Dante modals
   useEffect(() => {
     if (
       screen !== 'playing' ||
@@ -846,7 +870,8 @@ export default function App() {
       doctorHashOpen ||
       tashaMiningOpen ||
       bribeCopTargetId !== null ||
-      Boolean(buildingModalTarget)
+      Boolean(buildingModalTarget) ||
+      danteMeetupOpen
     ) {
       return;
     }
@@ -869,6 +894,7 @@ export default function App() {
     tashaMiningOpen,
     bribeCopTargetId,
     buildingModalTarget,
+    danteMeetupOpen,
   ]);
 
   // Global hotkeys
@@ -881,6 +907,8 @@ export default function App() {
       if (e.key === 'Escape') {
         if (bribeCopTargetId !== null) {
           setBribeCopTargetId(null);
+        } else if (danteMeetupOpen) {
+          setDanteMeetupOpen(false);
         } else if (armsDealerOpen) {
           setArmsDealerOpen(false);
         } else if (doctorHashOpen) {
@@ -916,6 +944,7 @@ export default function App() {
         tashaMiningOpen ||
         bribeCopTargetId !== null ||
         Boolean(buildingModalTarget) ||
+        danteMeetupOpen ||
         gameState.raid.active ||
         gameState.isArrested
       ) {
@@ -995,6 +1024,7 @@ export default function App() {
     tashaMiningOpen,
     bribeCopTargetId,
     buildingModalTarget,
+    danteMeetupOpen,
     gameState.raid.active,
     gameState.isArrested,
     interiorLayoutMode,
@@ -1299,6 +1329,82 @@ export default function App() {
     showToast(res.message);
   };
 
+  const handleRentPropertyFromModal = useCallback(
+    (propertyId: GrowPropertyId, enterImmediately = false) => {
+      const res = rentFacilityTier(stateRef.current, propertyId);
+      if (!res.ok) {
+        ps1Audio.playError();
+        showToast(res.message);
+        return;
+      }
+      setBuildingModalTarget(null);
+      ps1Audio.playLtcConfirm();
+      if (enterImmediately) {
+        const entered = enterFacilitySite(res.state, propertyId);
+        stateRef.current = entered;
+        setGameState(entered);
+        engineRef.current?.teleportPlayer('interior', entered.interiorPos.x, entered.interiorPos.z, 0);
+        ps1Audio.playDoor();
+        showToast(`Leased & entered ${getGrowPropertyDef(propertyId).name}`);
+      } else {
+        const portal = FACILITY_PORTALS[propertyId];
+        const nextState: GameState = {
+          ...res.state,
+          activeZone: 'city',
+          cityPos: { x: portal.spawnOutX, z: portal.spawnOutZ },
+          cityY: portal.spawnOutY,
+        };
+        stateRef.current = nextState;
+        setGameState(nextState);
+        engineRef.current?.teleportPlayer(
+          'city',
+          portal.spawnOutX,
+          portal.spawnOutZ,
+          portal.facing,
+          portal.spawnOutY
+        );
+        showToast(res.message);
+      }
+    },
+    [showToast]
+  );
+
+  const handleEnterFacilityFromModal = useCallback(
+    (propertyId: GrowPropertyId) => {
+      const next = enterFacilitySite(stateRef.current, propertyId);
+      stateRef.current = next;
+      setGameState(next);
+      ps1Audio.playDoor();
+      engineRef.current?.teleportPlayer('interior', next.interiorPos.x, next.interiorPos.z, 0);
+      showToast(`Entered ${getGrowPropertyDef(propertyId).name}`);
+    },
+    [showToast]
+  );
+
+  const handleCompleteDanteMeetup = useCallback(() => {
+    const res = completeDanteMeetup(stateRef.current);
+    stateRef.current = res.state;
+    setGameState(res.state);
+    setDanteBannerOpen(false);
+    if (res.firstTime) {
+      ps1Audio.playLtcConfirm();
+      showToast('Met Dante near Gun Shop! Direct Phone selling is now unlocked.');
+    } else {
+      ps1Audio.playClick();
+    }
+  }, [showToast]);
+
+  const handlePinWaypointFromOS = useCallback(
+    (wp: MapWaypoint) => {
+      setWaypoint(wp);
+      setPhoneOpen(false);
+      setPcOpen(false);
+      ps1Audio.playClick();
+      showToast(`GPS Pin set: ${wp.label}`);
+    },
+    [showToast]
+  );
+
   const handleBuyBusiness = useCallback(
     (businessId: CityBusinessId) => {
       const res = buyCityBusiness(stateRef.current, businessId);
@@ -1564,6 +1670,7 @@ export default function App() {
     loaded.raid = { active: false, reason: '', bribeCostLTC: 0, heatAtRaid: 0 };
     loaded.isArrested = false;
     loaded.arrestReason = '';
+    prevDanteNotifiedRef.current = Boolean(loaded.story?.danteNotified);
     setGameState(loaded);
     const pos =
       loaded.activeZone === 'city'
@@ -1594,6 +1701,8 @@ export default function App() {
     setTashaMiningOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
+    setDanteMeetupOpen(false);
+    setDanteBannerOpen(false);
     setWaypoint(null);
     ps1Audio.playSave();
     showToast(`Loaded checkpoint "${slot.name}" (Day ${loaded.day}).`);
@@ -1843,6 +1952,7 @@ export default function App() {
       },
     };
     ps1Audio.playClick();
+    prevDanteNotifiedRef.current = Boolean(fresh.story?.danteNotified);
     stateRef.current = fresh;
     setGameState(fresh);
     setIntroBeatIndex(0);
@@ -1859,6 +1969,8 @@ export default function App() {
     setTashaMiningOpen(false);
     setBribeCopTargetId(null);
     setBuildingModalTarget(null);
+    setDanteMeetupOpen(false);
+    setDanteBannerOpen(false);
     setWaypoint(null);
 
     // Unlock Web Audio synchronously inside the user click gesture so async TTS never loses autoplay permission
@@ -2209,6 +2321,7 @@ export default function App() {
         onDeleteSave={handleDeleteSave}
         onExportSave={exportSaveToJson}
         onImportSave={handleImportSave}
+        onPinWaypoint={handlePinWaypointFromOS}
       />
 
       {/* Fullscreen Desk PC OS */}
@@ -2251,6 +2364,7 @@ export default function App() {
         onDeleteSave={handleDeleteSave}
         onExportSave={exportSaveToJson}
         onImportSave={handleImportSave}
+        onPinWaypoint={handlePinWaypointFromOS}
       />
 
       {/* Processing Bench Modal */}
@@ -2304,10 +2418,6 @@ export default function App() {
           if (wp) showToast(`GPS Pin set: ${wp.label}`);
           else showToast('Cleared GPS Pin.');
         }}
-        onInspectTarget={(target) => {
-          ps1Audio.playClick();
-          setBuildingModalTarget(target);
-        }}
         onOpenAlly={(ally) => {
           ps1Audio.playClick();
           if (ally === 'doctor_hash') setDoctorHashOpen(true);
@@ -2315,7 +2425,7 @@ export default function App() {
         }}
       />
 
-      {/* Curbside Property Upgrade / Renovation Modal */}
+      {/* Curbside Property Lease / Upgrade / Renovation Modal */}
       <BuildingUpgradeModal
         target={screen === 'playing' ? buildingModalTarget : null}
         state={gameState}
@@ -2324,6 +2434,12 @@ export default function App() {
         onUpgradeBusiness={handleUpgradeBusiness}
         onBuyCityUpgrade={handleBuyCityUpgrade}
         onUpgradeBuilding={handleUpgradeBuilding}
+        onRentProperty={handleRentPropertyFromModal}
+        onEnterFacility={handleEnterFacilityFromModal}
+        onOpenRentalsDirectory={() => {
+          setPhoneApp('rentals');
+          setPhoneOpen(true);
+        }}
         onSetWaypoint={(wp) => {
           setWaypoint(wp);
           ps1Audio.playClick();
@@ -2336,6 +2452,99 @@ export default function App() {
         }}
         onEnterVenue={handleEnterVenueFromModal}
       />
+
+      {/* Dante First Harvest In-Person Meetup Modal (Outside Gun Shop) */}
+      <DanteMeetupModal
+        open={screen === 'playing' && danteMeetupOpen}
+        state={gameState}
+        onClose={() => setDanteMeetupOpen(false)}
+        onCompleteMeetup={handleCompleteDanteMeetup}
+        onSellDirect={handleSellDirect}
+        onOpenPhoneComms={() => {
+          ps1Audio.playClick();
+          setDanteMeetupOpen(false);
+          setCommsDistId('dist_dante');
+          setCommsTab('distributors');
+          setPhoneApp('comms');
+          setPhoneOpen(true);
+        }}
+      />
+
+      {/* Incoming Dante Phone Notification Banner */}
+      {screen === 'playing' &&
+        danteBannerOpen &&
+        !phoneOpen &&
+        !danteMeetupOpen &&
+        !storyModalBlocking &&
+        !gameState.raid.active &&
+        !gameState.isArrested && (
+          <div className="fixed top-14 right-3 sm:right-4 z-30 w-[320px] max-w-[calc(100vw-1.5rem)] rounded-xl border border-amber-500/70 bg-[#121722]/95 shadow-2xl p-3 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-amber-950/80 border border-amber-600/60 flex items-center justify-center shrink-0">
+                  <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300">
+                    New Encrypted Text
+                  </div>
+                  <div className="text-xs font-bold text-slate-100 truncate">
+                    Dante &quot;Corner&quot;
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDanteBannerOpen(false)}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white shrink-0"
+                aria-label="Dismiss Dante Notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-300 leading-snug">
+              Nice job finishing your first dried &amp; trimmed batch. Meet me beside Iron &amp; Brass Surplus (Gun Shop) in Old Foundry Row to unlock direct phone drops.
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const spot = DISTRIBUTOR_SPOTS.find((s) => s.distributorId === 'dist_dante');
+                  if (spot) {
+                    setWaypoint({
+                      x: spot.x,
+                      z: spot.z,
+                      label: 'Dante (Gun Shop Alley)',
+                      color: '#f59e0b',
+                    });
+                    ps1Audio.playClick();
+                    showToast('GPS Pin set: Dante (Gun Shop Alley)');
+                  }
+                  setDanteBannerOpen(false);
+                }}
+                className="flex-1 min-h-[34px] px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
+              >
+                <Navigation className="w-3 h-3 shrink-0" />
+                <span>Pin GPS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  ps1Audio.playClick();
+                  setDanteBannerOpen(false);
+                  setCommsDistId('dist_dante');
+                  setCommsTab('distributors');
+                  setPhoneApp('comms');
+                  setPhoneOpen(true);
+                }}
+                className="flex-1 min-h-[34px] px-2.5 py-1 rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
+              >
+                <Smartphone className="w-3 h-3 shrink-0" />
+                <span>Open Phone</span>
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Old Foundry Alley Heavy Arms Dealer */}
       <ArmsDealerModal
@@ -2417,6 +2626,8 @@ export default function App() {
             setTashaMiningOpen(false);
             setBribeCopTargetId(null);
             setBuildingModalTarget(null);
+            setDanteMeetupOpen(false);
+            setDanteBannerOpen(false);
             setScreen('title');
           }}
           state={gameState}

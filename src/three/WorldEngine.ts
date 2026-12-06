@@ -536,6 +536,7 @@ export class WorldEngine {
     patrolTimer: number;
   }> = [];
   private distRings: Map<string, THREE.Mesh> = new Map();
+  private distNpcGroups: Map<string, THREE.Group> = new Map();
   private facilityPortalsMeshes: Map<string, THREE.Mesh> = new Map();
   private facilityPortalNeonMeshes: Map<string, THREE.Mesh> = new Map();
   private businessDoorRings: Map<CityBusinessId, THREE.Mesh> = new Map();
@@ -2233,8 +2234,12 @@ export class WorldEngine {
       hitCyl.position.y = 0.85;
 
       npc.add(npcRig.group, hitCyl);
+      const danteHiddenInitially =
+        spot.distributorId === 'dist_dante' && !this.latestState.story?.danteNotified;
+      npc.visible = !danteHiddenInitially;
       this.cityGroup.add(npc);
       this.cityInteractables.push(npc);
+      this.distNpcGroups.set(spot.distributorId, npc);
 
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(0.45, 0.65, 16),
@@ -2242,6 +2247,7 @@ export class WorldEngine {
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(spot.x, 0.12, spot.z);
+      ring.visible = !danteHiddenInitially;
       this.cityGroup.add(ring);
       this.distRings.set(spot.distributorId, ring);
     });
@@ -8217,14 +8223,18 @@ export class WorldEngine {
       mat.color.set(siteUnlocked ? '#22c55e' : '#f59e0b');
     });
 
-    // Highlight unlocked distributors
+    // Highlight unlocked distributors and keep Dante hidden until first batch is dried & trimmed
     const unlockedTierIdx = this.getHighestUnlockedIdx();
+    const danteVisible = Boolean(state.story?.danteNotified);
+    this.distNpcGroups.forEach((npcGroup, did) => {
+      npcGroup.visible = did === 'dist_dante' ? danteVisible : true;
+    });
     this.distRings.forEach((ring, did) => {
       const distDef = DISTRIBUTORS.find((d) => d.id === did);
       const unlocked = distDef
         ? FACILITY_ORDER.indexOf(distDef.tierRequired) <= unlockedTierIdx
         : false;
-      ring.visible = unlocked;
+      ring.visible = unlocked && (did === 'dist_dante' ? danteVisible : true);
     });
 
     if (!state.raid.active && !state.isArrested && this.bustFired) {
@@ -8670,11 +8680,27 @@ export class WorldEngine {
 
     if (meta.type === 'distributor') {
       const distId = String(meta.id);
+      if (distId === 'dist_dante' && !this.latestState.story?.danteNotified) {
+        return null;
+      }
       const distDef = DISTRIBUTORS.find((x) => x.id === distId);
       if (!distDef) return null;
       const tierIdx = this.getHighestUnlockedIdx();
       const unlocked = FACILITY_ORDER.indexOf(distDef.tierRequired) <= tierIdx;
       const spot = DISTRIBUTOR_SPOTS.find((s) => s.distributorId === distId);
+      if (distId === 'dist_dante' && !this.latestState.story?.danteMet) {
+        return {
+          type: 'distributor',
+          id: `talk_${distDef.id}`,
+          actionText: `Meet ${distDef.name} (First Harvest Intro)`,
+          subText: inReach
+            ? `${spot?.spotName || 'Foundry Gun Shop Alley'} · Shake hands & unlock Phone drops`
+            : `Walk closer (${dist.toFixed(1)}m) to meet Dante beside the gun shop`,
+          hovered: true,
+          inReach,
+          distanceMeters: dist,
+        };
+      }
       if (!unlocked) {
         const reqTier = FACILITY_TIERS[distDef.tierRequired];
         return {
@@ -8682,7 +8708,7 @@ export class WorldEngine {
           id: `talk_${distDef.id}`,
           actionText: `${distDef.name} (Requires ${reqTier.name})`,
           subText: inReach
-            ? `Lease ${reqTier.name} in Phone [P] -> Leases (${reqTier.depositLTC.toFixed(1)} LTC) or sell via Dante`
+            ? `Walk up to a ${reqTier.name} door (${reqTier.depositLTC.toFixed(1)} LTC) to lease on-site`
             : `Walk closer (${dist.toFixed(1)}m) for tier info`,
           hovered: true,
           inReach,
@@ -10615,6 +10641,9 @@ export class WorldEngine {
         }
 
         for (const spot of DISTRIBUTOR_SPOTS) {
+          if (spot.distributorId === 'dist_dante' && !this.latestState.story?.danteNotified) {
+            continue;
+          }
           const d = Math.hypot(this.playerX - spot.x, this.playerZ - spot.z);
           if (d < 2.35 && d < bestDist) {
             const distDef = DISTRIBUTORS.find((x) => x.id === spot.distributorId);
@@ -10622,13 +10651,23 @@ export class WorldEngine {
             const unlocked = distDef
               ? FACILITY_ORDER.indexOf(distDef.tierRequired) <= tierIdx
               : false;
-            if (distDef && !unlocked) {
+            if (distDef && spot.distributorId === 'dist_dante' && !this.latestState.story?.danteMet) {
+              best = {
+                type: 'distributor',
+                id: `talk_${distDef.id}`,
+                actionText: `Meet ${distDef.name} (First Harvest Intro)`,
+                subText: `${spot.spotName} · Shake hands & unlock direct Phone selling`,
+                hovered: false,
+                inReach: true,
+                distanceMeters: d,
+              };
+            } else if (distDef && !unlocked) {
               const reqTier = FACILITY_TIERS[distDef.tierRequired];
               best = {
                 type: 'distributor',
                 id: `talk_${distDef.id}`,
                 actionText: `${distDef.name} (Requires ${reqTier.name})`,
-                subText: `Open Phone [P] -> Leases (${reqTier.depositLTC.toFixed(1)} LTC) to lease, or sell via Dante`,
+                subText: `Walk to any ${reqTier.name} doorway (${reqTier.depositLTC.toFixed(1)} LTC) to sign lease on-site`,
                 hovered: false,
                 inReach: true,
                 distanceMeters: d,

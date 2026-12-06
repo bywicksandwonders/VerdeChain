@@ -234,6 +234,8 @@ export const DockHUD: React.FC<DockHUDProps> = ({
       ? getVenueById(state.activeVenueId)?.name || 'Venue'
       : activeProp?.name || 'Grow Op';
 
+  const danteUnread = Boolean(state.story?.danteNotified && !state.story?.danteMet);
+
   return (
     <>
       {/* Center Crosshair Reticle */}
@@ -1079,10 +1081,16 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                   e.currentTarget.blur();
                   onOpenPhone();
                 }}
-                className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 active:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
+                className="relative min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 active:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
               >
                 <Smartphone className="w-3.5 h-3.5 shrink-0" />
                 Phone
+                {danteUnread && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-300 animate-pulse ring-2 ring-emerald-950 shrink-0"
+                    title="New message from Dante"
+                  />
+                )}
               </button>
               <button
                 type="button"
@@ -1493,11 +1501,14 @@ export const DockHUD: React.FC<DockHUDProps> = ({
                         e.currentTarget.blur();
                         onOpenPhone();
                       }}
-                      className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
-                      title="Open Smartphone (P)"
+                      className="relative px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 whitespace-nowrap"
+                      title={danteUnread ? 'Open Smartphone (P) — New Message from Dante' : 'Open Smartphone (P)'}
                     >
                       <Smartphone className="w-2.5 h-2.5 shrink-0" />
                       <span>Phone</span>
+                      {danteUnread && (
+                        <span className="w-2 h-2 rounded-full bg-amber-300 animate-pulse shrink-0" />
+                      )}
                     </button>
                     <button
                       type="button"

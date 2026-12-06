@@ -1001,6 +1001,34 @@ export function hydrateGameState(raw: GameState): GameState {
       typeof raw.stats?.firesPrevented === 'number' ? raw.stats.firesPrevented : 0,
   };
 
+  const legacyDanteReady =
+    Boolean(raw.story?.danteNotified) ||
+    (hydratedStats.batchesTrimmed ?? 0) > 0 ||
+    migratedInv.driedFlowerGrams >= 0.5 ||
+    migratedInv.curedFlowerGrams >= 0.5 ||
+    migratedInv.oilGrams >= 0.5 ||
+    (raw.pnl?.revenueLTC ?? 0) > 0 ||
+    (raw.day ?? 1) > 1;
+  const hydratedDanteMet =
+    raw.story?.danteMet ??
+    ((raw.pnl?.revenueLTC ?? 0) > 0 ||
+      (raw.day ?? 1) > 1 ||
+      (raw.distributorTrust?.dist_dante ?? 15) > 15);
+  const hydratedMessages = { ...(raw.messages || {}) };
+  if (legacyDanteReady && (!hydratedMessages.dist_dante || hydratedMessages.dist_dante.length === 0)) {
+    hydratedMessages.dist_dante = [
+      {
+        id: 'msg_dante_intro',
+        sender: 'Dante "Corner"',
+        body: 'Word moves fast—heard your first batch just finished drying and trimming. Meet me in person beside Iron & Brass Surplus in Old Foundry Row before we run deals over encrypted comms.',
+        day: raw.day ?? 1,
+        isPlayer: false,
+      },
+    ];
+  } else if (!legacyDanteReady && hydratedMessages.dist_dante?.some((m) => m.id === 'msg_init_1')) {
+    hydratedMessages.dist_dante = hydratedMessages.dist_dante.filter((m) => m.id !== 'msg_init_1');
+  }
+
   const hydrated: GameState = {
     ...raw,
     activeZone: resolvedZone === 'interior' && !activeId ? 'city' : resolvedZone,
@@ -1022,7 +1050,12 @@ export function hydrateGameState(raw: GameState): GameState {
     policeStanding,
     retainerPaidUntilDay,
     inventory: migratedInv,
-    story: baseStory,
+    messages: hydratedMessages,
+    story: {
+      ...baseStory,
+      danteNotified: raw.story?.danteNotified ?? legacyDanteReady,
+      danteMet: hydratedDanteMet,
+    },
     bag: [],
     activeOrders: [],
     appearance: sanitizeAppearance(raw.appearance),
@@ -1232,15 +1265,7 @@ export function createInitialGameState(): GameState {
       dist_apex: 0,
     },
     messages: {
-      dist_dante: [
-        {
-          id: 'msg_init_1',
-          sender: 'Dante "Corner"',
-          body: 'Welcome home to 208 Maple Rowhouse. Your childhood house fits 2 starter pots rent-free—get both Northern Brick bays planted and watered, dry and trim your first harvest, and ping me when flower is ready. Once you stack LTC, rent 214 Oak Duplex Basement or Westside Subway in Phone -> Leases and fix up the rowhouse exterior outside.',
-          day: 1,
-          isPlayer: false,
-        },
-      ],
+      dist_dante: [],
       dist_vespera: [
         {
           id: 'msg_init_2',
@@ -2480,6 +2505,14 @@ export function tickGame(state: GameState, rawDeltaSeconds: number): GameState {
     stats: nextTickStats,
   });
 
+  if (
+    !nextState.story?.danteNotified &&
+    (crewBatchesTrimmed > 0 || (nextState.stats?.batchesTrimmed ?? 0) > 0) &&
+    nextState.inventory.driedFlowerGrams >= 0.5
+  ) {
+    nextState = applyDanteTrimInvite(nextState);
+  }
+
   // 6. Daily rent, wages, civic social impact, and storefront settlements
   if (newDayTriggered) {
     nextState.activeOrders = [];
@@ -3000,6 +3033,70 @@ export function hangWetBudInActiveSite(state: GameState): GameState {
   );
 }
 
+export function applyDanteTrimInvite(state: GameState): GameState {
+  if (state.story?.danteNotified) return state;
+  const curStory = state.story || createDefaultStoryState();
+  const prevThread = state.messages?.dist_dante || [];
+  const hasInviteMsg = prevThread.some((m) => m.id === 'msg_dante_intro');
+  return {
+    ...state,
+    story: {
+      ...curStory,
+      danteNotified: true,
+    },
+    messages: {
+      ...state.messages,
+      dist_dante: hasInviteMsg
+        ? prevThread
+        : [
+            ...prevThread,
+            {
+              id: 'msg_dante_intro',
+              sender: 'Dante "Corner"',
+              body: 'Word moves fast—heard your first batch just finished drying and trimming. Meet me in person beside Iron & Brass Surplus in Old Foundry Row before we run deals over encrypted comms.',
+              day: state.day,
+              isPlayer: false,
+            },
+          ],
+    },
+  };
+}
+
+export function completeDanteMeetup(state: GameState): { state: GameState; firstTime: boolean } {
+  const curStory = state.story || createDefaultStoryState();
+  if (curStory.danteMet) {
+    return { state, firstTime: false };
+  }
+  const prevThread = state.messages?.dist_dante || [];
+  const hasWelcomeBack = prevThread.some((m) => m.id === 'msg_dante_met');
+  return {
+    firstTime: true,
+    state: {
+      ...state,
+      story: {
+        ...curStory,
+        danteNotified: true,
+        danteMet: true,
+      },
+      messages: {
+        ...state.messages,
+        dist_dante: hasWelcomeBack
+          ? prevThread
+          : [
+              ...prevThread,
+              {
+                id: 'msg_dante_met',
+                sender: 'Dante "Corner"',
+                body: 'Good shaking hands by Foundry Row. Encrypted direct drops are now live on your phone anytime you want to move dried flower—or catch me here by the surplus fence.',
+                day: state.day,
+                isPlayer: false,
+              },
+            ],
+      },
+    },
+  };
+}
+
 export function trimBatchInActiveSite(state: GameState, batchId: string): GameState {
   if (!state.activeSiteId) return state;
   const site = state.sites[state.activeSiteId];
@@ -3008,7 +3105,7 @@ export function trimBatchInActiveSite(state: GameState, batchId: string): GameSt
   const flowerOut = +(batch.grams * 0.62).toFixed(1);
   const trimOut = +(batch.grams * 0.34).toFixed(1);
   const prevStats = state.stats || createDefaultStats();
-  return updateSiteAndSync(
+  const next = updateSiteAndSync(
     {
       ...state,
       inventory: {
@@ -3027,6 +3124,7 @@ export function trimBatchInActiveSite(state: GameState, batchId: string): GameSt
       processingBatches: s.processingBatches.filter((b) => b.id !== batchId),
     })
   );
+  return applyDanteTrimInvite(next);
 }
 
 export function trimAllBatchesInActiveSite(state: GameState): GameState {
@@ -3041,7 +3139,7 @@ export function trimAllBatchesInActiveSite(state: GameState): GameState {
     totalTrim += b.grams * 0.34;
   }
   const prevStats = state.stats || createDefaultStats();
-  return updateSiteAndSync(
+  const next = updateSiteAndSync(
     {
       ...state,
       inventory: {
@@ -3060,6 +3158,7 @@ export function trimAllBatchesInActiveSite(state: GameState): GameState {
       processingBatches: s.processingBatches.filter((b) => b.stage !== 'ready_to_trim'),
     })
   );
+  return applyDanteTrimInvite(next);
 }
 
 export function toggleCrewAutoRestock(state: GameState): GameState {
@@ -3335,6 +3434,16 @@ export function sellProductDirect(
   const dist = DISTRIBUTORS.find((d) => d.id === distributorId);
   if (!dist) return { state, ok: false, message: 'Buyer not found.' };
 
+  if (distributorId === 'dist_dante' && !state.story?.danteMet) {
+    return {
+      state,
+      ok: false,
+      message: state.story?.danteNotified
+        ? 'Meet Dante in person beside Iron & Brass Surplus in Old Foundry Row first to unlock direct phone drops.'
+        : 'Dry and trim your first harvest batch first—Dante will text you once flower is cured and trimmed.',
+    };
+  }
+
   const tierIdx = getHighestUnlockedTierIndex(state);
   const reqIdx = FACILITY_ORDER.indexOf(dist.tierRequired);
   if (reqIdx > tierIdx) {
@@ -3343,8 +3452,8 @@ export function sellProductDirect(
       ok: false,
       message:
         tierIdx < 0
-          ? `Lease any Tier 1 grow property in Phone -> Leases (or walk to a green/amber door) to unlock ${dist.name}.`
-          : `Lease any Tier ${reqIdx + 1} (${FACILITY_TIERS[dist.tierRequired].name} tier) site in Phone -> Leases to unlock ${dist.name}, or sell to Dante right now.`,
+          ? `Walk to any Tier 1 grow property door and sign the lease in person to unlock ${dist.name}.`
+          : `Walk up to any Tier ${reqIdx + 1} (${FACILITY_TIERS[dist.tierRequired].name} tier) property door and sign the lease on-site to unlock ${dist.name}.`,
     };
   }
 

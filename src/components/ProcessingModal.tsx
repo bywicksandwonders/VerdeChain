@@ -392,9 +392,11 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
                 <div className="flex items-center gap-2 text-[11px] text-slate-300 min-w-0 flex-1">
                   <Coins className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>
-                    Rates: Flower {BASE_PRICES_LTC.driedFlower.toFixed(3)} · Cured{' '}
-                    {BASE_PRICES_LTC.curedFlower.toFixed(3)} · Oil {BASE_PRICES_LTC.oil.toFixed(3)}/g ·
-                    Edibles {BASE_PRICES_LTC.edibles.toFixed(3)}/u. Stock goes straight to your Vault for buyers.
+                    {!state.story?.danteNotified
+                      ? 'Dry & trim your harvest above to receive your first buyer text. Trimmed stock is stored in your Vault.'
+                      : !state.story?.danteMet
+                      ? 'Dante texted your Phone! Meet him beside Iron & Brass Surplus in Old Foundry Row to unlock Phone buyer drops.'
+                      : `Rates: Flower ${BASE_PRICES_LTC.driedFlower.toFixed(3)} · Cured ${BASE_PRICES_LTC.curedFlower.toFixed(3)} · Oil ${BASE_PRICES_LTC.oil.toFixed(3)}/g · Edibles ${BASE_PRICES_LTC.edibles.toFixed(3)}/u. Stock goes straight to your Vault for buyers.`}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -403,12 +405,16 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
                       type="button"
                       onClick={onOpenBuyers}
                       className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded flex items-center gap-1 whitespace-nowrap ${
-                        hasVaultSellables
+                        state.story?.danteMet && hasVaultSellables
                           ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
                           : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                       }`}
                     >
-                      Sell in Buyers
+                      {state.story?.danteMet
+                        ? 'Sell in Buyers'
+                        : state.story?.danteNotified
+                        ? 'View Dante Msg'
+                        : 'Encrypted Comms'}
                       <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
                     </button>
                   )}

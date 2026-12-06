@@ -23,6 +23,7 @@ import {
   CityUpgradeId,
   GameState,
   GrowPropertyId,
+  MapWaypoint,
   SaveSlot,
   SellableProduct,
   StrainId,
@@ -78,6 +79,7 @@ interface ComputerOSProps {
   onDeleteSave: (slotId: string) => void;
   onExportSave: (slot: SaveSlot) => void;
   onImportSave: (jsonText: string) => void;
+  onPinWaypoint?: (wp: MapWaypoint) => void;
 }
 
 type DesktopApp =
@@ -129,6 +131,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
   onDeleteSave,
   onExportSave,
   onImportSave,
+  onPinWaypoint,
 }) => {
   const [app, setApp] = useState<DesktopApp>('electrum');
   const clock = getClockInfo(state.dayProgress);
@@ -244,6 +247,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenLeases={() => setApp('rentals')}
                     onOpenBag={onOpenBag}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {app === 'economy' && (
@@ -261,6 +265,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     onPayPoliceRetainer={onPayPoliceRetainer}
                     onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenEconomy={() => setApp('economy')}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {app === 'city_status' && (
@@ -275,6 +280,7 @@ export const ComputerOS: React.FC<ComputerOSProps> = ({
                     state={state}
                     onRentTier={onRentTier}
                     onSwitchSite={onSwitchSite}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {app === 'guide' && <HowToGuide />}

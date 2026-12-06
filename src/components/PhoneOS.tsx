@@ -25,6 +25,7 @@ import {
   CityUpgradeId,
   GameState,
   GrowPropertyId,
+  MapWaypoint,
   PhoneAppId,
   SaveSlot,
   SellableProduct,
@@ -86,6 +87,7 @@ interface PhoneOSProps {
   onDeleteSave: (slotId: string) => void;
   onExportSave: (slot: SaveSlot) => void;
   onImportSave: (jsonText: string) => void;
+  onPinWaypoint?: (wp: MapWaypoint) => void;
 }
 
 const APP_LIST: Array<{
@@ -126,7 +128,7 @@ const APP_LIST: Array<{
   {
     id: 'civic',
     name: 'Civic & City',
-    subtitle: 'Businesses',
+    subtitle: 'City Directory',
     color: 'bg-emerald-700',
     icon: Landmark,
   },
@@ -147,7 +149,7 @@ const APP_LIST: Array<{
   {
     id: 'rentals',
     name: 'Leases',
-    subtitle: 'Tiered Rooms',
+    subtitle: 'GPS Directory',
     color: 'bg-slate-700',
     icon: Building2,
   },
@@ -209,9 +211,11 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
   onDeleteSave,
   onExportSave,
   onImportSave,
+  onPinWaypoint,
 }) => {
   const clock = getClockInfo(state.dayProgress);
   const backpack = getBackpackSummary(state);
+  const hasDanteUnread = Boolean(state.story?.danteNotified && !state.story?.danteMet);
 
   return (
     <AnimatePresence>
@@ -300,9 +304,12 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                               className="flex flex-col items-center gap-1.5 p-2 rounded-xl hover:bg-slate-800/70 transition-colors min-w-0"
                             >
                               <div
-                                className={`w-11 h-11 rounded-xl ${app.color} flex items-center justify-center text-white shadow shrink-0`}
+                                className={`relative w-11 h-11 rounded-xl ${app.color} flex items-center justify-center text-white shadow shrink-0`}
                               >
                                 <Icon className="w-5 h-5" />
+                                {app.id === 'comms' && hasDanteUnread && (
+                                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-[#0f131b]" />
+                                )}
                               </div>
                               <div className="text-center w-full min-w-0">
                                 <div className="text-[11px] font-medium text-slate-100 leading-tight truncate">
@@ -385,6 +392,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenLeases={() => onSelectApp('rentals')}
                     onOpenBag={onOpenBag}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {activeApp === 'economy' && (
@@ -403,6 +411,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     onPayPoliceRetainer={onPayPoliceRetainer}
                     onUpgradeTashaMining={onUpgradeTashaMining}
                     onOpenEconomy={() => onSelectApp('economy')}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {activeApp === 'city_status' && (
@@ -417,6 +426,7 @@ export const PhoneOS: React.FC<PhoneOSProps> = ({
                     state={state}
                     onRentTier={onRentTier}
                     onSwitchSite={onSwitchSite}
+                    onPinWaypoint={onPinWaypoint}
                   />
                 )}
                 {activeApp === 'guide' && <HowToGuide />}

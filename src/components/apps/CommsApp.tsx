@@ -19,8 +19,9 @@ import {
   STORY_CHAPTERS,
   STORY_DISPATCHES,
 } from '../../data/story';
+import { DISTRIBUTOR_SPOTS } from '../../data/cityMap';
 import { getDistributorShiftInfo } from '../../state/timeSystem';
-import { GameState, GrowPropertyId, SellableProduct } from '../../types/game';
+import { GameState, GrowPropertyId, MapWaypoint, SellableProduct } from '../../types/game';
 import {
   ArrowUpRight,
   Backpack,
@@ -32,6 +33,7 @@ import {
   HeartPulse,
   Lock,
   MessageSquare,
+  Navigation,
   RefreshCw,
   ShieldAlert,
   ShoppingBag,
@@ -55,6 +57,7 @@ interface CommsAppProps {
   onUpgradeTashaMining?: () => void;
   onOpenLeases?: () => void;
   onOpenBag?: () => void;
+  onPinWaypoint?: (wp: MapWaypoint) => void;
 }
 
 export const CommsApp: React.FC<CommsAppProps> = ({
@@ -70,20 +73,35 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   onUpgradeTashaMining,
   onOpenLeases,
   onOpenBag,
+  onPinWaypoint,
 }) => {
+  const danteNotified = Boolean(state.story?.danteNotified);
+  const danteMet = Boolean(state.story?.danteMet);
+  const visibleDistributors = DISTRIBUTORS.filter(
+    (d) => d.id !== 'dist_dante' || danteNotified
+  );
   const [tab, setTab] = useState<'distributors' | 'crew' | 'allies' | 'intel'>(
     initialTab || 'distributors'
   );
-  const [selectedDistId, setSelectedDistId] = useState<string>(
-    initialDistributorId || DISTRIBUTORS[0].id
-  );
+  const [selectedDistId, setSelectedDistId] = useState<string>(() => {
+    if (initialDistributorId && (initialDistributorId !== 'dist_dante' || danteNotified)) {
+      return initialDistributorId;
+    }
+    return visibleDistributors[0]?.id || 'dist_vespera';
+  });
 
   useEffect(() => {
-    if (initialDistributorId) {
+    if (initialDistributorId && (initialDistributorId !== 'dist_dante' || danteNotified)) {
       setSelectedDistId(initialDistributorId);
       setTab('distributors');
     }
-  }, [initialDistributorId]);
+  }, [initialDistributorId, danteNotified]);
+
+  useEffect(() => {
+    if (!danteNotified && selectedDistId === 'dist_dante' && visibleDistributors[0]) {
+      setSelectedDistId(visibleDistributors[0].id);
+    }
+  }, [danteNotified, selectedDistId, visibleDistributors]);
 
   useEffect(() => {
     if (initialTab) {
@@ -100,8 +118,14 @@ export const CommsApp: React.FC<CommsAppProps> = ({
   const siteEmployees = targetSiteId ? state.sites?.[targetSiteId]?.employees || [] : [];
   const highestTierIdx = getHighestUnlockedTierIndex(state);
 
-  const activeDist = DISTRIBUTORS.find((d) => d.id === selectedDistId) || DISTRIBUTORS[0];
+  const activeDist =
+    visibleDistributors.find((d) => d.id === selectedDistId) ||
+    visibleDistributors[0] ||
+    DISTRIBUTORS[0];
   const distUnlocked = FACILITY_ORDER.indexOf(activeDist.tierRequired) <= highestTierIdx;
+  const canSellToActiveDist =
+    distUnlocked && (activeDist.id !== 'dist_dante' || danteMet);
+  const danteSpot = DISTRIBUTOR_SPOTS.find((s) => s.distributorId === 'dist_dante');
   const shiftInfo = getDistributorShiftInfo(activeDist.id, state.dayProgress);
   const thread = state.messages[activeDist.id] || [];
 
@@ -198,9 +222,10 @@ export const CommsApp: React.FC<CommsAppProps> = ({
         <div className="flex-1 flex flex-col min-h-0">
           {/* Distributor Selector Strip */}
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-800 bg-[#131720] overflow-x-auto os-scroll shrink-0">
-            {DISTRIBUTORS.map((d) => {
+            {visibleDistributors.map((d) => {
               const unlocked = FACILITY_ORDER.indexOf(d.tierRequired) <= highestTierIdx;
               const dShift = getDistributorShiftInfo(d.id, state.dayProgress);
+              const dIntroPending = d.id === 'dist_dante' && !danteMet;
               return (
                 <button
                   key={d.id}
@@ -214,8 +239,13 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                 >
                   {!unlocked && <Lock className="w-3 h-3 text-slate-500 shrink-0" />}
                   <span>{d.name}</span>
-                  {unlocked && dShift.isOnShift && (
-                    <span className="text-[10px] font-mono text-emerald-400">+15%</span>
+                  {dIntroPending ? (
+                    <span className="text-[10px] font-mono text-amber-300">Meetup</span>
+                  ) : (
+                    unlocked &&
+                    dShift.isOnShift && (
+                      <span className="text-[10px] font-mono text-emerald-400">+15%</span>
+                    )
                   )}
                 </button>
               );
@@ -224,6 +254,14 @@ export const CommsApp: React.FC<CommsAppProps> = ({
 
           {/* Selected Distributor Thread & Direct Sales */}
           <div className="flex-1 overflow-y-auto os-scroll p-3 space-y-3">
+            {!danteNotified && (
+              <div className="p-2.5 rounded border border-amber-700/60 bg-amber-950/25 text-[11px] text-amber-100 leading-snug">
+                <span className="font-semibold text-amber-300">First Buyer Contact Pending:</span>{' '}
+                Grow, harvest, dry, and trim your first batch at the Processing Bench indoors. A
+                local street buyer will message you as soon as your flower is trimmed.
+              </div>
+            )}
+
             <div className="p-2.5 rounded border border-slate-800 bg-[#171c26] space-y-2">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-100 truncate">{activeDist.name}</span>
@@ -247,16 +285,46 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                 <span className="text-[10px]">{shiftInfo.windowLabel}</span>
               </div>
 
+              {activeDist.id === 'dist_dante' && danteNotified && !danteMet && (
+                <div className="p-2.5 rounded border border-amber-600/70 bg-amber-950/30 space-y-2">
+                  <div className="text-[11px] font-semibold text-amber-300">
+                    In-Person Intro Needed — Near Iron &amp; Brass Surplus (Gun Shop)
+                  </div>
+                  <div className="text-[11px] text-slate-200 leading-snug">
+                    Dante won&apos;t run encrypted drops until you shake hands face-to-face beside
+                    the gun shop in Old Foundry Row.
+                  </div>
+                  {onPinWaypoint && danteSpot && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onPinWaypoint({
+                          x: danteSpot.x,
+                          z: danteSpot.z,
+                          label: 'Dante (Gun Shop Alley)',
+                          color: '#f59e0b',
+                        })
+                      }
+                      className="px-3 py-1.5 text-[11px] font-semibold rounded bg-amber-600 hover:bg-amber-500 text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Navigation className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pin GPS to Gun Shop</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {!distUnlocked && (
                 <div className="p-2.5 rounded border border-amber-800/60 bg-amber-950/25 space-y-2">
                   <div className="text-[11px] font-semibold text-amber-300">
                     Locked — Requires Any Tier {requiredTierNum} ({requiredTier.name} Class) Property
                   </div>
                   <div className="text-[11px] text-slate-300 leading-snug">
-                    How to reach this tier: open <span className="font-semibold text-white">Leases</span> on
-                    your Phone [P] or inspect a Tier {requiredTierNum} doorway (from{' '}
+                    How to reach this tier: scout buildings in{' '}
+                    <span className="font-semibold text-white">Leases</span> to pin GPS, then walk
+                    to a Tier {requiredTierNum} doorway (from{' '}
                     <span className="font-mono text-amber-300">{requiredTier.depositLTC.toFixed(1)} LTC</span>{' '}
-                    deposit — keeps all earlier sites running).
+                    deposit) to sign the lease on-site.
                   </div>
                   <div className="flex items-center gap-2 flex-wrap pt-0.5">
                     {onOpenLeases && (
@@ -265,24 +333,26 @@ export const CommsApp: React.FC<CommsAppProps> = ({
                         onClick={onOpenLeases}
                         className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#345D9D] hover:bg-[#3f6eb8] text-white flex items-center gap-1 whitespace-nowrap"
                       >
-                        Go to Leases (Expand Empire)
+                        View Leases &amp; Pin GPS
                         <ArrowUpRight className="w-3 h-3 shrink-0" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDistId('dist_dante')}
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-700 hover:bg-emerald-600 text-white whitespace-nowrap"
-                    >
-                      Sell via Dante Now
-                    </button>
+                    {danteNotified && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDistId('dist_dante')}
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded bg-emerald-700 hover:bg-emerald-600 text-white whitespace-nowrap"
+                      >
+                        {danteMet ? 'Sell via Dante Now' : 'Check Dante Invite'}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
             {/* Direct Counter: Sells Growhouse Vault stock */}
-            {distUnlocked && (
+            {canSellToActiveDist && (
               <div className="p-3 rounded border border-slate-800 bg-[#151a24] space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
