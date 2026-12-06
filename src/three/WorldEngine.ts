@@ -81,6 +81,7 @@ import {
   MapWaypoint,
   NearbyPrompt,
   RadarSnapshot,
+  SignStyle,
   WeaponId,
   WorldZone,
 } from '../types/game';
@@ -89,7 +90,7 @@ import { getEquippedWeaponDef, isTwoHandedWeapon } from '../data/weapons';
 import { getCultThreatTier } from '../data/story';
 import { buildCharacterRig, buildWeaponMeshGroup, CharacterRigHandles } from './characterBuilder';
 import { createPS1TexturePack, PS1TexturePack } from './textures';
-import { buildVenueInterior } from './venueBuilder';
+import { buildVenueInterior, VenueHaloRef } from './venueBuilder';
 import { ps1Audio } from '../audio/ps1Audio';
 
 interface CopRuntime {
@@ -192,6 +193,7 @@ interface BuildingVisualRef {
   building: CityBuilding;
   slumStyle: 'brick' | 'tin' | 'concrete';
   archStyle: CityBuilding['archStyle'];
+  isMidtownUv: boolean;
   variantIdx: number;
   wallMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshStandardMaterial;
@@ -239,6 +241,20 @@ interface InteractMeta {
   reach: number;
   tierId?: FacilityTierId;
   propertyId?: GrowPropertyId;
+}
+
+interface ProximityHalo {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  zone: WorldZone;
+  x: number;
+  z: number;
+  y?: number;
+  radius: number;
+  maxOpacity: number;
+  baseScale: number;
+  pulsePhase: number;
+  gateFn?: () => boolean;
 }
 
 export interface WorldCallbacks {
@@ -473,6 +489,10 @@ export class WorldEngine {
   private parkPerkGroup: THREE.Group | null = null;
   private parkPerkRing: THREE.Mesh | null = null;
   private parkPerkRig: CharacterRigHandles | null = null;
+  private proximityHalos: ProximityHalo[] = [];
+  private interiorHalos: ProximityHalo[] = [];
+  private venueHalos: VenueHaloRef[] = [];
+  private haloEnabledFlags: Map<THREE.Mesh, boolean> = new Map();
   private static readonly ROOFTOP_TERRACE_IDS = new Set([
     'b_sw_2',
     'b_cs_1',
@@ -689,10 +709,17 @@ export class WorldEngine {
     this.playerGroup.position.set(this.playerX, this.playerY, this.playerZ);
 
     this.targetRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.56, 16),
+      new THREE.PlaneGeometry(1.18, 1.18),
       new THREE.MeshBasicMaterial({
+        map: this.textures.softGlowHalo,
         color: '#22c55e',
+        transparent: true,
+        opacity: 0.44,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
         side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
       })
     );
     this.targetRing.rotation.x = -Math.PI / 2;
@@ -945,11 +972,21 @@ export class WorldEngine {
     );
     beam.position.y = 11.1;
     this.waypointRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 1.1, 16),
-      new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide })
+      new THREE.PlaneGeometry(2.15, 2.15),
+      new THREE.MeshBasicMaterial({
+        map: this.textures.softGlowHalo,
+        color: '#34d399',
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
     );
     this.waypointRing.rotation.x = -Math.PI / 2;
-    this.waypointRing.position.y = 0.16;
+    this.waypointRing.position.y = 0.14;
     this.waypointGroup.add(beam, this.waypointRing);
     this.cityGroup.add(this.waypointGroup);
 
@@ -1483,38 +1520,48 @@ export class WorldEngine {
     // 3. Multi-Volume PS2 Architecture + Real Recessed Windows (All 22 City Buildings)
     this.buildingVisuals = [];
     this.buildingWindowMats = [];
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.68 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#0d111b', roughness: 0.6, metalness: 0.24 });
     const stoneTrimMat = new THREE.MeshStandardMaterial({
       map: this.textures.civicLimestone,
       color: '#cbd5e1',
       roughness: 0.72,
     });
-    const acMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.45, roughness: 0.45 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#18181b', metalness: 0.65, roughness: 0.42 });
+    const obsidianTrimMat = new THREE.MeshStandardMaterial({
+      color: '#0b0e18',
+      roughness: 0.44,
+      metalness: 0.38,
+    });
+    const uvCyanRailMat = new THREE.MeshBasicMaterial({ color: '#5cf2e8' });
+    const uvVioletRailMat = new THREE.MeshBasicMaterial({ color: '#d966ff' });
+    const acMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.5, roughness: 0.45 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#141720', metalness: 0.68, roughness: 0.4 });
 
     CITY_BUILDINGS.forEach((b, bIdx) => {
       const bGroup = new THREE.Group();
       bGroup.position.set(b.x, 0, b.z);
 
       const style = b.slumStyle || 'brick';
+      const isMidtownUv = Boolean(b.isMidtownUv);
       const variantIdx = bIdx % 6;
       const repeatX = Math.max(1, Math.round(Math.max(b.w, b.d) / 3.2));
       const repeatY = Math.max(1, Math.round(b.h / 3.2));
-      const basePack = this.getWallFinishPack(b.archStyle, style, 0, variantIdx);
+      const basePack = this.getWallFinishPack(b.archStyle, style, 0, variantIdx, isMidtownUv);
       const wallMap = this.getScaledBuildingTexture(basePack.mapKey, basePack.map, repeatX, repeatY);
       const wallNorm = basePack.normalMap
         ? this.getScaledBuildingTexture(basePack.normalKey!, basePack.normalMap, repeatX, repeatY)
         : null;
 
-      // Darkened weathered tint for Lv.0 abandoned state
-      const neglectedColor = new THREE.Color(b.color).lerp(new THREE.Color('#27272a'), 0.34);
+      // Darkened weathered tint for Lv.0 abandoned state (dark obsidian base in Midtown UV)
+      const neglectedColor = isMidtownUv
+        ? new THREE.Color('#273046')
+        : new THREE.Color(b.color).lerp(new THREE.Color('#181c26'), 0.42);
       const wallMat = new THREE.MeshStandardMaterial({
         map: wallMap,
         normalMap: wallNorm,
         normalScale: new THREE.Vector2(style === 'tin' ? 0.95 : 0.72, style === 'tin' ? 0.95 : 0.72),
         color: neglectedColor,
-        roughness: style === 'tin' ? 0.72 : 0.9,
-        metalness: style === 'tin' ? 0.22 : 0.03,
+        roughness: isMidtownUv ? 0.58 : style === 'tin' ? 0.72 : 0.88,
+        metalness: isMidtownUv ? 0.24 : style === 'tin' ? 0.22 : 0.04,
       });
 
       const bizMatch = CITY_BUSINESSES.find((cb) => cb.buildingId === b.id);
@@ -1540,7 +1587,14 @@ export class WorldEngine {
         }
       }
 
-      // Ground-floor stone water-table base + main volume + horizontal belt course
+      const bTrimStone = isMidtownUv ? obsidianTrimMat : stoneTrimMat;
+      const bRoofMat = new THREE.MeshStandardMaterial({
+        color: isMidtownUv ? '#090c15' : b.roofColor,
+        roughness: isMidtownUv ? 0.5 : 0.86,
+        metalness: isMidtownUv ? 0.3 : 0.06,
+      });
+
+      // Ground-floor water-table base + main volume + horizontal belt course
       if (b.archStyle === 'modern_office') {
         const lowerH = 6.2;
         const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(b.w, lowerH, b.d), wallMat);
@@ -1555,33 +1609,39 @@ export class WorldEngine {
         upperBody.castShadow = true;
         upperBody.receiveShadow = true;
 
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.36, b.d + 0.08), stoneTrimMat);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.36, b.d + 0.08), bTrimStone);
         plinth.position.y = 0.18;
-        const midCornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 0.18, b.d + 0.24), stoneTrimMat);
+        const midCornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.24, 0.18, b.d + 0.24), bTrimStone);
         midCornice.position.y = lowerH - 0.08;
-        const topCornice = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.28, 0.22, b.d + 0.28), stoneTrimMat);
+        const topCornice = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.28, 0.22, b.d + 0.28), bTrimStone);
         topCornice.position.set(-(b.w - upperW) / 2, b.h - 0.1, 0);
 
-        const roofMat = new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.88 });
-        const pentRoof = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.12, 0.28, b.d + 0.12), roofMat);
+        const pentRoof = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.12, 0.28, b.d + 0.12), bRoofMat);
         pentRoof.position.set(-(b.w - upperW) / 2, b.h + 0.14, 0);
         const hvac = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.56, 1.1), acMat);
         hvac.position.set(-(b.w - upperW) / 2 - 0.8, b.h + 0.52, -0.4);
         bGroup.add(lowerBody, upperBody, plinth, midCornice, topCornice, pentRoof, hvac);
+
+        if (isMidtownUv) {
+          const midUvStrip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.07, b.d + 0.28), uvCyanRailMat);
+          midUvStrip.position.y = lowerH + 0.03;
+          const topUvStrip = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.32, 0.08, b.d + 0.32), uvVioletRailMat);
+          topUvStrip.position.set(-(b.w - upperW) / 2, b.h + 0.02, 0);
+          bGroup.add(midUvStrip, topUvStrip);
+        }
       } else {
         const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), wallMat);
         body.position.y = b.h / 2;
         body.castShadow = true;
         body.receiveShadow = true;
 
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.36, b.d + 0.08), stoneTrimMat);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.36, b.d + 0.08), bTrimStone);
         plinth.position.y = 0.18;
         plinth.receiveShadow = true;
 
-        const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.34, 0.24, b.d + 0.34), stoneTrimMat);
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.34, 0.24, b.d + 0.34), bTrimStone);
         cornice.position.y = b.h - 0.1;
 
-        const roofMat = new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.88 });
         bGroup.add(body, plinth, cornice);
 
         if (b.archStyle !== 'retro_diner') {
@@ -1590,41 +1650,116 @@ export class WorldEngine {
           const beltH = isStackedBalcony ? 0.1 : 0.16;
           const beltCourse = new THREE.Mesh(
             new THREE.BoxGeometry(b.w + 0.18, beltH, b.d + 0.18),
-            stoneTrimMat
+            bTrimStone
           );
           beltCourse.position.y = beltY;
           bGroup.add(beltCourse);
         }
 
-        // Archetype-Varied Upper Silhouettes & Roof Crowns (No identical flat box copy-paste!)
+        if (isMidtownUv) {
+          const topCyan = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.38, 0.07, b.d + 0.38), uvCyanRailMat);
+          topCyan.position.y = b.h + 0.02;
+          const midViolet = new THREE.Mesh(
+            new THREE.BoxGeometry(b.w + 0.22, 0.06, b.d + 0.22),
+            uvVioletRailMat
+          );
+          midViolet.position.y = Math.min(2.85, b.h * 0.42);
+          bGroup.add(topCyan, midViolet);
+          // Vertical obsidian corner fins with subtle UV edge lines
+          for (const sx of [-b.w / 2 - 0.02, b.w / 2 + 0.02]) {
+            for (const sz of [-b.d / 2 - 0.02, b.d / 2 + 0.02]) {
+              const rail = new THREE.Mesh(
+                new THREE.BoxGeometry(0.06, Math.min(b.h, 8.2), 0.06),
+                (sx > 0 ? sz > 0 : sz < 0) ? uvCyanRailMat : uvVioletRailMat
+              );
+              rail.position.set(sx, Math.min(b.h, 8.2) / 2, sz);
+              bGroup.add(rail);
+            }
+          }
+        } else {
+          // Outer blocks: dark obsidian architecture with subtle restrained UV trim strip
+          const subtleAccent = new THREE.Mesh(
+            new THREE.BoxGeometry(b.w + 0.2, 0.04, b.d + 0.2),
+            new THREE.MeshBasicMaterial({ color: b.accentColor || '#5cf2e8' })
+          );
+          subtleAccent.position.y = b.h - 0.02;
+          bGroup.add(subtleAccent);
+        }
+
+        // Archetype-Varied Upper Silhouettes & Roof Crowns
         if (b.archStyle === 'duplex_porch' || b.archStyle === 'apothecary_gable') {
-          // Pitched gabled roof prism + brick chimney
           const gableH = 1.45;
-          const slopeA = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
+          const slopeA = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), bRoofMat);
           slopeA.position.set(0, b.h + gableH * 0.46, -b.d * 0.24);
           slopeA.rotation.x = 0.46;
-          const slopeB = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), roofMat);
+          const slopeB = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.18, b.d * 0.58), bRoofMat);
           slopeB.position.set(0, b.h + gableH * 0.46, b.d * 0.24);
           slopeB.rotation.x = -0.46;
           const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.32, 0.2, 0.24), trimMat);
           ridgeBeam.position.set(0, b.h + gableH * 0.88, 0);
           const gableWall = new THREE.Mesh(new THREE.BoxGeometry(b.w - 0.1, gableH * 0.68, b.d * 0.52), wallMat);
           gableWall.position.set(0, b.h + gableH * 0.34, 0);
-          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.5, 0.58), stoneTrimMat);
+          const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.5, 0.58), bTrimStone);
           chimney.position.set(-b.w * 0.28, b.h + 1.05, -b.d * 0.18);
           bGroup.add(gableWall, slopeA, slopeB, ridgeBeam, chimney);
         } else if (b.archStyle === 'cinema_marquee' || b.archStyle === 'club_marquee') {
-          // Stepped Art-Deco crown parapet + side wing coping
-          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.46, b.d + 0.14), roofMat);
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.46, b.d + 0.14), bRoofMat);
           parapet.position.y = b.h + 0.23;
           const centerCrown = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.52, 1.25, b.d * 0.55), wallMat);
           centerCrown.position.y = b.h + 0.62;
-          const crownCap = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.55, 0.2, b.d * 0.58), stoneTrimMat);
+          const crownCap = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.55, 0.2, b.d * 0.58), bTrimStone);
           crownCap.position.y = b.h + 1.28;
           bGroup.add(parapet, centerCrown, crownCap);
+
+          if (b.id === 'b_cs_3') {
+            // Iconic Starlight Twin Cinema Ultra Violet Popcorn Tub Roof Monument (City_Finished_10 reference)
+            const platMat = new THREE.MeshStandardMaterial({ color: '#111626', roughness: 0.4, metalness: 0.3 });
+            const tubPedestal = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.18, 2.8), platMat);
+            tubPedestal.position.set(0, b.h + 1.46, 0.35);
+            const pedCyan = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.08, 2.92), uvCyanRailMat);
+            pedCyan.position.set(0, b.h + 1.42, 0.35);
+            const pedViolet = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.06, 2.3), uvVioletRailMat);
+            pedViolet.position.set(0, b.h + 1.57, 0.35);
+            const tubShell = new THREE.Mesh(
+              new THREE.CylinderGeometry(1.12, 0.84, 1.45, 16),
+              new THREE.MeshStandardMaterial({
+                map: this.textures.uvCheckeredAwning,
+                color: '#e2e8f0',
+                roughness: 0.38,
+                metalness: 0.22,
+              })
+            );
+            tubShell.position.set(0, b.h + 2.3, 0.35);
+            const tubRim = new THREE.Mesh(
+              new THREE.TorusGeometry(1.12, 0.075, 8, 18),
+              uvCyanRailMat
+            );
+            tubRim.rotation.x = Math.PI / 2;
+            tubRim.position.set(0, b.h + 3.02, 0.35);
+            bGroup.add(tubPedestal, pedCyan, pedViolet, tubShell, tubRim);
+            const kernelMat = new THREE.MeshStandardMaterial({
+              color: '#fef3c7',
+              emissive: '#d966ff',
+              emissiveIntensity: 0.22,
+              roughness: 0.65,
+            });
+            for (const [kx, ky, kz, kr] of [
+              [0, 3.22, 0.35, 0.44],
+              [-0.45, 3.12, 0.18, 0.34],
+              [0.46, 3.12, 0.22, 0.35],
+              [-0.22, 3.15, 0.65, 0.33],
+              [0.26, 3.16, 0.62, 0.34],
+              [-0.58, 3.05, 0.48, 0.28],
+              [0.56, 3.05, -0.05, 0.29],
+              [0.04, 3.38, 0.32, 0.32],
+            ]) {
+              const pop = new THREE.Mesh(new THREE.DodecahedronGeometry(kr, 0), kernelMat);
+              pop.position.set(kx, b.h + ky, kz);
+              bGroup.add(pop);
+            }
+          }
         } else if (b.archStyle === 'tenement_fire_escape' || b.archStyle === 'brownstone_stoop') {
-          // Raised parapet wall + rooftop stairwell bulkhead
-          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.16, 0.48, b.d + 0.16), roofMat);
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.16, 0.48, b.d + 0.16), bRoofMat);
           parapet.position.y = b.h + 0.24;
           const bulkhead = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 2.2), wallMat);
           bulkhead.position.set(-b.w * 0.2, b.h + 0.72, -b.d * 0.14);
@@ -1632,7 +1767,7 @@ export class WorldEngine {
           bulkheadCap.position.set(-b.w * 0.2, b.h + 1.44, -b.d * 0.14);
           bGroup.add(parapet, bulkhead, bulkheadCap);
         } else if (b.archStyle === 'industrial_sawtooth' || b.archStyle === 'garage_bay') {
-          const deck = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.26, b.d + 0.14), roofMat);
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.26, b.d + 0.14), bRoofMat);
           deck.position.y = b.h + 0.13;
           bGroup.add(deck);
         } else if (b.archStyle === 'bunker_concrete') {
@@ -1642,11 +1777,16 @@ export class WorldEngine {
           mechBox.position.set(b.w * 0.14, b.h + 0.72, -b.d * 0.1);
           bGroup.add(parapet, mechBox);
         } else if (WorldEngine.ROOFTOP_TERRACE_IDS.has(b.id)) {
-          const roofDeckCap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), roofMat);
+          const roofDeckCap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), bRoofMat);
           roofDeckCap.position.y = b.h + 0.08;
-          bGroup.add(roofDeckCap);
+          const roofUvEdge = new THREE.Mesh(
+            new THREE.BoxGeometry(b.w + 0.18, 0.06, b.d + 0.18),
+            bIdx % 2 === 0 ? uvCyanRailMat : uvVioletRailMat
+          );
+          roofUvEdge.position.y = b.h + 0.14;
+          bGroup.add(roofDeckCap, roofUvEdge);
         } else {
-          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.38, b.d + 0.14), roofMat);
+          const parapet = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.38, b.d + 0.14), bRoofMat);
           parapet.position.y = b.h + 0.19;
           bGroup.add(parapet);
           if (bIdx % 3 === 0) {
@@ -1662,7 +1802,7 @@ export class WorldEngine {
         bGroup,
         b,
         trimMat,
-        stoneTrimMat,
+        bTrimStone,
         ironMat,
         acMat
       );
@@ -1674,6 +1814,7 @@ export class WorldEngine {
         building: b,
         slumStyle: style,
         archStyle: b.archStyle,
+        isMidtownUv,
         variantIdx,
         wallMat,
         glassMat: visualParts.glassMat,
@@ -1682,7 +1823,7 @@ export class WorldEngine {
         repeatX,
         repeatY,
         baseColor: b.color,
-        upgradedColor: b.upgradedColor || '#dbe4ef',
+        upgradedColor: b.upgradedColor || '#262f42',
         lastLevel: -1,
       });
 
@@ -2114,15 +2255,15 @@ export class WorldEngine {
         propertyId: portal.propertyId,
       } as InteractMeta;
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.55, 0.85, 16),
-        new THREE.MeshBasicMaterial({
-          color: '#f59e0b',
-          side: THREE.DoubleSide,
-        })
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(0, 0.025, 0.85);
+      const localHaloZ = portal.propertyId === 'prop_childhood_home' ? 1.52 : 0.85;
+      const worldHaloX = portal.x + Math.sin(portal.facing) * localHaloZ;
+      const worldHaloZ = portal.z + Math.cos(portal.facing) * localHaloZ;
+      const ring = this.createProximityHalo('#f59e0b', 1.65, 'city', worldHaloX, worldHaloZ, {
+        y: portal.y,
+        radius: 3.5,
+        maxOpacity: 0.44,
+      });
+      ring.position.set(0, 0.025, localHaloZ);
       this.facilityPortalsMeshes.set(portal.propertyId, ring);
 
       const neonMat = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
@@ -2144,9 +2285,8 @@ export class WorldEngine {
         doorGlow.position.set(0, 2.04, 0.08);
         pGroup.add(arch, doorwayPanel);
       } else if (portal.propertyId === 'prop_childhood_home') {
-        // Raised brownstone stoop entrance at y = 0.36; place ring cleanly in front of stoop stairs
+        // Raised brownstone stoop entrance at y = 0.36; halo already placed in front of stoop stairs
         doorGlow.position.set(0, 2.48, 0.14);
-        ring.position.set(0, 0.025, 1.52);
       } else {
         // Building portals share the architectural recessed door cleanly; mount proud neon header & sill step
         doorGlow.position.set(0, 2.28, 0.14);
@@ -2241,13 +2381,14 @@ export class WorldEngine {
       this.cityInteractables.push(npc);
       this.distNpcGroups.set(spot.distributorId, npc);
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.45, 0.65, 16),
-        new THREE.MeshBasicMaterial({ color: '#f59e0b', side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
+      const ring = this.createProximityHalo('#f59e0b', 1.45, 'city', spot.x, spot.z, {
+        y: 0.09,
+        radius: 3.5,
+        maxOpacity: 0.4,
+        pulsePhase: sIdx * 0.7,
+      });
       ring.position.set(spot.x, 0.12, spot.z);
-      ring.visible = !danteHiddenInitially;
+      this.haloEnabledFlags.set(ring, !danteHiddenInitially);
       this.cityGroup.add(ring);
       this.distRings.set(spot.distributorId, ring);
     });
@@ -2415,11 +2556,11 @@ export class WorldEngine {
         reach: 2.8,
       } as InteractMeta;
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.72, 16),
-        new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
+      const ring = this.createProximityHalo('#38bdf8', 1.5, 'city', spot.x, spot.z, {
+        y: spot.y ?? 0.09,
+        radius: 3.5,
+        maxOpacity: 0.42,
+      });
       ring.position.y = spot.y !== undefined ? 0.05 : 0.11;
       this.businessDoorRings.set(spot.businessId, ring);
 
@@ -2471,11 +2612,11 @@ export class WorldEngine {
         reach: 2.9,
       } as InteractMeta;
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.44, 0.66, 16),
-        new THREE.MeshBasicMaterial({ color: '#f59e0b', side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
+      const ring = this.createProximityHalo('#f59e0b', 1.4, 'city', spot.x, spot.z, {
+        y: 0.09,
+        radius: 3.5,
+        maxOpacity: 0.38,
+      });
       ring.position.y = 0.11;
       this.buildingRenoRings.set(spot.buildingId, ring);
 
@@ -2497,20 +2638,21 @@ export class WorldEngine {
       plaqueGroup.rotation.y = spot.facing;
 
       if (spot.buildingId === 'b_home_1') {
-        // 208 Maple is your family house (not for sale): neat wooden mailbox & address post
+        // 208 Maple is your family rowhouse (not for sale): neat wooden mailbox & address post
         const homePost = new THREE.Mesh(
           new THREE.BoxGeometry(0.11, 1.28, 0.11),
           new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.78 })
         );
         homePost.position.set(plaqueOffsetX, 0.64, 0.16);
         const addrPlate = this.createSignMesh(
-          '208 MAPLE ST',
+          '208 MAPLE ROWHOUSE',
           'PRIVATE RESIDENCE',
-          0.84,
+          0.96,
           0.46,
-          '#292524',
+          '#231710',
           '#fef3c7',
-          '#fbbf24'
+          '#b45309',
+          'wood'
         );
         addrPlate.position.set(plaqueOffsetX, 1.24, 0.23);
         plaqueGroup.add(homePost, addrPlate);
@@ -2577,32 +2719,58 @@ export class WorldEngine {
         reach: 3.1,
       } as InteractMeta;
 
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.52, 0.76, 16),
-        new THREE.MeshBasicMaterial({ color: '#a855f7', side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
+      const ring = this.createProximityHalo('#38bdf8', 1.5, 'city', spot.x, spot.z, {
+        y: 0.09,
+        radius: 3.5,
+        maxOpacity: 0.4,
+      });
       ring.position.y = 0.12;
       this.civicLotRings.set(spot.upgradeId, ring);
 
       const signStand = new THREE.Group();
       signStand.rotation.y = spot.facing;
+      const lotDef = CIVIC_SLUM_LOTS.find((l) => l.upgradeId === spot.upgradeId);
+      const isClinicLot = spot.upgradeId === 'communityHospital';
+      const isWoodLot =
+        spot.upgradeId === 'greenwayPark' ||
+        spot.upgradeId === 'publicLibrary' ||
+        spot.upgradeId === 'publicSchool';
+      const postColor = isWoodLot ? '#452c1a' : isClinicLot ? '#cbd5e1' : '#334155';
       const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.08, 1.5, 8),
-        new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.5 })
+        new THREE.CylinderGeometry(0.055, 0.07, 1.38, 8),
+        new THREE.MeshStandardMaterial({ color: postColor, metalness: isWoodLot ? 0.1 : 0.5, roughness: 0.6 })
       );
-      post.position.y = 0.75;
-      const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.65, 0.1),
-        new THREE.MeshStandardMaterial({ color: '#1e1b4b', roughness: 0.45 })
+      post.position.y = 0.69;
+      const kioskTitle = lotDef
+        ? lotDef.name.toUpperCase()
+        : spot.upgradeId === 'streetlights'
+        ? 'STREETLIGHT GRID'
+        : spot.upgradeId === 'repavedRoads'
+        ? 'AVENUE REPAVING'
+        : 'TRANSIT SHELTERS';
+      const kioskSub = lotDef ? 'MUNICIPAL LOT · IN-PERSON' : 'CITY INFRASTRUCTURE';
+      const kioskStyle: SignStyle = isClinicLot
+        ? 'clinic'
+        : isWoodLot
+        ? 'wood'
+        : lotDef
+        ? 'metal'
+        : 'uv_neon';
+      const kioskBg = isClinicLot ? '#f8fafc' : isWoodLot ? '#231710' : lotDef ? '#1b2432' : '#090d16';
+      const kioskFg = isClinicLot ? '#0f172a' : isWoodLot ? '#fef3c7' : '#f1f5f9';
+      const kioskAccent = isClinicLot ? '#059669' : isWoodLot ? '#b45309' : lotDef ? '#64748b' : '#5cf2e8';
+      const kioskSign = this.createSignMesh(
+        kioskTitle,
+        kioskSub,
+        1.28,
+        0.52,
+        kioskBg,
+        kioskFg,
+        kioskAccent,
+        kioskStyle
       );
-      panel.position.set(0, 1.42, 0.04);
-      const glowBar = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05, 0.1, 0.05),
-        new THREE.MeshBasicMaterial({ color: '#a855f7' })
-      );
-      glowBar.position.set(0, 1.68, 0.09);
-      signStand.add(post, panel, glowBar);
+      kioskSign.position.set(0, 1.36, 0.04);
+      signStand.add(post, kioskSign);
 
       const hit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.1, 1.8), bizHitMat);
       hit.position.y = 1.05;
@@ -2629,16 +2797,16 @@ export class WorldEngine {
         reach: 2.35,
       } as InteractMeta;
 
-      const vRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.46, 0.68, 16),
-        new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide })
-      );
-      vRing.rotation.x = -Math.PI / 2;
-      vRing.position.set(
-        0,
-        v.isRooftop ? 0.04 : 0.11,
-        v.id === 'b_cn_3' ? 1.52 : v.isRooftop ? 0.72 : 0.85
-      );
+      const vLocalZ = v.id === 'b_cn_3' ? 1.52 : v.isRooftop ? 0.72 : 0.85;
+      const vWorldX = v.doorX + Math.sin(v.doorFacing) * vLocalZ;
+      const vWorldZ = v.doorZ + Math.cos(v.doorFacing) * vLocalZ;
+      const vRing = this.createProximityHalo('#34d399', 1.45, 'city', vWorldX, vWorldZ, {
+        y: portalY,
+        radius: 3.5,
+        maxOpacity: 0.42,
+        gateFn: () => vg.visible,
+      });
+      vRing.position.set(0, v.isRooftop ? 0.04 : 0.11, vLocalZ);
 
       const neon = new THREE.Mesh(
         new THREE.BoxGeometry(1.06, 0.1, 0.08),
@@ -2694,11 +2862,12 @@ export class WorldEngine {
       this.npcIdleMeshes.push({ obj: rangerRig.group, phase: 2.1 });
       this.parkPerkRig = rangerRig;
 
-      const pRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.5, 0.74, 16),
-        new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide })
-      );
-      pRing.rotation.x = -Math.PI / 2;
+      const pRing = this.createProximityHalo('#10b981', 1.5, 'city', parkVenue.doorX, parkVenue.doorZ - 0.35, {
+        y: 0.09,
+        radius: 3.5,
+        maxOpacity: 0.42,
+        gateFn: () => Boolean(this.parkPerkGroup?.visible),
+      });
       pRing.position.set(0, 0.03, -0.35);
       this.parkPerkRing = pRing;
 
@@ -2718,6 +2887,139 @@ export class WorldEngine {
     this.buildCityCitizens();
     this.cityGroup.add(this.cityCitizensGroup);
     this.cityGroup.add(this.cityCivicGroup);
+  }
+
+  private createProximityHalo(
+    colorHex: string,
+    size: number,
+    zone: WorldZone,
+    worldX: number,
+    worldZ: number,
+    opts: {
+      y?: number;
+      radius?: number;
+      maxOpacity?: number;
+      pulsePhase?: number;
+      gateFn?: () => boolean;
+    } = {}
+  ): THREE.Mesh {
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.textures.softGlowHalo,
+      color: colorHex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    const entry: ProximityHalo = {
+      mesh,
+      mat,
+      zone,
+      x: worldX,
+      z: worldZ,
+      y: opts.y,
+      radius: opts.radius ?? 3.5,
+      maxOpacity: opts.maxOpacity ?? 0.4,
+      baseScale: 1,
+      pulsePhase: opts.pulsePhase ?? 0,
+      gateFn: opts.gateFn,
+    };
+    if (zone === 'interior') {
+      this.interiorHalos.push(entry);
+    } else {
+      this.proximityHalos.push(entry);
+    }
+    return mesh;
+  }
+
+  private updateHaloAppearance(mesh: THREE.Mesh, colorHex: string, baseScale = 1, enabled = true) {
+    (mesh.material as THREE.MeshBasicMaterial).color.set(colorHex);
+    this.haloEnabledFlags.set(mesh, enabled);
+    for (const h of this.proximityHalos) {
+      if (h.mesh === mesh) {
+        h.baseScale = baseScale;
+        return;
+      }
+    }
+    for (const h of this.interiorHalos) {
+      if (h.mesh === mesh) {
+        h.baseScale = baseScale;
+        return;
+      }
+    }
+  }
+
+  private updateProximityHalos(elapsed: number) {
+    const px = this.playerX;
+    const pz = this.playerZ;
+    const py = this.playerY;
+
+    const tickHalo = (h: ProximityHalo) => {
+      if (h.zone !== this.activeZone || this.isCinematicCamera) {
+        h.mesh.visible = false;
+        h.mat.opacity = 0;
+        return;
+      }
+      const flag = this.haloEnabledFlags.get(h.mesh);
+      if (flag === false || (h.gateFn && !h.gateFn())) {
+        h.mesh.visible = false;
+        h.mat.opacity = 0;
+        return;
+      }
+      if (h.y !== undefined && Math.abs(py - h.y) > 1.85) {
+        h.mesh.visible = false;
+        h.mat.opacity = 0;
+        return;
+      }
+      const dist = Math.hypot(px - h.x, pz - h.z);
+      if (dist >= h.radius) {
+        h.mesh.visible = false;
+        h.mat.opacity = 0;
+        return;
+      }
+      const inner = Math.min(0.85, h.radius * 0.25);
+      const t = 1 - Math.max(0, Math.min(1, (dist - inner) / Math.max(0.4, h.radius - inner)));
+      const smooth = t * t * (3 - 2 * t);
+      const pulse = 0.94 + Math.sin(elapsed * 2.2 + h.pulsePhase) * 0.06;
+      h.mesh.scale.setScalar(h.baseScale * pulse);
+      h.mat.opacity = h.maxOpacity * smooth;
+      h.mesh.visible = h.mat.opacity > 0.01;
+    };
+
+    for (let i = 0; i < this.proximityHalos.length; i++) {
+      tickHalo(this.proximityHalos[i]);
+    }
+    for (let i = 0; i < this.interiorHalos.length; i++) {
+      tickHalo(this.interiorHalos[i]);
+    }
+
+    if (this.activeZone === 'venue' && !this.isCinematicCamera) {
+      for (let i = 0; i < this.venueHalos.length; i++) {
+        const vh = this.venueHalos[i];
+        const dist = Math.hypot(px - vh.x, pz - vh.z);
+        if (dist >= vh.radius) {
+          vh.mesh.visible = false;
+          vh.mat.opacity = 0;
+        } else {
+          const t = 1 - Math.max(0, Math.min(1, (dist - 0.7) / Math.max(0.4, vh.radius - 0.7)));
+          const smooth = t * t * (3 - 2 * t);
+          const pulse = 0.94 + Math.sin(elapsed * 2.2 + i) * 0.06;
+          vh.mesh.scale.setScalar(pulse);
+          vh.mat.opacity = vh.maxOpacity * smooth;
+          vh.mesh.visible = vh.mat.opacity > 0.01;
+        }
+      }
+    } else {
+      for (let i = 0; i < this.venueHalos.length; i++) {
+        this.venueHalos[i].mesh.visible = false;
+      }
+    }
   }
 
   private getScaledBuildingTexture(
@@ -2740,13 +3042,22 @@ export class WorldEngine {
     archStyle: CityBuilding['archStyle'],
     slumStyle: 'brick' | 'tin' | 'concrete',
     level: number,
-    variantIdx = 0
+    variantIdx = 0,
+    isMidtownUv = false
   ): {
     mapKey: string;
     map: THREE.CanvasTexture;
     normalKey: string | null;
     normalMap: THREE.CanvasTexture | null;
   } {
+    if (isMidtownUv) {
+      return {
+        mapKey: 'uvObsidianPanel',
+        map: this.textures.uvObsidianPanel,
+        normalKey: null,
+        normalMap: null,
+      };
+    }
     if (level <= 0) {
       const brickVars = this.textures.slumGraffitiBrickVariants;
       const tinVars = this.textures.slumGraffitiTinVariants;
@@ -3059,9 +3370,10 @@ export class WorldEngine {
       sub.sublabel,
       sub.w + 0.55,
       0.72,
-      '#0f172a',
-      '#f8fafc',
-      sub.accentColor
+      '#151c27',
+      '#f1f5f9',
+      sub.accentColor,
+      'metal'
     );
     headerSign.position.set(sub.x, 2.65, headZ);
     headerSign.rotation.y = sub.descendDir === 'south' ? Math.PI : 0;
@@ -3708,6 +4020,23 @@ export class WorldEngine {
           }
         }
 
+        if (!this.isCinematicCamera && this.activeZone === 'city' && this.playerY < 0.7) {
+          const pDist = Math.hypot(nx - this.playerX, nz - this.playerZ);
+          if (pDist < 0.85) {
+            const pAngle =
+              pDist > 0.001
+                ? Math.atan2(nx - this.playerX, nz - this.playerZ)
+                : rt.yaw + Math.PI * 0.5;
+            const push = Math.min(moveStep * 1.35 + 0.06, 0.9 - pDist);
+            const candX = nx + Math.sin(pAngle) * push;
+            const candZ = nz + Math.cos(pAngle) * push;
+            if (isPointClearOfColliders(candX, candZ, 0.36, citizenColliders, CITY_BOUNDS)) {
+              nx = candX;
+              nz = candZ;
+            }
+          }
+        }
+
         const resolved = resolveCircleCollisions(
           nx,
           nz,
@@ -3783,18 +4112,29 @@ export class WorldEngine {
     subtext: string,
     width: number,
     height: number,
-    bgHex = '#0f172a',
-    fgHex = '#f8fafc',
-    accentHex = '#38bdf8'
+    bgHex = '#1b2432',
+    fgHex = '#f1f5f9',
+    accentHex = '#64748b',
+    style: SignStyle = 'metal'
   ): THREE.Group {
     const sg = new THREE.Group();
+    const frameColor =
+      style === 'wood'
+        ? '#3b2416'
+        : style === 'brass'
+        ? '#78350f'
+        : style === 'clinic'
+        ? '#cbd5e1'
+        : style === 'uv_neon'
+        ? '#090d16'
+        : '#1e293b';
     const frameMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      metalness: 0.45,
-      roughness: 0.5,
+      color: frameColor,
+      metalness: style === 'brass' ? 0.65 : style === 'wood' ? 0.08 : 0.45,
+      roughness: style === 'wood' ? 0.78 : 0.45,
     });
     const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.1), frameMat);
-    const tex = this.textures.createSignBoardTexture(title, subtext, bgHex, fgHex, accentHex);
+    const tex = this.textures.createSignBoardTexture(title, subtext, bgHex, fgHex, accentHex, style);
     const faceMat = new THREE.MeshBasicMaterial({ map: tex });
     const face = new THREE.Mesh(
       new THREE.PlaneGeometry(Math.max(0.4, width - 0.1), Math.max(0.25, height - 0.08)),
@@ -3918,9 +4258,10 @@ export class WorldEngine {
       b.signSubtext || '',
       signW,
       signH,
-      b.signBg || '#0f172a',
-      b.signFg || '#f8fafc',
-      b.accentColor || '#38bdf8'
+      b.signBg || '#1b2432',
+      b.signFg || '#f1f5f9',
+      b.accentColor || '#64748b',
+      b.signStyle || (b.isMidtownUv ? 'uv_neon' : 'metal')
     );
     const signY = isStackedSign
       ? 2.66
@@ -4035,9 +4376,16 @@ export class WorldEngine {
         );
         neonWindowBar.position.set(0.55, 1.92, faceHalfDepth + 0.09);
         addRecessedDoor(-Math.min(faceSpan * 0.28, 1.45), 1.02, 2.1);
+        const awningMat = b.isMidtownUv
+          ? new THREE.MeshStandardMaterial({
+              map: this.textures.uvCheckeredAwning,
+              color: '#ffffff',
+              roughness: 0.45,
+            })
+          : accentMat;
         const awning = new THREE.Mesh(
           new THREE.BoxGeometry(Math.min(faceSpan * 0.74, 4.0), 0.14, 0.86),
-          accentMat
+          awningMat
         );
         awning.position.set(0, 2.42, faceHalfDepth + 0.42);
         awning.rotation.x = 0.22;
@@ -4215,9 +4563,17 @@ export class WorldEngine {
         break;
       }
       case 'cinema_marquee': {
-        const marquee = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.68, 1.5), trimMat);
+        const marqueeMat = b.isMidtownUv
+          ? new THREE.MeshStandardMaterial({
+              map: this.textures.uvCheckeredAwning,
+              color: '#ffffff',
+              roughness: 0.42,
+            })
+          : trimMat;
+        const marquee = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.68, 1.5), marqueeMat);
         marquee.position.set(0, 2.75, faceHalfDepth + 0.72);
-        const brassRim = new THREE.Mesh(new THREE.BoxGeometry(6.72, 0.1, 1.56), brassMat);
+        const rimMat = b.isMidtownUv ? new THREE.MeshBasicMaterial({ color: '#5cf2e8' }) : brassMat;
+        const brassRim = new THREE.Mesh(new THREE.BoxGeometry(6.72, 0.1, 1.56), rimMat);
         brassRim.position.set(0, 3.1, faceHalfDepth + 0.72);
         const boxOffice = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.85, 0.78), glassMat);
         boxOffice.position.set(-2.1, 0.98, faceHalfDepth + 0.38);
@@ -4233,7 +4589,14 @@ export class WorldEngine {
       case 'apothecary_gable': {
         addRecessedDoor(-1.1, 1.0, 2.1);
         addRecessedWindow(frontGroup, 0.85, 1.36, faceHalfDepth + 0.02, 1.25, 1.25, 0, true);
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 0.78), accentMat);
+        const awningMat = b.isMidtownUv
+          ? new THREE.MeshStandardMaterial({
+              map: this.textures.uvCheckeredAwning,
+              color: '#ffffff',
+              roughness: 0.45,
+            })
+          : accentMat;
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 0.78), awningMat);
         awning.position.set(0, 2.38, faceHalfDepth + 0.36);
         awning.rotation.x = 0.2;
         frontGroup.add(awning);
@@ -4532,14 +4895,27 @@ export class WorldEngine {
 
     // Readable lot designation sign on condemned site (anchored on grounded steel posts)
     const lotSignW = Math.min(w * 0.62, 4.4);
+    const lotStyle: SignStyle =
+      lotId === 'communityHospital'
+        ? 'clinic'
+        : lotId === 'greenwayPark' || lotId === 'publicLibrary' || lotId === 'publicSchool'
+        ? 'wood'
+        : 'metal';
+    const lotBg =
+      lotStyle === 'clinic' ? '#f8fafc' : lotStyle === 'wood' ? '#26180f' : '#1b2432';
+    const lotFg =
+      lotStyle === 'clinic' ? '#0f172a' : lotStyle === 'wood' ? '#fef3c7' : '#e2e8f0';
+    const lotAcc =
+      lotStyle === 'clinic' ? '#059669' : lotStyle === 'wood' ? '#b45309' : '#64748b';
     const lotSign = this.createSignMesh(
-      slumName,
-      `CIVIC LOT: ${name}`,
+      slumName.toUpperCase(),
+      `CIVIC LOT: ${name.toUpperCase()}`,
       lotSignW,
       0.86,
-      '#1e1b2e',
-      '#fde68a',
-      '#a855f7'
+      lotBg,
+      lotFg,
+      lotAcc,
+      lotStyle
     );
     const signGroup = new THREE.Group();
     if (Math.abs(Math.abs(facing) - Math.PI / 2) < 0.2) {
@@ -5143,29 +5519,41 @@ export class WorldEngine {
     const baseTopY = b.h + (b.archStyle === 'industrial_sawtooth' ? 0.5 : 0.35);
 
     const facadeMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(bv.upgradedColor).lerp(new THREE.Color('#f8fafc'), level >= 3 ? 0.25 : 0.1),
-      roughness: level >= 3 ? 0.38 : 0.58,
-      metalness: level >= 3 ? 0.22 : 0.08,
+      map: bv.isMidtownUv ? this.textures.uvObsidianPanel : undefined,
+      color: bv.isMidtownUv
+        ? new THREE.Color('#232b3e')
+        : new THREE.Color(bv.upgradedColor).lerp(new THREE.Color('#f8fafc'), level >= 3 ? 0.25 : 0.1),
+      roughness: bv.isMidtownUv ? 0.42 : level >= 3 ? 0.38 : 0.58,
+      metalness: bv.isMidtownUv ? 0.32 : level >= 3 ? 0.22 : 0.08,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
+      color: '#0b0e18',
       metalness: 0.55,
       roughness: 0.38,
     });
-    const glassGlowMat = new THREE.MeshStandardMaterial({
-      color: '#7dd3fc',
-      emissive: new THREE.Color(level >= 3 ? '#fef08a' : '#38bdf8'),
-      emissiveIntensity: level >= 3 ? 0.55 : 0.28,
-      roughness: 0.18,
-      metalness: 0.55,
-    });
+    const glassGlowMat = bv.isMidtownUv
+      ? new THREE.MeshStandardMaterial({
+          map: this.textures.uvWindowGlow,
+          emissiveMap: this.textures.uvWindowGlow,
+          emissive: new THREE.Color('#ffffff'),
+          emissiveIntensity: level >= 3 ? 0.72 : 0.5,
+          roughness: 0.16,
+          metalness: 0.35,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: '#7dd3fc',
+          emissive: new THREE.Color(level >= 3 ? '#fef08a' : '#38bdf8'),
+          emissiveIntensity: level >= 3 ? 0.55 : 0.28,
+          roughness: 0.18,
+          metalness: 0.55,
+        });
     const beaconMat = new THREE.MeshBasicMaterial({
-      color: b.accentColor || '#38bdf8',
+      color: bv.isMidtownUv ? '#5cf2e8' : b.accentColor || '#5cf2e8',
     });
 
     // Lv.1+: architectural parapet accent trim
     const parapetAccent = new THREE.Mesh(
-      new THREE.BoxGeometry(topW + 0.26, 0.14, b.d + 0.26),
+      new THREE.BoxGeometry(topW + 0.26, bv.isMidtownUv ? 0.12 : 0.08, b.d + 0.26),
       beaconMat
     );
     parapetAccent.position.set(offsetX, b.h + 0.02, 0);
@@ -5339,7 +5727,8 @@ export class WorldEngine {
       0.34,
       '#18181b',
       '#d4d4d8',
-      '#a16207'
+      '#a16207',
+      'metal'
     );
     stencilPlate.position.set(-1.12, 2.22, -1.14);
 
@@ -5520,11 +5909,12 @@ export class WorldEngine {
       reach: 2.9,
     } as InteractMeta;
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.58, 18),
-      new THREE.MeshBasicMaterial({ color: '#c2410c', side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
+    const ring = this.createProximityHalo('#c2410c', 1.35, 'city', spot.interactX, spot.interactZ, {
+      y: 0.09,
+      radius: 3.4,
+      maxOpacity: 0.38,
+      pulsePhase: 0.3,
+    });
     ring.position.y = 0.12;
     this.armsDealerRing = ring;
 
@@ -5571,37 +5961,51 @@ export class WorldEngine {
     this.npcRigs.push(docRig);
     this.npcIdleMeshes.push({ obj: docRig.group, phase: 0.4 });
 
-    const docRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.68, 18),
-      new THREE.MeshBasicMaterial({ color: '#10b981', side: THREE.DoubleSide })
+    const docRing = this.createProximityHalo(
+      '#10b981',
+      1.45,
+      'city',
+      docSpot.x + Math.sin(docSpot.facing) * 0.65,
+      docSpot.z + Math.cos(docSpot.facing) * 0.65,
+      { y: docSpot.y, radius: 3.5, maxOpacity: 0.42, pulsePhase: 0.8 }
     );
-    docRing.rotation.x = -Math.PI / 2;
     docRing.position.set(0, 0.04, 0.65);
     this.doctorHashRing = docRing;
 
     const crateMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.55 });
     const crossMat = new THREE.MeshBasicMaterial({ color: '#10b981' });
-    const medCrate = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.46), crateMat);
-    medCrate.position.set(-0.75, 0.24, 0.08);
-    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.04), crossMat);
-    crossH.position.set(-0.75, 0.26, 0.32);
-    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.04), crossMat);
-    crossV.position.set(-0.75, 0.26, 0.32);
+    const medCrate = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.46, 0.44), crateMat);
+    medCrate.position.set(-0.68, 0.23, 0.08);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.075, 0.04), crossMat);
+    crossH.position.set(-0.68, 0.24, 0.31);
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.22, 0.04), crossMat);
+    crossV.position.set(-0.68, 0.24, 0.31);
+
+    // Grounded steel clinic sign stand placed completely clear of Doctor Hash & med crate
+    const standMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.4 });
+    const standBase = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.34), standMat);
+    standBase.position.set(-1.34, 0.03, 0.14);
+    for (const px of [-1.52, -1.16]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.05, 8), standMat);
+      post.position.set(px, 0.525, 0.14);
+      docGroup.add(post);
+    }
 
     const docSign = this.createSignMesh(
       'DOCTOR HASH',
       'MERCY CLINIC · MED CONTRACTS',
-      1.68,
-      0.56,
-      '#052e16',
-      '#ecfdf5',
-      '#10b981'
+      1.36,
+      0.52,
+      '#f8fafc',
+      '#0f172a',
+      '#059669',
+      'clinic'
     );
-    docSign.position.set(-0.75, 0.88, 0.08);
+    docSign.position.set(-1.34, 1.08, 0.14);
 
     const docHit = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.0, 8), hitMat);
     docHit.position.set(0, 1.0, 0.2);
-    docGroup.add(docRig.group, docRing, medCrate, crossH, crossV, docSign, docHit);
+    docGroup.add(docRig.group, docRing, medCrate, crossH, crossV, standBase, docSign, docHit);
     this.cityGroup.add(docGroup);
     this.cityInteractables.push(docGroup);
 
@@ -5640,11 +6044,14 @@ export class WorldEngine {
     this.npcRigs.push(tashaRig);
     this.npcIdleMeshes.push({ obj: tashaRig.group, phase: 2.3 });
 
-    const tRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.68, 18),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
+    const tRing = this.createProximityHalo(
+      '#38bdf8',
+      1.45,
+      'city',
+      tSpot.x + Math.sin(tSpot.facing) * 0.68,
+      tSpot.z + Math.cos(tSpot.facing) * 0.68,
+      { y: tSpot.y, radius: 3.5, maxOpacity: 0.42, pulsePhase: 1.6 }
     );
-    tRing.rotation.x = -Math.PI / 2;
     tRing.position.set(0, 0.04, 0.68);
     this.tashaMiningRing = tRing;
 
@@ -5672,9 +6079,10 @@ export class WorldEngine {
       'FOUNDRY HASH RIGS',
       1.68,
       0.56,
-      '#082f49',
+      '#090d16',
       '#e0f2fe',
-      '#38bdf8'
+      '#5cf2e8',
+      'uv_neon'
     );
     tashaSign.position.set(0.76, 1.56, 0.08);
 
@@ -5696,82 +6104,98 @@ export class WorldEngine {
     g.position.set(cx, spec.deckY, cz);
 
     const wallMat = new THREE.MeshStandardMaterial({
-      color: spec.wallTone,
-      roughness: spec.style === 'nodehouse' ? 0.55 : 0.72,
-      metalness: spec.style === 'nodehouse' ? 0.32 : 0.08,
+      map: this.textures.uvObsidianPanel,
+      color: '#252e42',
+      roughness: 0.44,
+      metalness: 0.3,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: spec.roofTone,
-      roughness: 0.48,
-      metalness: 0.35,
+      color: '#0a0d16',
+      roughness: 0.38,
+      metalness: 0.45,
     });
     const steelMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      metalness: 0.7,
-      roughness: 0.34,
+      color: '#111624',
+      metalness: 0.72,
+      roughness: 0.32,
     });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: spec.style === 'conservatory' || spec.style === 'apothecary' ? '#a7f3d0' : '#bae6fd',
-      emissive: new THREE.Color(spec.accentColor),
-      emissiveIntensity: level > 0 ? 0.28 : 0.12,
-      roughness: 0.2,
-      metalness: 0.35,
+      map: this.textures.uvWindowGlow,
+      emissiveMap: this.textures.uvWindowGlow,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveIntensity: level > 0 ? 0.72 : 0.48,
+      roughness: 0.16,
+      metalness: 0.3,
     });
-    const accentMat = new THREE.MeshBasicMaterial({ color: spec.accentColor });
+    const cyanRailMat = new THREE.MeshBasicMaterial({ color: '#5cf2e8' });
+    const violetRailMat = new THREE.MeshBasicMaterial({ color: '#d966ff' });
+    const primaryRail = spec.accentColor.toLowerCase() === '#d966ff' ? violetRailMat : cyanRailMat;
+    const secondaryRail = primaryRail === violetRailMat ? cyanRailMat : violetRailMat;
+    const awningMat = new THREE.MeshStandardMaterial({
+      map: this.textures.uvCheckeredAwning,
+      color: '#ffffff',
+      roughness: 0.42,
+    });
 
-    // Grounded foundation plinth & main cabin enclosure matching exact ROOFTOP_STRUCTURES bounds
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.14, d + 0.12), steelMat);
+    // Ultra Violet Obsidian plinth, cabin body & dual cyan/violet parapet rails
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.14, d + 0.14), steelMat);
     plinth.position.y = 0.07;
+    const plinthRail = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.05, d + 0.18), secondaryRail);
+    plinthRail.position.y = 0.13;
     const body = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.14, d), wallMat);
     body.position.y = 0.14 + (h - 0.14) / 2;
     body.castShadow = true;
     body.receiveShadow = true;
-    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.18, d + 0.2), trimMat);
-    roofCap.position.y = h + 0.06;
-    const neonBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24), accentMat);
-    neonBand.position.y = h + 0.16;
-    g.add(plinth, body, roofCap, neonBand);
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.2, d + 0.24), trimMat);
+    roofCap.position.y = h + 0.07;
+    const neonBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.28, 0.08, d + 0.28), primaryRail);
+    neonBand.position.y = h + 0.19;
+    g.add(plinth, plinthRail, body, roofCap, neonBand);
 
-    // Style-specific upper silhouette & framed windows
+    // Ultra Violet architectural silhouettes, glowing corner fins & crisp backlit panes
+    for (const cxOff of [-w / 2 - 0.02, w / 2 + 0.02]) {
+      for (const czOff of [-d / 2 - 0.02, d / 2 + 0.02]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.06), secondaryRail);
+        fin.position.set(cxOff, h / 2, czOff);
+        g.add(fin);
+      }
+    }
+
     if (spec.style === 'conservatory' || spec.style === 'apothecary') {
-      const glassRoof = new THREE.Mesh(
-        new THREE.BoxGeometry(w * 0.78, 0.26, d * 0.78),
-        glassMat
-      );
-      glassRoof.position.y = h + 0.26;
-      const winBandFront = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, d * 0.56), glassMat);
+      const glassRoof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 0.26, d * 0.78), glassMat);
+      glassRoof.position.y = h + 0.28;
+      const winBandFront = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.08, d * 0.56), glassMat);
       winBandFront.position.set(spec.doorFacing > 0 ? -w / 2 - 0.01 : w / 2 + 0.01, 1.38, 0);
-      const winSideN = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 1.05, 0.06), glassMat);
+      const winSideN = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 1.08, 0.06), glassMat);
       winSideN.position.set(0, 1.38, -d / 2 - 0.01);
       g.add(glassRoof, winBandFront, winSideN);
     } else if (spec.style === 'studio') {
       const monitorTop = new THREE.Mesh(new THREE.BoxGeometry(w * 0.64, 0.42, d * 0.64), steelMat);
-      monitorTop.position.y = h + 0.32;
-      const stripeW = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.08, d * 0.68), accentMat);
-      stripeW.position.y = h + 0.52;
-      const winSideS = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.85, 0.06), glassMat);
+      monitorTop.position.y = h + 0.34;
+      const stripeW = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.08, d * 0.68), secondaryRail);
+      stripeW.position.y = h + 0.54;
+      const winSideS = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.9, 0.06), glassMat);
       winSideS.position.set(0, 1.48, d / 2 + 0.01);
       g.add(monitorTop, stripeW, winSideS);
     } else if (spec.style === 'skyexchange') {
       const pentClerestory = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 0.36, d * 0.7), glassMat);
-      pentClerestory.position.y = h + 0.3;
+      pentClerestory.position.y = h + 0.32;
       const crownCap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.1, d * 0.76), trimMat);
-      crownCap.position.y = h + 0.52;
+      crownCap.position.y = h + 0.54;
       const southWin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 1.1, 0.06), glassMat);
       southWin.position.set(0, 1.38, d / 2 + 0.01);
       g.add(pentClerestory, crownCap, southWin);
     } else {
-      // Oak Hash Node House: server louvers + roof intake vent
       const intakeBox = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.38, 1.1), steelMat);
-      intakeBox.position.set(0.65, h + 0.32, 0.55);
-      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), accentMat);
-      ventGlow.position.set(0.65, h + 0.52, 0.55);
-      const sideSlot = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 0.48, 0.06), glassMat);
+      intakeBox.position.set(0.65, h + 0.34, 0.55);
+      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), primaryRail);
+      ventGlow.position.set(0.65, h + 0.54, 0.55);
+      const sideSlot = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 0.52, 0.06), glassMat);
       sideSlot.position.set(0, 1.55, d / 2 + 0.01);
       g.add(intakeBox, ventGlow, sideSlot);
     }
 
-    // Flush glowing doorway assembly oriented exactly at spec.doorX / spec.doorZ / spec.doorFacing
+    // Flush glowing UV doorway assembly + checkered canopy & sign matching exact spec.signStyle
     const doorGroup = new THREE.Group();
     doorGroup.position.set(spec.doorX - cx, 0, spec.doorZ - cz);
     doorGroup.rotation.y = spec.doorFacing;
@@ -5779,19 +6203,22 @@ export class WorldEngine {
     doorFrame.position.set(0, 1.08, 0.02);
     const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.98, 0.06), glassMat);
     doorGlass.position.set(0, 1.04, 0.05);
-    const doorCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 0.48), trimMat);
-    doorCanopy.position.set(0, 2.24, 0.24);
+    const doorCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.12, 0.54), awningMat);
+    doorCanopy.position.set(0, 2.24, 0.26);
+    const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.05, 0.58), secondaryRail);
+    canopyTrim.position.set(0, 2.31, 0.26);
     const roofSign = this.createSignMesh(
       spec.title,
       level > 0 ? `${spec.subtitle} · LV.${level}` : `${spec.subtitle} · OPEN`,
       2.35,
       0.56,
-      '#0f172a',
-      '#f8fafc',
-      spec.accentColor
+      spec.signStyle === 'clinic' ? '#f8fafc' : '#090d16',
+      spec.signStyle === 'clinic' ? '#0f172a' : '#f8fafc',
+      spec.accentColor,
+      spec.signStyle || 'uv_neon'
     );
-    roofSign.position.set(0, h + 0.52, 0.14);
-    doorGroup.add(doorFrame, doorGlass, doorCanopy, roofSign);
+    roofSign.position.set(0, h + 0.54, 0.14);
+    doorGroup.add(doorFrame, doorGlass, doorCanopy, canopyTrim, roofSign);
     g.add(doorGroup);
 
     this.cityCivicGroup.add(g);
@@ -5809,64 +6236,94 @@ export class WorldEngine {
     const g = new THREE.Group();
     g.position.set(0, ry, 0);
 
-    const woodMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, roughness: 0.78 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.7, roughness: 0.35 });
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      map: this.textures.uvObsidianPanel,
+      color: '#1b2234',
+      roughness: 0.42,
+      metalness: 0.34,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#0f1420', metalness: 0.72, roughness: 0.3 });
     const leafMat = new THREE.MeshStandardMaterial({ map: this.textures.leafPixel, roughness: 0.72 });
-    const glowMat = new THREE.MeshBasicMaterial({ color: accentColor });
+    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: '#5cf2e8' });
+    const violetGlowMat = new THREE.MeshBasicMaterial({ color: '#d966ff' });
+    const checkerMat = new THREE.MeshStandardMaterial({
+      map: this.textures.uvCheckeredAwning,
+      color: '#ffffff',
+      roughness: 0.45,
+    });
 
     if (businessId === 'biz_roof_hydro') {
       const zBeds = level >= 2 ? [8.7, 11.4] : [8.7];
       for (const bz of zBeds) {
-        const planter = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 1.08), woodMat);
+        const planter = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.56, 1.1), obsidianMat);
         planter.position.set(-29.45, 0.28, bz);
+        const trimRail = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 1.14), cyanGlowMat);
+        trimRail.position.set(-29.45, 0.55, bz);
         const soil = new THREE.Mesh(
           new THREE.BoxGeometry(0.7, 0.1, 0.94),
-          new THREE.MeshStandardMaterial({ color: '#3f2e21', roughness: 0.95 })
+          new THREE.MeshStandardMaterial({ color: '#2e221b', roughness: 0.95 })
         );
-        soil.position.set(-29.45, 0.54, bz);
-        const foliage = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.34, 0.8), leafMat);
-        foliage.position.set(-29.45, 0.76, bz);
-        g.add(planter, soil, foliage);
+        soil.position.set(-29.45, 0.56, bz);
+        const foliage = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.36, 0.8), leafMat);
+        foliage.position.set(-29.45, 0.78, bz);
+        g.add(planter, trimRail, soil, foliage);
       }
       if (level >= 3) {
-        const pergola = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 3.4), steelMat);
-        pergola.position.set(-29.45, 2.22, 10.05);
-        g.add(pergola);
+        const pergola = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.1, 3.45), steelMat);
+        pergola.position.set(-29.45, 2.24, 10.05);
+        const uvBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.05, 3.2), violetGlowMat);
+        uvBar.position.set(-29.45, 2.17, 10.05);
+        g.add(pergola, uvBar);
       }
     } else if (businessId === 'biz_roof_lounge') {
-      const deckMat = new THREE.MeshStandardMaterial({ color: '#312e81', roughness: 0.55 });
-      const booth = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.92, 0.72), steelMat);
-      booth.position.set(-3.1, 0.46, 8.55);
-      const neonBar = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.09, 0.08), glowMat);
-      neonBar.position.set(-3.1, 0.96, 8.91);
-      const rug = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.03, 2.2), deckMat);
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.94, 0.74), obsidianMat);
+      booth.position.set(-3.1, 0.47, 8.55);
+      const cyanStrip = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.08, 0.06), cyanGlowMat);
+      cyanStrip.position.set(-3.1, 0.96, 8.93);
+      const violetStrip = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.06), violetGlowMat);
+      violetStrip.position.set(-3.1, 0.14, 8.93);
+      for (const tx of [-3.4, -2.8]) {
+        const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 12), steelMat);
+        deck.position.set(tx, 0.96, 8.55);
+        g.add(deck);
+      }
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.03, 2.24), checkerMat);
       rug.position.set(-3.1, 0.015, 10.7);
-      g.add(booth, neonBar, rug);
+      g.add(booth, cyanStrip, violetStrip, rug);
       const tables = level >= 2 ? [[-2.9, 11.4], [-2.9, 9.9]] : [[-2.9, 11.4]];
       for (const [tx, tz] of tables) {
-        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.06, 10), woodMat);
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 12), obsidianMat);
         tbl.position.set(tx, 0.72, tz);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.03, 12), violetGlowMat);
+        rim.position.set(tx, 0.72, tz);
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.7, 8), steelMat);
         leg.position.set(tx, 0.35, tz);
-        g.add(tbl, leg);
+        g.add(tbl, rim, leg);
       }
     } else if (businessId === 'biz_roof_apothecary') {
       const glassMat = new THREE.MeshStandardMaterial({
-        color: '#99f6e4',
+        map: this.textures.uvWindowGlow,
+        emissiveMap: this.textures.uvWindowGlow,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveIntensity: 0.45,
         transparent: true,
-        opacity: 0.36,
-        roughness: 0.2,
+        opacity: 0.65,
+        roughness: 0.18,
       });
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.92, 0.64), woodMat);
-      counter.position.set(34.55, 0.46, 8.45);
-      g.add(counter);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.94, 0.66), obsidianMat);
+      counter.position.set(34.55, 0.47, 8.45);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.06, 0.68), cyanGlowMat);
+      trim.position.set(34.55, 0.95, 8.45);
+      g.add(counter, trim);
       const rackZs = level >= 2 ? [10.1, 11.6] : [10.1];
       for (const rzOff of rackZs) {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.55, 1.02), steelMat);
         frame.position.set(35.85, 0.78, rzOff);
         const herbs = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.86), leafMat);
         herbs.position.set(35.85, 1.05, rzOff);
-        g.add(frame, herbs);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 1.06), cyanGlowMat);
+        bar.position.set(35.85, 1.56, rzOff);
+        g.add(frame, herbs, bar);
       }
       if (level >= 3) {
         const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 3.6), glassMat);
@@ -5874,24 +6331,33 @@ export class WorldEngine {
         g.add(canopy);
       }
     } else if (businessId === 'biz_roof_skyexchange') {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.94, 0.62), woodMat);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.94, 0.64), obsidianMat);
       bar.position.set(3.85, 0.47, -20.04);
-      const ticker = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.36, 0.1), glowMat);
+      const ticker = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.36, 0.1), violetGlowMat);
       ticker.position.set(3.85, 1.42, -19.72);
-      g.add(bar, ticker);
+      // Giant Ultra Violet To-Go Espresso Cup Sculpture above the espresso counter (City_Finished_10 motif)
+      const cupBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 0.72, 12), obsidianMat);
+      cupBody.position.set(3.85, 2.02, -20.04);
+      const cupSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.28, 12), violetGlowMat);
+      cupSleeve.position.set(3.85, 2.02, -20.04);
+      const cupLid = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.35, 0.12, 12), cyanGlowMat);
+      cupLid.position.set(3.85, 2.42, -20.04);
+      g.add(bar, ticker, cupBody, cupSleeve, cupLid);
+
       const cafeSets = level >= 2 ? [[3.15, -22.85], [3.15, -20.85]] : [[3.15, -22.85]];
       for (const [tx, tz] of cafeSets) {
-        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 10), woodMat);
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 10), obsidianMat);
         tbl.position.set(tx, 0.74, tz);
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 2.1, 8), steelMat);
         pole.position.set(tx, 1.05, tz);
         const umbrella = new THREE.Mesh(
           new THREE.ConeGeometry(0.95, 0.4, 8),
-          new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.65 })
+          checkerMat
         );
         umbrella.position.set(tx, 2.15, tz);
         g.add(tbl, pole, umbrella);
       }
+      void accentColor;
     }
 
     this.cityCivicGroup.add(g);
@@ -5902,10 +6368,11 @@ export class WorldEngine {
     const g = new THREE.Group();
     g.position.set(0, TASHA_ROOF_RIG_SPOT.y, 0);
 
-    const chassisMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.32 });
-    const fanMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.78, roughness: 0.25 });
-    const solarMat = new THREE.MeshStandardMaterial({ color: '#0c4a6e', metalness: 0.55, roughness: 0.2 });
-    const ledMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+    const chassisMat = new THREE.MeshStandardMaterial({ color: '#0f1422', metalness: 0.74, roughness: 0.3 });
+    const fanMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.8, roughness: 0.25 });
+    const solarMat = new THREE.MeshStandardMaterial({ color: '#0b192c', metalness: 0.65, roughness: 0.18 });
+    const ledMat = new THREE.MeshBasicMaterial({ color: '#5cf2e8' });
+    const violetLedMat = new THREE.MeshBasicMaterial({ color: '#d966ff' });
 
     const southRacks: Array<[number, number]> = [
       [-44.0, -8.25],
@@ -5919,7 +6386,7 @@ export class WorldEngine {
       const rack = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.38, 0.58), chassisMat);
       rack.position.set(rx, 0.69, rz);
       rack.castShadow = true;
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.04), ledMat);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.04), i % 2 === 0 ? ledMat : violetLedMat);
       strip.position.set(rx, 1.18, rz - 0.3);
       const fan1 = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 10), fanMat);
       fan1.rotation.x = Math.PI / 2;
@@ -5949,7 +6416,7 @@ export class WorldEngine {
         const rack = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.38, 0.68), chassisMat);
         rack.position.set(rx, 0.69, rz);
         rack.castShadow = true;
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.56), ledMat);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.56), violetLedMat);
         strip.position.set(rx - 0.39, 1.18, rz);
         g.add(rack, strip);
       }
@@ -5979,9 +6446,10 @@ export class WorldEngine {
       rigSub,
       2.1,
       0.52,
-      '#082f49',
+      '#090d16',
       '#e0f2fe',
-      '#38bdf8'
+      '#5cf2e8',
+      'uv_neon'
     );
     rigSign.position.set(-42.3, 1.72, -8.25);
     rigSign.rotation.y = Math.PI;
@@ -6045,7 +6513,7 @@ export class WorldEngine {
       bv.lastLevel = lvl;
       bv.decayGroup.visible = lvl === 0;
 
-      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, lvl, bv.variantIdx);
+      const pack = this.getWallFinishPack(bv.archStyle, bv.slumStyle, lvl, bv.variantIdx, bv.isMidtownUv);
       const targetTex = this.getScaledBuildingTexture(pack.mapKey, pack.map, bv.repeatX, bv.repeatY);
       const targetNorm = pack.normalMap
         ? this.getScaledBuildingTexture(pack.normalKey!, pack.normalMap, bv.repeatX, bv.repeatY)
@@ -6058,10 +6526,16 @@ export class WorldEngine {
       }
 
       if (lvl === 0) {
-        this.colorA.set(bv.baseColor).lerp(this.colorB.set('#27272a'), 0.34);
+        if (bv.isMidtownUv) {
+          this.colorA.set('#273046');
+          bv.wallMat.roughness = 0.58;
+          bv.wallMat.metalness = 0.24;
+        } else {
+          this.colorA.set(bv.baseColor).lerp(this.colorB.set('#181c26'), 0.42);
+          bv.wallMat.roughness = bv.slumStyle === 'tin' ? 0.72 : 0.88;
+          bv.wallMat.metalness = bv.slumStyle === 'tin' ? 0.22 : 0.04;
+        }
         bv.wallMat.color.copy(this.colorA);
-        bv.wallMat.roughness = bv.slumStyle === 'tin' ? 0.72 : 0.9;
-        bv.wallMat.metalness = bv.slumStyle === 'tin' ? 0.22 : 0.03;
 
         if (bv.glassMat.map !== this.textures.windowPaneBroken) {
           bv.glassMat.map = this.textures.windowPaneBroken;
@@ -6072,18 +6546,30 @@ export class WorldEngine {
           bv.glassMat.needsUpdate = true;
         }
       } else {
-        this.colorA.set(bv.upgradedColor);
-        if (lvl === 2) this.colorA.lerp(this.colorB.set('#ffffff'), 0.24);
-        if (lvl >= 3) this.colorA.lerp(this.colorB.set('#ffffff'), 0.42);
+        if (bv.isMidtownUv) {
+          this.colorA.set(lvl >= 3 ? '#3b4663' : '#2a334a');
+          bv.wallMat.roughness = lvl >= 3 ? 0.36 : 0.46;
+          bv.wallMat.metalness = 0.32;
+        } else {
+          this.colorA.set(bv.upgradedColor);
+          if (lvl === 2) this.colorA.lerp(this.colorB.set('#cbd5e1'), 0.14);
+          if (lvl >= 3) this.colorA.lerp(this.colorB.set('#e2e8f0'), 0.26);
+          bv.wallMat.roughness = lvl >= 3 ? 0.42 : lvl === 2 ? 0.56 : 0.7;
+          bv.wallMat.metalness = lvl >= 3 ? 0.2 : lvl === 2 ? 0.1 : 0.05;
+        }
         bv.wallMat.color.copy(this.colorA);
-        bv.wallMat.roughness = lvl >= 3 ? 0.42 : lvl === 2 ? 0.56 : 0.7;
-        bv.wallMat.metalness = lvl >= 3 ? 0.16 : lvl === 2 ? 0.08 : 0.04;
 
-        if (bv.glassMat.map !== this.textures.windowPaneDay) {
-          bv.glassMat.map = this.textures.windowPaneDay;
-          bv.glassMat.emissiveMap = this.textures.windowPaneGlow;
-          bv.glassMat.emissive.set(lvl >= 3 ? '#fef08a' : '#fde68a');
-          bv.glassMat.emissiveIntensity = this.lastWindowEmissiveLevel >= 0 ? this.lastWindowEmissiveLevel : 0.45;
+        const targetWinTex = bv.isMidtownUv ? this.textures.uvWindowGlow : this.textures.windowPaneDay;
+        const targetGlowTex = bv.isMidtownUv ? this.textures.uvWindowGlow : this.textures.windowPaneGlow;
+        if (bv.glassMat.map !== targetWinTex) {
+          bv.glassMat.map = targetWinTex;
+          bv.glassMat.emissiveMap = targetGlowTex;
+          bv.glassMat.emissive.set(bv.isMidtownUv ? '#ffffff' : lvl >= 3 ? '#fef08a' : '#fde68a');
+          bv.glassMat.emissiveIntensity = bv.isMidtownUv
+            ? 0.75
+            : this.lastWindowEmissiveLevel >= 0
+            ? this.lastWindowEmissiveLevel
+            : 0.45;
           bv.glassMat.roughness = 0.16;
           bv.glassMat.needsUpdate = true;
         }
@@ -6096,9 +6582,12 @@ export class WorldEngine {
       const effectiveLvl = getEffectiveBuildingLevel(state, spot.buildingId);
       const ring = this.buildingRenoRings.get(spot.buildingId);
       if (ring) {
-        const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.color.set(effectiveLvl >= 3 ? '#10b981' : effectiveLvl > 0 ? '#34d399' : '#f59e0b');
-        ring.scale.setScalar(effectiveLvl > 0 ? 1.08 : 0.92);
+        this.updateHaloAppearance(
+          ring,
+          effectiveLvl >= 3 ? '#10b981' : effectiveLvl > 0 ? '#34d399' : '#f59e0b',
+          effectiveLvl > 0 ? 1.08 : 0.92,
+          true
+        );
       }
 
       const boardEntry = this.buildingRenoBoards.get(spot.buildingId);
@@ -6129,14 +6618,17 @@ export class WorldEngine {
       this.cityCivicGroup.add(fg);
     });
 
-    // Update civic lot kiosk rings (reflecting Lv.0 -> Lv.3)
+    // Update civic lot kiosk halos (reflecting Lv.0 -> Lv.3)
     CIVIC_LOT_SPOTS.forEach((spot) => {
       const lvl = this.getCivicLevel(state, spot.upgradeId);
       const ring = this.civicLotRings.get(spot.upgradeId);
       if (ring) {
-        const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.color.set(lvl >= 3 ? '#10b981' : lvl > 0 ? '#2dd4bf' : '#a855f7');
-        ring.scale.setScalar(lvl >= 3 ? 1.22 : lvl > 0 ? 1.1 : 0.94);
+        this.updateHaloAppearance(
+          ring,
+          lvl >= 3 ? '#10b981' : lvl > 0 ? '#2dd4bf' : '#5cf2e8',
+          lvl >= 3 ? 1.18 : lvl > 0 ? 1.08 : 0.94,
+          true
+        );
       }
     });
 
@@ -6147,11 +6639,12 @@ export class WorldEngine {
       const unlockedByGrowth = isBusinessUnlockedByGrowth(state, spot.businessId);
       const ring = this.businessDoorRings.get(spot.businessId);
       if (ring) {
-        const mat = ring.material as THREE.MeshBasicMaterial;
-        mat.color.set(
-          level > 0 ? '#10b981' : unlockedByGrowth ? '#38bdf8' : '#64748b'
+        this.updateHaloAppearance(
+          ring,
+          level > 0 ? '#10b981' : unlockedByGrowth ? '#38bdf8' : '#64748b',
+          level > 0 ? 1.12 : unlockedByGrowth ? 0.96 : 0.82,
+          true
         );
-        ring.scale.setScalar(level > 0 ? 1.12 : unlockedByGrowth ? 0.94 : 0.78);
       }
 
       if (level <= 0) return;
@@ -6437,6 +6930,7 @@ export class WorldEngine {
         this.venueIdleMeshes = [];
         this.venueInteractables = [];
         this.venueColliders = [];
+        this.venueHalos = [];
         this.clearGroup(this.venueGroup);
       }
       return;
@@ -6455,6 +6949,7 @@ export class WorldEngine {
     this.venueIdleMeshes = [];
     this.venueInteractables = [];
     this.venueColliders = [];
+    this.venueHalos = [];
     this.clearGroup(this.venueGroup);
 
     const res = buildVenueInterior(venue, Math.max(1, lvl), claimedToday, this.textures, this.venueGroup);
@@ -6466,6 +6961,7 @@ export class WorldEngine {
     this.venueUpgradePos = res.upgradePos;
     this.venueNpcRigs = res.npcRigs;
     this.venueIdleMeshes = res.npcIdleMeshes;
+    this.venueHalos = res.halos;
   }
 
   private snapToLayoutGrid(v: number): number {
@@ -6543,23 +7039,52 @@ export class WorldEngine {
       hygro: { minX: -0.28, maxX: 0.28, minZ: -0.28, maxZ: 0.28 },
     };
 
-    const defaults: Record<InteriorItemId, InteriorItemPlacement> = {
-      growZone: { x: this.snapToLayoutGrid(-w * 0.2), z: -0.5, rot: 0 },
-      bench: { x: this.snapToLayoutGrid(w * 0.26), z: this.snapToLayoutGrid(-d * 0.22), rot: 0 },
-      desk: { x: this.snapToLayoutGrid(w * 0.24), z: this.snapToLayoutGrid(d * 0.2), rot: 0 },
-      reservoir: { x: Math.ceil((-w / 2 + 0.72) * 2) / 2, z: 0, rot: 0 },
-      co2: {
-        x: Math.ceil((-w / 2 + 0.6) * 2) / 2,
-        z: Math.floor((d / 2 - 0.9) * 2) / 2,
-        rot: 0,
-      },
-      climateFan: {
-        x: Math.ceil((-w / 2 + 0.68) * 2) / 2,
-        z: Math.ceil((-d / 2 + 0.78) * 2) / 2,
-        rot: 0,
-      },
-      hygro: { x: 0, z: Math.ceil((-d / 2 + 0.55) * 2) / 2, rot: 0 },
-    };
+    const isMapleHome = siteKey === 'prop_childhood_home';
+    const fixedObstacles: AABBBox[] = isMapleHome
+      ? [
+          // Open archway divider pillars separating Primary Grow Bay from Living/Kitchen
+          { minX: 1.62, maxX: 1.98, minZ: -4.85, maxZ: -4.35 },
+          { minX: 1.62, maxX: 1.98, minZ: -0.95, maxZ: -0.5 },
+          // Kitchenette (NE): wall counter + sink + mini-fridge + bistro dining table & stools
+          { minX: 2.15, maxX: 5.82, minZ: -4.85, maxZ: -3.85 },
+          { minX: 3.1, maxX: 4.65, minZ: -3.0, maxZ: -1.45 },
+          // Living Area (E/SE): sofa, coffee table, media console, bookshelf/lamp
+          { minX: 2.25, maxX: 3.35, minZ: 0.75, maxZ: 3.2 },
+          { minX: 3.65, maxX: 4.35, minZ: 1.25, maxZ: 2.75 },
+          { minX: 4.92, maxX: 5.82, minZ: 0.85, maxZ: 3.15 },
+          { minX: 4.45, maxX: 5.82, minZ: 3.65, maxZ: 4.75 },
+          // Entryway (SW): bench & coat rack
+          { minX: -5.7, maxX: -4.15, minZ: 3.8, maxZ: 4.78 },
+        ]
+      : [];
+
+    const defaults: Record<InteriorItemId, InteriorItemPlacement> = isMapleHome
+      ? {
+          growZone: { x: -1.0, z: -0.5, rot: 0 },
+          bench: { x: -1.0, z: -3.5, rot: 0 },
+          desk: { x: -4.5, z: 0.0, rot: 0 },
+          reservoir: { x: -5.0, z: -2.5, rot: 0 },
+          co2: { x: -5.0, z: 2.0, rot: 0 },
+          climateFan: { x: -5.0, z: -4.0, rot: 0 },
+          hygro: { x: 0.5, z: -4.0, rot: 0 },
+        }
+      : {
+          growZone: { x: this.snapToLayoutGrid(-w * 0.2), z: -0.5, rot: 0 },
+          bench: { x: this.snapToLayoutGrid(w * 0.26), z: this.snapToLayoutGrid(-d * 0.22), rot: 0 },
+          desk: { x: this.snapToLayoutGrid(w * 0.24), z: this.snapToLayoutGrid(d * 0.2), rot: 0 },
+          reservoir: { x: Math.ceil((-w / 2 + 0.72) * 2) / 2, z: 0, rot: 0 },
+          co2: {
+            x: Math.ceil((-w / 2 + 0.6) * 2) / 2,
+            z: Math.floor((d / 2 - 0.9) * 2) / 2,
+            rot: 0,
+          },
+          climateFan: {
+            x: Math.ceil((-w / 2 + 0.68) * 2) / 2,
+            z: Math.ceil((-d / 2 + 0.78) * 2) / 2,
+            rot: 0,
+          },
+          hygro: { x: 0, z: Math.ceil((-d / 2 + 0.55) * 2) / 2, rot: 0 },
+        };
 
     const items: Array<{ id: InteriorItemId; label: string }> = [
       { id: 'growZone', label: 'Grow Area' },
@@ -6613,6 +7138,7 @@ export class WorldEngine {
       items,
       placements,
       doorwayKeepClear,
+      fixedObstacles,
     };
   }
 
@@ -6635,6 +7161,11 @@ export class WorldEngine {
     }
     if (this.boxesOverlap(box, spec.doorwayKeepClear, 0.02)) {
       return { valid: false, box };
+    }
+    for (const obs of spec.fixedObstacles) {
+      if (this.boxesOverlap(box, obs, 0.04)) {
+        return { valid: false, box };
+      }
     }
     for (const item of spec.items) {
       if (item.id === itemId) continue;
@@ -6694,6 +7225,22 @@ export class WorldEngine {
     doorPad.rotation.x = -Math.PI / 2;
     doorPad.position.set((kc.minX + kc.maxX) / 2, 0.025, (kc.minZ + kc.maxZ) / 2);
     this.layoutVisualGroup.add(doorPad);
+
+    for (const obs of spec.fixedObstacles) {
+      const obsPad = new THREE.Mesh(
+        new THREE.PlaneGeometry(obs.maxX - obs.minX, obs.maxZ - obs.minZ),
+        new THREE.MeshBasicMaterial({
+          color: '#64748b',
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      obsPad.rotation.x = -Math.PI / 2;
+      obsPad.position.set((obs.minX + obs.maxX) / 2, 0.024, (obs.minZ + obs.maxZ) / 2);
+      this.layoutVisualGroup.add(obsPad);
+    }
 
     if (this.selectedLayoutItem && spec.items.some((it) => it.id === this.selectedLayoutItem)) {
       const selPl = spec.placements[this.selectedLayoutItem];
@@ -6924,6 +7471,7 @@ export class WorldEngine {
     this.slotPositions = [];
     this.interiorColliders = [];
     this.interiorInteractables = [];
+    this.interiorHalos = [];
     this.layoutPickables = [];
     this.growLightRigFade = null;
 
@@ -7088,6 +7636,133 @@ export class WorldEngine {
         joist.position.set(0, h - 0.09, jz);
         this.interiorDynamicGroup.add(joist);
       }
+
+      if (siteKey === 'prop_childhood_home') {
+        // 208 Maple Multi-Room Rowhouse: Primary Grow Bay (West/Center) + Kitchenette (NE) + Living Area (SE) + Entryway (SW)
+        const oakFloorMat = new THREE.MeshStandardMaterial({ map: this.textures.venueWoodFloor, roughness: 0.65 });
+        const kitchenTileMat = new THREE.MeshStandardMaterial({ map: this.textures.venueTileFloor, roughness: 0.55 });
+        const fabricSofaMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.86 });
+        const cushionMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 });
+        const rugMat = new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.92 });
+        const applianceMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.5, roughness: 0.35 });
+        const counterMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.45 });
+        const cabinetMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, color: '#6b4c30', roughness: 0.78 });
+        const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.6, roughness: 0.4 });
+        const plantLeafMat = new THREE.MeshStandardMaterial({ map: this.textures.leafPixel, roughness: 0.76 });
+
+        // Warm hardwood inlay in East Living Zone + tiled floor inlay in NE Kitchenette
+        const livingFloor = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 5.4), oakFloorMat);
+        livingFloor.rotation.x = -Math.PI / 2;
+        livingFloor.position.set(3.85, 0.006, 2.2);
+        const kitchenFloor = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.4), kitchenTileMat);
+        kitchenFloor.rotation.x = -Math.PI / 2;
+        kitchenFloor.position.set(3.85, 0.007, -2.7);
+        this.interiorDynamicGroup.add(livingFloor, kitchenFloor);
+
+        // Open-plan Timber & Dark Steel Archway Partition between Grow Bay and Living/Kitchen
+        for (const pz of [-4.6, -0.72]) {
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, h, 0.24), timberMat);
+          pillar.position.set(1.8, h / 2, pz);
+          this.interiorDynamicGroup.add(pillar);
+        }
+        const archHeader = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.65, d - 0.3), timberMat);
+        archHeader.position.set(1.8, h - 0.34, 0);
+        this.interiorDynamicGroup.add(archHeader);
+
+        // NE Kitchenette: Countertop, Sink, Faucet, Microwave, Mini-Fridge, Cafe Table & Stools
+        const counterBase = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.86, 0.76), cabinetMat);
+        counterBase.position.set(3.52, 0.43, -4.36);
+        const counterTop = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.06, 0.82), counterMat);
+        counterTop.position.set(3.52, 0.89, -4.36);
+        const sinkBasin = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.04, 0.44), applianceMat);
+        sinkBasin.position.set(2.85, 0.91, -4.36);
+        const faucet = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.24, 6), applianceMat);
+        faucet.position.set(2.85, 1.04, -4.56);
+        const microwave = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.38), darkMetalMat);
+        microwave.position.set(4.2, 1.09, -4.42);
+        const microDoor = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.36, 0.22),
+          new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+        );
+        microDoor.position.set(4.15, 1.1, -4.225);
+        const fridge = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.56, 0.74), applianceMat);
+        fridge.position.set(5.36, 0.78, -4.32);
+        const cafeTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.06, 12), cabinetMat);
+        cafeTop.position.set(3.85, 0.74, -2.22);
+        const cafeLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, 0.72, 8), darkMetalMat);
+        cafeLeg.position.set(3.85, 0.36, -2.22);
+        this.interiorDynamicGroup.add(counterBase, counterTop, sinkBasin, faucet, microwave, microDoor, fridge, cafeTop, cafeLeg);
+        for (const sx of [3.22, 4.48]) {
+          const stoolSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 10), cushionMat);
+          stoolSeat.position.set(sx, 0.52, -2.22);
+          const stoolPost = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.06, 0.5, 6), darkMetalMat);
+          stoolPost.position.set(sx, 0.25, -2.22);
+          this.interiorDynamicGroup.add(stoolSeat, stoolPost);
+        }
+
+        // E/SE Living Room: Woven Rug, Sofa, Coffee Table, Media Console + Retro TV, Bookshelf & Lamp
+        const livingRug = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.8), rugMat);
+        livingRug.rotation.x = -Math.PI / 2;
+        livingRug.position.set(3.9, 0.012, 2.0);
+        const sofaSeat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 2.25), fabricSofaMat);
+        sofaSeat.position.set(2.8, 0.21, 1.98);
+        const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 2.25), fabricSofaMat);
+        sofaBack.position.set(2.46, 0.62, 1.98);
+        const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.38, 1.32), cabinetMat);
+        coffeeTable.position.set(4.0, 0.19, 1.98);
+        const mediaConsole = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.54, 1.95), cabinetMat);
+        mediaConsole.position.set(5.38, 0.27, 1.98);
+        const livingTv = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.78), darkMetalMat);
+        livingTv.position.set(5.38, 0.8, 1.98);
+        const livingTvScreen = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.64, 0.38),
+          new THREE.MeshBasicMaterial({ color: '#7dd3fc' })
+        );
+        livingTvScreen.rotation.y = -Math.PI / 2;
+        livingTvScreen.position.set(5.16, 0.8, 1.98);
+        const bookshelf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.78, 0.46), cabinetMat);
+        bookshelf.position.set(5.14, 0.89, 4.34);
+        const floorLampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 1.62, 6), darkMetalMat);
+        floorLampPole.position.set(2.75, 0.81, 3.62);
+        const floorLampShade = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.24, 0.28, 10),
+          new THREE.MeshBasicMaterial({ color: '#fef3c7' })
+        );
+        floorLampShade.position.set(2.75, 1.68, 3.62);
+        const housePot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.32, 8), cabinetMat);
+        housePot.position.set(4.15, 0.16, 4.35);
+        const houseLeaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), plantLeafMat);
+        houseLeaf.position.set(4.15, 0.54, 4.35);
+        this.interiorDynamicGroup.add(
+          livingRug,
+          sofaSeat,
+          sofaBack,
+          coffeeTable,
+          mediaConsole,
+          livingTv,
+          livingTvScreen,
+          bookshelf,
+          floorLampPole,
+          floorLampShade,
+          housePot,
+          houseLeaf
+        );
+
+        // SW Entryway: Coat Rack, Shoe Bench & Welcome Doormat
+        const doormat = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.02, 0.7), rugMat);
+        doormat.position.set(0, 0.014, d / 2 - 0.88);
+        const shoeBench = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.44, 0.48), cabinetMat);
+        shoeBench.position.set(-4.92, 0.22, 4.38);
+        const coatPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.06, 1.72, 6), darkMetalMat);
+        coatPole.position.set(-5.45, 0.86, 4.02);
+        this.interiorDynamicGroup.add(doormat, shoeBench, coatPole);
+
+        // Register all fixed living/kitchen/entry colliders
+        const mapleSpec = this.getInteriorLayoutSpec(state);
+        for (const obs of mapleSpec.fixedObstacles) {
+          this.interiorColliders.push(obs);
+        }
+      }
     } else if (tierId === 'studio') {
       for (const wx of [-w * 0.24, w * 0.24]) {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.08), trimDarkMat);
@@ -7141,11 +7816,10 @@ export class WorldEngine {
       z: this.exitPos.z,
       reach: 2.2,
     } as InteractMeta;
-    const exitRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.66, 16),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
-    );
-    exitRing.rotation.x = -Math.PI / 2;
+    const exitRing = this.createProximityHalo('#38bdf8', 1.45, 'interior', this.exitPos.x, this.exitPos.z, {
+      radius: 3.2,
+      maxOpacity: 0.42,
+    });
     exitRing.position.y = 0.04;
     const exitMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.5, roughness: 0.55 });
     const exitFrame = new THREE.Mesh(new THREE.BoxGeometry(1.44, 2.34, 0.12), trimDarkMat);
@@ -8208,14 +8882,12 @@ export class WorldEngine {
     this.facilityPortalsMeshes.forEach((ring, propId) => {
       const siteUnlocked = Boolean(state.sites?.[propId]?.unlocked);
       const isFocused = propId === state.activeSiteId;
-      const mat = ring.material as THREE.MeshBasicMaterial;
-      if (siteUnlocked) {
-        mat.color.set('#22c55e');
-        ring.scale.setScalar(isFocused ? 1.2 : 1.02);
-      } else {
-        mat.color.set('#f59e0b');
-        ring.scale.setScalar(0.86);
-      }
+      this.updateHaloAppearance(
+        ring,
+        siteUnlocked ? '#22c55e' : '#f59e0b',
+        siteUnlocked ? (isFocused ? 1.18 : 1.02) : 0.86,
+        true
+      );
     });
     this.facilityPortalNeonMeshes.forEach((neon, propId) => {
       const siteUnlocked = Boolean(state.sites?.[propId]?.unlocked);
@@ -8234,7 +8906,7 @@ export class WorldEngine {
       const unlocked = distDef
         ? FACILITY_ORDER.indexOf(distDef.tierRequired) <= unlockedTierIdx
         : false;
-      ring.visible = unlocked && (did === 'dist_dante' ? danteVisible : true);
+      this.haloEnabledFlags.set(ring, unlocked && (did === 'dist_dante' ? danteVisible : true));
     });
 
     if (!state.raid.active && !state.isArrested && this.bustFired) {
@@ -9732,6 +10404,26 @@ export class WorldEngine {
           );
           cop.x = steeredCop.x;
           cop.z = steeredCop.z;
+          if (!this.isCinematicCamera && this.activeZone === 'city' && this.playerY < 0.7) {
+            const cDist = Math.hypot(cop.x - this.playerX, cop.z - this.playerZ);
+            if (cDist < 0.78 && cDist > 0.001) {
+              const push = Math.min(stepDist * 1.3 + 0.06, 0.82 - cDist);
+              const candX = cop.x + ((cop.x - this.playerX) / cDist) * push;
+              const candZ = cop.z + ((cop.z - this.playerZ) / cDist) * push;
+              if (
+                isPointClearOfColliders(
+                  candX,
+                  candZ,
+                  0.36,
+                  getCitizenAvoidColliders(this.latestState),
+                  CITY_BOUNDS
+                )
+              ) {
+                cop.x = candX;
+                cop.z = candZ;
+              }
+            }
+          }
           cop.yaw = Math.atan2(steeredCop.dirX, steeredCop.dirZ);
         }
 
@@ -11091,7 +11783,9 @@ export class WorldEngine {
     if (best) {
       this.targetRing.visible = true;
       this.targetRing.position.set(ringX, this.playerY + 0.06, ringZ);
-      (this.targetRing.material as THREE.MeshBasicMaterial).color.set(ringColor);
+      const targetMat = this.targetRing.material as THREE.MeshBasicMaterial;
+      targetMat.color.set(ringColor);
+      targetMat.opacity = best.inReach ? 0.46 : 0.22;
     } else {
       this.targetRing.visible = false;
     }
@@ -11526,15 +12220,7 @@ export class WorldEngine {
     this.updateHitmen(dt, elapsed);
     this.updateProjectiles(dt);
     this.updatePlayerArmAndWeaponPose(dt);
-    if (this.armsDealerRing) {
-      this.armsDealerRing.scale.setScalar(0.95 + Math.sin(elapsed * 3.2) * 0.08);
-    }
-    if (this.doctorHashRing) {
-      this.doctorHashRing.scale.setScalar(0.95 + Math.sin(elapsed * 2.8 + 0.8) * 0.08);
-    }
-    if (this.tashaMiningRing) {
-      this.tashaMiningRing.scale.setScalar(0.95 + Math.sin(elapsed * 2.8 + 1.6) * 0.08);
-    }
+    this.updateProximityHalos(elapsed);
     this.updateCitizens(dt);
     this.updateCityAmbience(dt, elapsed);
     this.updateDayNightAtmosphere(this.latestState.dayProgress);
@@ -11657,9 +12343,10 @@ export class WorldEngine {
       }
     }
     if (this.waypointGroup?.visible) {
-      this.waypointRing.rotation.z = elapsed * 1.8;
-      const pulse = 0.92 + Math.sin(elapsed * 4) * 0.14;
+      const pulse = 0.92 + Math.sin(elapsed * 3.6) * 0.1;
       this.waypointRing.scale.setScalar(pulse);
+      (this.waypointRing.material as THREE.MeshBasicMaterial).opacity =
+        0.42 + Math.sin(elapsed * 3.6) * 0.1;
     }
 
     const now = performance.now();

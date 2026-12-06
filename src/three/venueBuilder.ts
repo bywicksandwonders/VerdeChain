@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AABBBox } from '../data/cityMap';
 import { VenueDef } from '../data/venues';
-import { NearbyPrompt } from '../types/game';
+import { NearbyPrompt, SignStyle } from '../types/game';
 import { buildCharacterRig, CharacterRigHandles } from './characterBuilder';
 import { PS1TexturePack } from './textures';
 
@@ -13,6 +13,15 @@ export interface VenueInteractMeta {
   reach: number;
 }
 
+export interface VenueHaloRef {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  x: number;
+  z: number;
+  maxOpacity: number;
+  radius: number;
+}
+
 export interface VenueBuildResult {
   colliders: AABBBox[];
   interactables: THREE.Object3D[];
@@ -22,6 +31,7 @@ export interface VenueBuildResult {
   upgradePos: { x: number; z: number };
   npcRigs: CharacterRigHandles[];
   npcIdleMeshes: Array<{ obj: THREE.Object3D; phase: number }>;
+  halos: VenueHaloRef[];
 }
 
 export function buildVenueInterior(
@@ -41,6 +51,25 @@ export function buildVenueInterior(
   const interactables: THREE.Object3D[] = [];
   const npcRigs: CharacterRigHandles[] = [];
   const npcIdleMeshes: Array<{ obj: THREE.Object3D; phase: number }> = [];
+  const halos: VenueHaloRef[] = [];
+
+  const createVenueHalo = (worldX: number, worldZ: number, colorHex: string, size = 1.45, radius = 3.2): VenueHaloRef => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: textures.softGlowHalo,
+      color: colorHex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    return { mesh, mat, x: worldX, z: worldZ, maxOpacity: 0.42, radius };
+  };
 
   const addBoxCollider = (cx: number, cz: number, w: number, d: number) => {
     colliders.push({
@@ -239,12 +268,29 @@ export function buildVenueInterior(
 
   // Framed Interior Signboard centered above NW service counter (clear of NE screens/art/crosses)
   const signW = Math.min(rw * 0.42, 3.5);
+  const venueSignStyle: SignStyle =
+    venue.archetype === 'pharmacy' || venue.archetype === 'hospital'
+      ? 'clinic'
+      : venue.archetype === 'lounge' || venue.archetype === 'pawn_clock'
+      ? 'brass'
+      : venue.archetype === 'library' || venue.archetype === 'school' || venue.archetype === 'union_hall'
+      ? 'wood'
+      : venue.archetype === 'bodega' ||
+        venue.archetype === 'bakery' ||
+        venue.archetype === 'diner' ||
+        venue.archetype === 'records' ||
+        venue.archetype === 'residential'
+      ? 'awning'
+      : venue.archetype === 'bunker_ops'
+      ? 'uv_neon'
+      : 'metal';
   const backSignTex = textures.createSignBoardTexture(
     venue.name,
     `${venue.subtitle} · LV.${level}/3`,
-    '#0f172a',
+    '#141b26',
     '#f8fafc',
-    venue.accentColor
+    venue.accentColor,
+    venueSignStyle
   );
   const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.16, 0.98, 0.08), darkWoodMat);
   signBack.position.set(-rw * 0.18, 2.86, -hd + 0.13);
@@ -289,15 +335,12 @@ export function buildVenueInterior(
     new THREE.MeshBasicMaterial({ color: '#10b981' })
   );
   exitSign.position.set(0, 2.5, -0.1);
-  const exitRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.4, 0.56, 18),
-    new THREE.MeshBasicMaterial({ color: '#22c55e', side: THREE.DoubleSide })
-  );
-  exitRing.rotation.x = -Math.PI / 2;
-  exitRing.position.set(0, 0.03, -0.58);
+  const exitHalo = createVenueHalo(0, exitZ - 0.58, '#22c55e', 1.45, 3.2);
+  exitHalo.mesh.position.set(0, 0.03, -0.58);
+  halos.push(exitHalo);
   const exitHit = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.4, 1.1), hitMat);
   exitHit.position.set(0, 1.2, -0.2);
-  exitGroup.add(doorFrame, doorPanel, doorGlass, pushBar, welcomeMat, exitHousing, exitSign, exitRing, exitHit);
+  exitGroup.add(doorFrame, doorPanel, doorGlass, pushBar, welcomeMat, exitHousing, exitSign, exitHalo.mesh, exitHit);
   rootGroup.add(exitGroup);
   interactables.push(exitGroup);
 
@@ -353,15 +396,9 @@ export function buildVenueInterior(
   const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.14, 10), accentMat);
   lampShade.position.set(-0.68, 1.32, -0.12);
 
-  const perkRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.4, 0.58, 18),
-    new THREE.MeshBasicMaterial({
-      color: perkClaimedToday ? '#64748b' : '#10b981',
-      side: THREE.DoubleSide,
-    })
-  );
-  perkRing.rotation.x = -Math.PI / 2;
-  perkRing.position.set(0, 0.03, 0.58);
+  const perkHalo = createVenueHalo(perkX, perkZ + 0.58, perkClaimedToday ? '#64748b' : '#10b981', 1.45, 3.3);
+  perkHalo.mesh.position.set(0, 0.03, 0.58);
+  halos.push(perkHalo);
   const perkHit = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.9, 1.6), hitMat);
   perkHit.position.set(0, 0.95, 0);
   perkStation.add(
@@ -373,7 +410,7 @@ export function buildVenueInterior(
     lampBase,
     lampStem,
     lampShade,
-    perkRing,
+    perkHalo.mesh,
     perkHit
   );
   rootGroup.add(perkStation);
@@ -413,18 +450,12 @@ export function buildVenueInterior(
     new THREE.MeshBasicMaterial({ color: level >= 3 ? '#10b981' : '#f59e0b' })
   );
   upgBeacon.position.set(0, 1.54, 0.1);
-  const upgRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.38, 0.56, 18),
-    new THREE.MeshBasicMaterial({
-      color: level >= 3 ? '#10b981' : '#f59e0b',
-      side: THREE.DoubleSide,
-    })
-  );
-  upgRing.rotation.x = -Math.PI / 2;
-  upgRing.position.set(-0.55, 0.03, 0);
+  const upgHalo = createVenueHalo(upgX - 0.55, upgZ, level >= 3 ? '#10b981' : '#f59e0b', 1.4, 3.2);
+  upgHalo.mesh.position.set(-0.55, 0.03, 0);
+  halos.push(upgHalo);
   const upgHit = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.8, 1.0), hitMat);
   upgHit.position.y = 0.9;
-  upgGroup.add(kioskPed, kioskTop, crt, upgBeacon, upgRing, upgHit);
+  upgGroup.add(kioskPed, kioskTop, crt, upgBeacon, upgHalo.mesh, upgHit);
   rootGroup.add(upgGroup);
   interactables.push(upgGroup);
   addBoxCollider(upgX, upgZ, 0.92, 0.72);
@@ -1309,5 +1340,6 @@ export function buildVenueInterior(
     upgradePos: { x: upgX - 0.55, z: upgZ },
     npcRigs,
     npcIdleMeshes,
+    halos,
   };
 }

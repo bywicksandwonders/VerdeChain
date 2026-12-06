@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SignStyle } from '../types/game';
 
 function createPs2Canvas(
   size: number,
@@ -138,12 +139,17 @@ export interface PS1TexturePack {
   cofferedCeiling: THREE.CanvasTexture;
   forSaleSign: THREE.CanvasTexture;
   renovatedSign: THREE.CanvasTexture;
+  softGlowHalo: THREE.CanvasTexture;
+  uvCheckeredAwning: THREE.CanvasTexture;
+  uvObsidianPanel: THREE.CanvasTexture;
+  uvWindowGlow: THREE.CanvasTexture;
   createSignBoardTexture: (
     title: string,
     subtext?: string,
     bgHex?: string,
     fgHex?: string,
-    accentHex?: string
+    accentHex?: string,
+    style?: SignStyle
   ) => THREE.CanvasTexture;
   applyMaxAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
@@ -1343,6 +1349,84 @@ export function createPS1TexturePack(): PS1TexturePack {
     { clamp: true }
   );
 
+  // Subtle Radial Proximity Floor Halo (replaces harsh solid ground rings)
+  const softGlowHalo = createPs2Canvas(
+    256,
+    (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      const cx = s / 2;
+      const g = ctx.createRadialGradient(cx, cx, s * 0.04, cx, cx, s * 0.48);
+      g.addColorStop(0.0, 'rgba(255,255,255,0.16)');
+      g.addColorStop(0.42, 'rgba(255,255,255,0.28)');
+      g.addColorStop(0.7, 'rgba(255,255,255,0.68)');
+      g.addColorStop(0.84, 'rgba(255,255,255,0.34)');
+      g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+    },
+    { clamp: true }
+  );
+
+  // Ultra Violet Checkered Canopy / Awning (obsidian, cyan #5cf2e8, orchid violet #d966ff)
+  const uvCheckeredAwning = createPs2Canvas(256, (ctx, s) => {
+    const cols = 8;
+    const rows = 4;
+    const cw = s / cols;
+    const ch = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const isDark = (r + c) % 2 === 0;
+        if (isDark) {
+          ctx.fillStyle = '#0d111b';
+        } else {
+          ctx.fillStyle = ((r + Math.floor(c / 2)) % 2 === 0) ? '#5cf2e8' : '#d966ff';
+        }
+        ctx.fillRect(c * cw, r * ch, cw, ch);
+      }
+    }
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, s, 6);
+    ctx.fillRect(0, s - 6, s, 6);
+  });
+  uvCheckeredAwning.repeat.set(2, 1);
+
+  // Ultra Violet Matte Obsidian Architectural Panel
+  const uvObsidianPanel = createPs2Canvas(256, (ctx, s) => {
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(0, 0, s, s);
+    const panelW = 64;
+    const panelH = 64;
+    for (let y = 0; y < s; y += panelH) {
+      for (let x = 0; x < s; x += panelW) {
+        const shade = Math.round((hash2D(x >> 5, y >> 5) - 0.5) * 10);
+        ctx.fillStyle = `rgb(${18 + shade}, ${22 + shade}, ${34 + shade})`;
+        ctx.fillRect(x + 2, y + 2, panelW - 4, panelH - 4);
+        ctx.fillStyle = '#090c14';
+        ctx.fillRect(x, y, panelW, 2);
+        ctx.fillRect(x, y, 2, panelH);
+      }
+    }
+  });
+  uvObsidianPanel.repeat.set(2, 2);
+
+  // Ultra Violet Pure-White Backlit Minimalist Window Pane
+  const uvWindowGlow = createPs2Canvas(
+    128,
+    (ctx, s) => {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(8, 8, s - 16, s - 16);
+      const grad = ctx.createRadialGradient(s / 2, s / 2, 6, s / 2, s / 2, s * 0.52);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.82, 'rgba(241,245,249,0.96)');
+      grad.addColorStop(1, 'rgba(203,213,225,0.88)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(8, 8, s - 16, s - 16);
+    },
+    { clamp: true }
+  );
+
   const all = [
     concreteFloor,
     cinderWall,
@@ -1393,6 +1477,10 @@ export function createPS1TexturePack(): PS1TexturePack {
     cofferedCeiling,
     forSaleSign,
     renovatedSign,
+    softGlowHalo,
+    uvCheckeredAwning,
+    uvObsidianPanel,
+    uvWindowGlow,
   ];
 
   const signCache = new Map<string, THREE.CanvasTexture>();
@@ -1401,9 +1489,10 @@ export function createPS1TexturePack(): PS1TexturePack {
     subtext = '',
     bgHex = '#0f172a',
     fgHex = '#f8fafc',
-    accentHex = '#38bdf8'
+    accentHex = '#38bdf8',
+    style: SignStyle = 'metal'
   ): THREE.CanvasTexture => {
-    const key = `${title}|${subtext}|${bgHex}|${fgHex}|${accentHex}`;
+    const key = `${title}|${subtext}|${bgHex}|${fgHex}|${accentHex}|${style}`;
     const cached = signCache.get(key);
     if (cached) return cached;
 
@@ -1411,36 +1500,193 @@ export function createPS1TexturePack(): PS1TexturePack {
     canvas.width = 512;
     canvas.height = 160;
     const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, 512, 160);
-
-    // Inner metallic border + top accent bar
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(8, 8, 496, 144);
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(14, 14, 484, 10);
-
-    // Subtle scanline texture for crisp OG feel
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
-    for (let y = 26; y < 150; y += 6) {
-      ctx.fillRect(12, y, 488, 2);
-    }
-
-    ctx.fillStyle = fgHex;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
     const cleanTitle = title.toUpperCase();
-    const fontSize = cleanTitle.length > 18 ? 34 : cleanTitle.length > 13 ? 40 : 46;
-    ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillText(cleanTitle, 256, subtext ? 68 : 84, 464);
+    const cleanSub = subtext.toUpperCase();
 
-    if (subtext) {
-      ctx.fillStyle = accentHex;
-      ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(subtext.toUpperCase(), 256, 118, 460);
+    if (style === 'wood') {
+      // Stained cedar planks & carved cream lettering
+      ctx.fillStyle = bgHex || '#2f2017';
+      ctx.fillRect(0, 0, 512, 160);
+      for (let y = 0; y < 160; y += 32) {
+        ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(255,215,170,0.05)' : 'rgba(0,0,0,0.12)';
+        ctx.fillRect(0, y, 512, 32);
+        ctx.fillStyle = 'rgba(15,8,4,0.38)';
+        ctx.fillRect(0, y, 512, 2);
+      }
+      ctx.strokeStyle = '#9a6b3b';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, 496, 144);
+      ctx.strokeStyle = '#4a3121';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(15, 15, 482, 130);
+
+      ctx.fillStyle = fgHex || '#f6ead9';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 22 ? 28 : cleanTitle.length > 16 ? 33 : 40;
+      ctx.font = `800 ${fontSize}px Georgia, serif`;
+      ctx.fillText(cleanTitle, 256, cleanSub ? 66 : 82, 458);
+      if (cleanSub) {
+        ctx.fillStyle = '#d6b488';
+        ctx.font = '700 18px ui-monospace, monospace';
+        ctx.fillText(cleanSub, 256, 114, 446);
+      }
+    } else if (style === 'brass') {
+      // Brushed bronze plaque with gilded double border & corner rivets
+      ctx.fillStyle = bgHex || '#1e1913';
+      ctx.fillRect(0, 0, 512, 160);
+      const grad = ctx.createLinearGradient(0, 0, 512, 160);
+      grad.addColorStop(0, 'rgba(255,220,140,0.08)');
+      grad.addColorStop(0.5, 'rgba(0,0,0,0.02)');
+      grad.addColorStop(1, 'rgba(255,210,120,0.07)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 160);
+
+      ctx.strokeStyle = '#d4a34c';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, 492, 140);
+      ctx.strokeStyle = '#8c6626';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(19, 19, 474, 122);
+
+      ctx.fillStyle = '#d4a34c';
+      for (const [rx, ry] of [
+        [24, 24],
+        [488, 24],
+        [24, 136],
+        [488, 136],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = fgHex || '#fef3c7';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 22 ? 28 : cleanTitle.length > 16 ? 33 : 40;
+      ctx.font = `900 ${fontSize}px Georgia, serif`;
+      ctx.fillText(cleanTitle, 256, cleanSub ? 64 : 82, 454);
+      if (cleanSub) {
+        ctx.fillStyle = '#d4a34c';
+        ctx.fillRect(92, 92, 328, 2);
+        ctx.fillStyle = '#e7cf96';
+        ctx.font = '700 18px ui-monospace, monospace';
+        ctx.fillText(cleanSub, 256, 118, 444);
+      }
+    } else if (style === 'clinic') {
+      // Crisp porcelain white/slate medical plaque with green/teal cross emblem
+      ctx.fillStyle = '#f3f7f6';
+      ctx.fillRect(0, 0, 512, 160);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(6, 6, 500, 148);
+      ctx.fillStyle = '#059669';
+      ctx.fillRect(10, 10, 492, 10);
+
+      // Left medical cross badge
+      ctx.fillStyle = '#065f46';
+      ctx.fillRect(26, 44, 68, 68);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(52, 54, 16, 48);
+      ctx.fillRect(36, 70, 48, 16);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 20 ? 27 : cleanTitle.length > 14 ? 32 : 38;
+      ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText(cleanTitle, 112, cleanSub ? 66 : 82, 376);
+      if (cleanSub) {
+        ctx.fillStyle = '#047857';
+        ctx.font = '800 18px ui-monospace, monospace';
+        ctx.fillText(cleanSub, 112, 110, 376);
+      }
+    } else if (style === 'awning') {
+      // Neighborhood shop painted fascia with clean top stripe band
+      ctx.fillStyle = bgHex || '#2b1912';
+      ctx.fillRect(0, 0, 512, 160);
+      const stripeW = 32;
+      for (let x = 0; x < 512; x += stripeW) {
+        ctx.fillStyle = (x / stripeW) % 2 === 0 ? '#f5efe6' : accentHex || '#b45309';
+        ctx.fillRect(x, 0, stripeW, 24);
+      }
+      ctx.strokeStyle = '#e7d7c1';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(8, 28, 496, 124);
+
+      ctx.fillStyle = fgHex || '#fef3c7';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 22 ? 28 : cleanTitle.length > 15 ? 34 : 40;
+      ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText(cleanTitle, 256, cleanSub ? 76 : 92, 464);
+      if (cleanSub) {
+        ctx.fillStyle = '#e7d7c1';
+        ctx.font = '700 18px ui-monospace, monospace';
+        ctx.fillText(cleanSub, 256, 122, 456);
+      }
+    } else if (style === 'uv_neon') {
+      // Matte obsidian Ultra Violet plaque with sharp electric cyan & orchid violet rails
+      ctx.fillStyle = '#080c15';
+      ctx.fillRect(0, 0, 512, 160);
+      ctx.strokeStyle = accentHex || '#5cf2e8';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(8, 8, 496, 144);
+      const secondary = (accentHex || '').toLowerCase() === '#d966ff' ? '#5cf2e8' : '#d966ff';
+      ctx.fillStyle = secondary;
+      ctx.fillRect(14, 14, 484, 5);
+      ctx.fillRect(14, 141, 484, 5);
+
+      ctx.fillStyle = fgHex || '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 22 ? 28 : cleanTitle.length > 15 ? 34 : 42;
+      ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(cleanTitle, 256, cleanSub ? 66 : 82, 462);
+      if (cleanSub) {
+        ctx.fillStyle = secondary;
+        ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(cleanSub, 256, 114, 456);
+      }
+    } else {
+      // 'metal': Industrial steel plate with rivets, subtle brushed sheen & clean sans
+      ctx.fillStyle = bgHex || '#1b2432';
+      ctx.fillRect(0, 0, 512, 160);
+      const sheen = ctx.createLinearGradient(0, 0, 512, 160);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.06)');
+      sheen.addColorStop(0.5, 'rgba(255,255,255,0.0)');
+      sheen.addColorStop(1, 'rgba(0,0,0,0.16)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, 0, 512, 160);
+
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(8, 8, 496, 144);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(14, 14, 484, 6);
+      for (const [rx, ry] of [
+        [22, 26],
+        [490, 26],
+        [22, 138],
+        [490, 138],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = fgHex || '#f1f5f9';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const fontSize = cleanTitle.length > 22 ? 27 : cleanTitle.length > 15 ? 33 : 40;
+      ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(cleanTitle, 256, cleanSub ? 66 : 82, 460);
+      if (cleanSub) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(cleanSub, 256, 114, 452);
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -1506,6 +1752,10 @@ export function createPS1TexturePack(): PS1TexturePack {
     cofferedCeiling,
     forSaleSign,
     renovatedSign,
+    softGlowHalo,
+    uvCheckeredAwning,
+    uvObsidianPanel,
+    uvWindowGlow,
     createSignBoardTexture,
     applyMaxAnisotropy: (maxAniso: number) => {
       const a = Math.max(1, Math.min(8, maxAniso));

@@ -105,6 +105,8 @@ export interface ProcessingBatch {
 
 export type PropertyKind = 'street' | 'subway' | 'stacked_2f' | 'stacked_3f';
 
+export type SignStyle = 'wood' | 'brass' | 'metal' | 'clinic' | 'awning' | 'uv_neon';
+
 export type GrowPropertyId =
   | 'prop_childhood_home'
   | 'prop_oak_basement'

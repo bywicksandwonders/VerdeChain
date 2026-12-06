@@ -106,10 +106,10 @@ export const GROW_PROPERTIES: Record<GrowPropertyId, GrowPropertyDef> = {
     maxGrowSlots: 2,
     maxEmployees: 0,
     baseStealth: 18,
-    roomWidth: 8,
-    roomDepth: 7,
+    roomWidth: 10,
+    roomDepth: 8,
     description:
-      'Your weathered childhood brick rowhouse on Westside. Zero rent, cozy 2-plant grow limit and a fold-out trim desk—fix up the stoop and save LTC to rent bigger ops.',
+      'Your childhood brick rowhouse on Westside. Zero rent, open living room and kitchenette beside a 2-plant primary grow bay and trim bench—fix up the stoop and save LTC to rent bigger ops.',
   },
   prop_oak_basement: {
     id: 'prop_oak_basement',

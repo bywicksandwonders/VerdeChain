@@ -1209,22 +1209,7 @@ export function buildCharacterRig(
   }
 
   if (withLocatorRing) {
-    const locatorRing = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(0.36, 0.45, 18)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: '#34d399',
-          transparent: true,
-          opacity: 0.65,
-          side: THREE.DoubleSide,
-          depthTest: false,
-        })
-      )
-    );
-    locatorRing.rotation.x = -Math.PI / 2;
-    locatorRing.position.y = 0.04;
-    locatorRing.renderOrder = 999;
-    group.add(locatorRing);
+    // Player locator ground ring intentionally omitted for cleaner ground visuals.
   }
 
   group.add(
