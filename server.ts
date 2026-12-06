@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { KokoroTTS } from 'kokoro-js';
 
-import { STORY_FLYOVER_BEATS } from './src/data/story.ts';
+import { STORY_FLYOVER_BEATS, STORY_FLYOVER_DURATION_SEC } from './src/data/story.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -377,59 +377,124 @@ async function synthesizeWithKokoro(text: string): Promise<CachedIntroAudio | nu
   });
 }
 
-async function synthesizeUnifiedWithKokoro(lines: string[]): Promise<CachedIntroAudio | null> {
+function assembleTimedBeatsWav(
+  clips: CachedIntroAudio[],
+  targetTotalSec: number
+): CachedIntroAudio | null {
+  if (clips.length === 0) return null;
+
+  let templateHeader: Buffer | null = null;
+  let sampleRate = 24000;
+  let channels = 1;
+  let bitsPerSample = 16;
+  let byteRate = 48000;
+  let bytesPerFrame = 2;
+  const pcmClips: Array<{ pcm: Buffer; durSec: number }> = [];
+
+  for (const clip of clips) {
+    const buf = Buffer.from(clip.audioBase64, 'base64');
+    const chunk = findWavDataChunk(buf);
+    if (!chunk || chunk.dataSize <= 0) return null;
+    if (!templateHeader) {
+      templateHeader = Buffer.from(buf.subarray(0, chunk.dataOffset));
+      channels = Math.max(1, buf.readUInt16LE(22));
+      sampleRate = Math.max(8000, buf.readUInt32LE(24));
+      bitsPerSample = Math.max(8, buf.readUInt16LE(34));
+      byteRate = Math.max(1, buf.readUInt32LE(28));
+      bytesPerFrame = Math.max(1, channels * (bitsPerSample / 8));
+    }
+    const pcm = buf.subarray(chunk.dataOffset, chunk.dataOffset + chunk.dataSize);
+    pcmClips.push({ pcm, durSec: pcm.length / byteRate });
+  }
+
+  if (!templateHeader || pcmClips.length === 0) return null;
+
+  const makeSilence = (sec: number) => {
+    const frames = Math.max(0, Math.round(sec * sampleRate));
+    return Buffer.alloc(frames * bytesPerFrame);
+  };
+
+  const totalSpokenSec = pcmClips.reduce((sum, c) => sum + c.durSec, 0);
+  const leadSec = 0.55;
+  const tailSec = 0.85;
+  const gapCount = Math.max(1, pcmClips.length - 1);
+  const minGapSec = 0.85;
+  const rawRemaining = Math.max(minGapSec * gapCount, targetTotalSec - leadSec - tailSec - totalSpokenSec);
+  const gapSec = rawRemaining / gapCount;
+
+  const parts: Buffer[] = [templateHeader];
+  const rawStartTimes: number[] = [];
+  let cursorSec = 0;
+
+  const leadBuf = makeSilence(leadSec);
+  parts.push(leadBuf);
+  cursorSec += leadBuf.length / byteRate;
+
+  for (let i = 0; i < pcmClips.length; i++) {
+    rawStartTimes.push(cursorSec);
+    parts.push(pcmClips[i].pcm);
+    cursorSec += pcmClips[i].pcm.length / byteRate;
+    if (i < pcmClips.length - 1) {
+      const gapBuf = makeSilence(gapSec);
+      parts.push(gapBuf);
+      cursorSec += gapBuf.length / byteRate;
+    }
+  }
+
+  const tailBuf = makeSilence(tailSec);
+  parts.push(tailBuf);
+  cursorSec += tailBuf.length / byteRate;
+
+  const totalDurationSec = +cursorSec.toFixed(3);
+  const combined = Buffer.concat(parts);
+  const totalPcmBytes = combined.length - templateHeader.length;
+  combined.writeUInt32LE(combined.length - 8, 4);
+  if (templateHeader.length >= 4) {
+    combined.writeUInt32LE(totalPcmBytes, templateHeader.length - 4);
+  }
+
+  const beatWindows: BeatWindow[] = rawStartTimes.map((_, i) => ({
+    startSec: i === 0 ? 0 : +rawStartTimes[i].toFixed(3),
+    endSec: i === rawStartTimes.length - 1 ? totalDurationSec : +rawStartTimes[i + 1].toFixed(3),
+  }));
+
+  return {
+    audioBase64: combined.toString('base64'),
+    mimeType: 'audio/wav',
+    provider: clips[0].provider,
+    voice: clips[0].voice,
+    durationSec: totalDurationSec,
+    beatWindows,
+  };
+}
+
+async function synthesizeUnifiedWithKokoro(
+  lines: string[],
+  targetTotalSec = STORY_FLYOVER_DURATION_SEC
+): Promise<CachedIntroAudio | null> {
   return runSerializedTts(async () => {
     try {
       const tts = await getKokoroTTS();
-      const pcmParts: Buffer[] = [];
-      let templateHeader: Buffer | null = null;
-      const rawWindows: BeatWindow[] = [];
-      let cursorSec = 0;
+      const clips: CachedIntroAudio[] = [];
 
       for (const line of lines) {
         const rawAudio = await tts.generate(line, {
           voice: KOKORO_MALE_VOICE,
-          speed: 1.04,
+          speed: 1.0,
         });
         const wavAb = rawAudio.toWav();
         if (!wavAb || wavAb.byteLength <= 44) return null;
-        const buf = Buffer.from(wavAb);
-        const chunk = findWavDataChunk(buf);
-        if (!chunk) return null;
-        if (!templateHeader) {
-          templateHeader = Buffer.from(buf.subarray(0, chunk.dataOffset));
-        }
-        const pcm = buf.subarray(chunk.dataOffset, chunk.dataOffset + chunk.dataSize);
-        const byteRate = Math.max(1, buf.readUInt32LE(28));
-        const dur = pcm.length / byteRate;
-        rawWindows.push({ startSec: +cursorSec.toFixed(3), endSec: +(cursorSec + dur).toFixed(3) });
-        cursorSec += dur;
-        pcmParts.push(pcm);
+        const trimmed = trimWavSilence(Buffer.from(wavAb));
+        clips.push({
+          audioBase64: trimmed.buffer.toString('base64'),
+          mimeType: 'audio/wav',
+          provider: 'kokoro',
+          voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
+          durationSec: trimmed.durationSec,
+        });
       }
 
-      if (!templateHeader || pcmParts.length === 0) return null;
-      const totalPcmBytes = pcmParts.reduce((a, b) => a + b.length, 0);
-      const rawConcat = Buffer.concat([templateHeader, ...pcmParts]);
-      rawConcat.writeUInt32LE(rawConcat.length - 8, 4);
-      rawConcat.writeUInt32LE(totalPcmBytes, templateHeader.length - 4);
-
-      const trimmed = trimWavSilence(rawConcat);
-      const windows = rawWindows.map((w, idx) => ({
-        startSec: idx === 0 ? 0 : Math.max(0, +(w.startSec - trimmed.trimmedLeadSec).toFixed(3)),
-        endSec:
-          idx === rawWindows.length - 1
-            ? trimmed.durationSec
-            : Math.min(trimmed.durationSec, Math.max(0, +(w.endSec - trimmed.trimmedLeadSec).toFixed(3))),
-      }));
-
-      return {
-        audioBase64: trimmed.buffer.toString('base64'),
-        mimeType: 'audio/wav',
-        provider: 'kokoro',
-        voice: `Kokoro-82M (${KOKORO_MALE_VOICE})`,
-        durationSec: trimmed.durationSec,
-        beatWindows: windows,
-      };
+      return assembleTimedBeatsWav(clips, targetTotalSec);
     } catch (err) {
       console.warn(
         'Kokoro-82M unified backup narration failed:',
@@ -441,7 +506,7 @@ async function synthesizeUnifiedWithKokoro(lines: string[]): Promise<CachedIntro
 }
 
 async function callGeminiTTSOnce(
-  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts',
+  model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
   text: string
 ): Promise<CachedIntroAudio | null> {
   if (!ttsAi) return null;
@@ -456,7 +521,7 @@ async function callGeminiTTSOnce(
             text,
             speechMetadata: {
               style:
-                'Consistent, grounded, gritty deep male narrator speaking evenly across one continuous scene with clear brief pauses between paragraphs, without shifting tone or accent',
+                'Grounded, gritty deep American male narrator telling an urban homecoming story calmly and evenly',
             },
           },
         ],
@@ -488,37 +553,53 @@ async function callGeminiTTSOnce(
 async function synthesizeWithGeminiTTS(text: string): Promise<CachedIntroAudio | null> {
   if (!ttsAi) return null;
 
-  // Retry primary gemini-3.8-flash-tts once so transient hiccups never mix voices across beats
+  // Use gemini-3.8-flash-lite-tts (standard single-speaker TTS) as primary for consistent Fenrir voice
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await callGeminiTTSOnce('gemini-3.8-flash-tts', text);
+      const res = await callGeminiTTSOnce('gemini-3.8-flash-lite-tts', text);
       if (res) return res;
     } catch (err) {
       console.warn(
-        `Gemini TTS (gemini-3.8-flash-tts attempt ${attempt + 1}) failed:`,
+        `Gemini TTS (gemini-3.8-flash-lite-tts attempt ${attempt + 1}) failed:`,
         err instanceof Error ? err.message : err
       );
       if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 450));
+        await new Promise((r) => setTimeout(r, 350));
       }
     }
   }
 
   try {
-    return await callGeminiTTSOnce('gemini-3.8-flash-lite-tts', text);
+    return await callGeminiTTSOnce('gemini-3.8-flash-tts', text);
   } catch (err) {
     console.warn(
-      'Gemini TTS (gemini-3.8-flash-lite-tts) failed:',
+      'Gemini TTS (gemini-3.8-flash-tts fallback) failed:',
       err instanceof Error ? err.message : err
     );
     return null;
   }
 }
 
+async function synthesizeUnifiedWithGeminiBeats(
+  lines: string[],
+  targetTotalSec: number
+): Promise<CachedIntroAudio | null> {
+  if (!ttsAi) return null;
+
+  const clips: CachedIntroAudio[] = [];
+  for (const line of lines) {
+    const clip = await synthesizeWithGeminiTTS(line);
+    if (!clip) return null;
+    clips.push(clip);
+  }
+
+  return assembleTimedBeatsWav(clips, targetTotalSec);
+}
+
 function getOrSynthesizeUnifiedIntro(): Promise<CachedIntroAudio> {
   const lines = STORY_FLYOVER_BEATS.map((b) => b.line);
   const fullScript = lines.join('\n\n');
-  const cacheKey = `unified-intro:fenrir-v3:${fullScript.length}`;
+  const cacheKey = `unified-intro:fenrir-lite-v4:${STORY_FLYOVER_DURATION_SEC}:${fullScript.length}`;
   const cached = audioCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 
@@ -529,17 +610,23 @@ function getOrSynthesizeUnifiedIntro(): Promise<CachedIntroAudio> {
     const again = audioCache.get(cacheKey);
     if (again) return again;
 
-    const geminiAudio = await synthesizeWithGeminiTTS(fullScript);
-    if (geminiAudio) {
-      const wavBuf = Buffer.from(geminiAudio.audioBase64, 'base64');
-      const beatWindows = computeBeatWindowsFromWav(wavBuf, lines, geminiAudio.durationSec);
-      const unified: CachedIntroAudio = { ...geminiAudio, beatWindows };
-      audioCache.set(cacheKey, unified);
-      return unified;
+    const geminiUnified = await synthesizeUnifiedWithGeminiBeats(
+      lines,
+      STORY_FLYOVER_DURATION_SEC
+    );
+    if (geminiUnified) {
+      console.log(
+        `Intro TTS ready via ${geminiUnified.voice} (${geminiUnified.durationSec.toFixed(1)}s)`
+      );
+      audioCache.set(cacheKey, geminiUnified);
+      return geminiUnified;
     }
 
-    const kokoroUnified = await synthesizeUnifiedWithKokoro(lines);
+    const kokoroUnified = await synthesizeUnifiedWithKokoro(lines, STORY_FLYOVER_DURATION_SEC);
     if (kokoroUnified) {
+      console.warn(
+        `Intro TTS fell back to ${kokoroUnified.voice} (${kokoroUnified.durationSec.toFixed(1)}s)`
+      );
       audioCache.set(cacheKey, kokoroUnified);
       return kokoroUnified;
     }
@@ -554,7 +641,7 @@ function getOrSynthesizeUnifiedIntro(): Promise<CachedIntroAudio> {
 }
 
 function getOrSynthesizeBeat(text: string): Promise<CachedIntroAudio> {
-  const cacheKey = `beat:fenrir-primary:${text}`;
+  const cacheKey = `beat:fenrir-lite-v4:${text}`;
   const cached = audioCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
 

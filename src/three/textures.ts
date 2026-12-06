@@ -1367,7 +1367,7 @@ export function createPS1TexturePack(): PS1TexturePack {
     { clamp: true }
   );
 
-  // Ultra Violet Checkered Canopy / Awning (obsidian, cyan #5cf2e8, orchid violet #d966ff)
+  // Weathered Striped Awning / Canopy (faded burgundy & dusty tan canvas)
   const uvCheckeredAwning = createPs2Canvas(256, (ctx, s) => {
     const cols = 8;
     const rows = 4;
@@ -1375,52 +1375,58 @@ export function createPS1TexturePack(): PS1TexturePack {
     const ch = s / rows;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const isDark = (r + c) % 2 === 0;
-        if (isDark) {
-          ctx.fillStyle = '#0d111b';
-        } else {
-          ctx.fillStyle = ((r + Math.floor(c / 2)) % 2 === 0) ? '#5cf2e8' : '#d966ff';
-        }
+        const isDark = c % 2 === 0;
+        ctx.fillStyle = isDark ? '#5b2824' : '#c6b499';
         ctx.fillRect(c * cw, r * ch, cw, ch);
       }
     }
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = 'rgba(20, 15, 12, 0.22)';
+    for (let y = 0; y < s; y += 16) {
+      ctx.fillRect(0, y, s, 2);
+    }
+    ctx.fillStyle = '#3f2e24';
     ctx.fillRect(0, 0, s, 6);
     ctx.fillRect(0, s - 6, s, 6);
   });
   uvCheckeredAwning.repeat.set(2, 1);
 
-  // Ultra Violet Matte Obsidian Architectural Panel
+  // Soot-Stained Weathered Concrete / Slate Slab Panel
   const uvObsidianPanel = createPs2Canvas(256, (ctx, s) => {
-    ctx.fillStyle = '#111622';
+    ctx.fillStyle = '#2d2f31';
     ctx.fillRect(0, 0, s, s);
     const panelW = 64;
     const panelH = 64;
     for (let y = 0; y < s; y += panelH) {
       for (let x = 0; x < s; x += panelW) {
-        const shade = Math.round((hash2D(x >> 5, y >> 5) - 0.5) * 10);
-        ctx.fillStyle = `rgb(${18 + shade}, ${22 + shade}, ${34 + shade})`;
+        const shade = Math.round((hash2D(x >> 5, y >> 5) - 0.5) * 14);
+        ctx.fillStyle = `rgb(${48 + shade}, ${49 + shade}, ${50 + shade})`;
         ctx.fillRect(x + 2, y + 2, panelW - 4, panelH - 4);
-        ctx.fillStyle = '#090c14';
+        ctx.fillStyle = '#1b1d1f';
         ctx.fillRect(x, y, panelW, 2);
         ctx.fillRect(x, y, 2, panelH);
       }
     }
+    ctx.fillStyle = 'rgba(18, 16, 14, 0.16)';
+    for (let i = 0; i < 40; i++) {
+      const gx = hash2D(i, 11) * s;
+      const gy = hash2D(i, 23) * s;
+      ctx.fillRect(gx, gy, 10, 18);
+    }
   });
   uvObsidianPanel.repeat.set(2, 2);
 
-  // Ultra Violet Pure-White Backlit Minimalist Window Pane
+  // Warm Dusty Tungsten Window Pane
   const uvWindowGlow = createPs2Canvas(
     128,
     (ctx, s) => {
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#2b2623';
       ctx.fillRect(0, 0, s, s);
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#fef3c7';
       ctx.fillRect(8, 8, s - 16, s - 16);
       const grad = ctx.createRadialGradient(s / 2, s / 2, 6, s / 2, s / 2, s * 0.52);
-      grad.addColorStop(0, 'rgba(255,255,255,1)');
-      grad.addColorStop(0.82, 'rgba(241,245,249,0.96)');
-      grad.addColorStop(1, 'rgba(203,213,225,0.88)');
+      grad.addColorStop(0, 'rgba(254, 243, 199, 0.96)');
+      grad.addColorStop(0.82, 'rgba(245, 208, 128, 0.88)');
+      grad.addColorStop(1, 'rgba(120, 102, 78, 0.85)');
       ctx.fillStyle = grad;
       ctx.fillRect(8, 8, s - 16, s - 16);
     },
@@ -1627,25 +1633,24 @@ export function createPS1TexturePack(): PS1TexturePack {
         ctx.fillText(cleanSub, 256, 122, 456);
       }
     } else if (style === 'uv_neon') {
-      // Matte obsidian Ultra Violet plaque with sharp electric cyan & orchid violet rails
-      ctx.fillStyle = '#080c15';
+      // Aged iron street plaque fallback (legacy uv_neon style converted to gritty riveted steel)
+      ctx.fillStyle = '#1d2228';
       ctx.fillRect(0, 0, 512, 160);
-      ctx.strokeStyle = accentHex || '#5cf2e8';
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#78716c';
+      ctx.lineWidth = 6;
       ctx.strokeRect(8, 8, 496, 144);
-      const secondary = (accentHex || '').toLowerCase() === '#d966ff' ? '#5cf2e8' : '#d966ff';
-      ctx.fillStyle = secondary;
+      ctx.fillStyle = '#b45309';
       ctx.fillRect(14, 14, 484, 5);
       ctx.fillRect(14, 141, 484, 5);
 
-      ctx.fillStyle = fgHex || '#f8fafc';
+      ctx.fillStyle = fgHex || '#f5efe6';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       const fontSize = cleanTitle.length > 22 ? 28 : cleanTitle.length > 15 ? 34 : 42;
       ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       ctx.fillText(cleanTitle, 256, cleanSub ? 66 : 82, 462);
       if (cleanSub) {
-        ctx.fillStyle = secondary;
+        ctx.fillStyle = '#d6d3d1';
         ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.fillText(cleanSub, 256, 114, 456);
       }

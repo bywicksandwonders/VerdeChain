@@ -282,7 +282,7 @@ export function buildVenueInterior(
         venue.archetype === 'residential'
       ? 'awning'
       : venue.archetype === 'bunker_ops'
-      ? 'uv_neon'
+      ? 'metal'
       : 'metal';
   const backSignTex = textures.createSignBoardTexture(
     venue.name,

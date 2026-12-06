@@ -31,42 +31,42 @@ export interface IntroSubtitleBeat {
   location: string;
 }
 
-export const STORY_FLYOVER_DURATION_SEC = 38.0;
+export const STORY_FLYOVER_DURATION_SEC = 58.0;
 
 export const STORY_FLYOVER_BEATS: IntroSubtitleBeat[] = [
   {
     startSec: 0,
-    endSec: 5.9,
+    endSec: 9.2,
     location: 'Westside · Maple & Oak Park',
     line: 'Ten years have past, and your old block still carries the same scars—boarded rowhouses and a dry park fountain.',
   },
   {
-    startSec: 5.9,
-    endSec: 12.7,
+    startSec: 9.2,
+    endSec: 19.8,
     location: 'Old Foundry Row · Mill District',
     line: 'Along Foundry Row, brick mills sit behind chain-link fences while The Cult bleeds the people with street tax and perpetual debt.',
   },
   {
-    startSec: 12.7,
-    endSec: 18.2,
+    startSec: 19.8,
+    endSec: 29.2,
     location: 'Civic Square & Midtown',
     line: 'Civic Square went quiet years ago, yet hometown allies like Tasha and Doctor Hash are still holding out.',
   },
   {
-    startSec: 18.2,
-    endSec: 24.2,
+    startSec: 29.2,
+    endSec: 38.8,
     location: 'Mercy Clinic & Carnegie Library',
     line: 'From Mercy Clinic to Carnegie Library, every shopfront you reopen steals turf straight out from under The Cult.',
   },
   {
-    startSec: 24.2,
-    endSec: 28.5,
+    startSec: 38.8,
+    endSec: 46.5,
     location: 'Oak & 4th District · Your Hometown',
     line: 'You know how to help rebuild your hometown. Use your grow skills to stack LTC.',
   },
   {
-    startSec: 28.5,
-    endSec: 38.0,
+    startSec: 46.5,
+    endSec: 58.0,
     location: '208 Maple Rowhouse',
     line: 'Everything you need to get started sits inside your old home. Use your Litecoin wisely and stay strapped. "They" will be coming after you. Reclaim your town and eliminate The Cult.',
   },
