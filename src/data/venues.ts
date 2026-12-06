@@ -34,17 +34,21 @@ export type VenuePerkType = 'ltc_bonus' | 'heat_drop' | 'demand_boost' | 'supply
 
 export interface VenueDef {
   id: string;
-  sourceKind: 'business' | 'building' | 'civic';
+  sourceKind: 'business' | 'building' | 'civic' | 'tasha';
   sourceId: string;
   buildingId?: string;
   name: string;
   subtitle: string;
   archetype: VenueArchetype;
   openAirOnly?: boolean;
+  isRooftop?: boolean;
+  alwaysEnterable?: boolean;
   doorX: number;
+  doorY?: number;
   doorZ: number;
   doorFacing: number;
   spawnOutX: number;
+  spawnOutY?: number;
   spawnOutZ: number;
   roomWidth: number;
   roomDepth: number;
@@ -506,16 +510,19 @@ export const VENUE_DEFS: VenueDef[] = [
     sourceId: 'biz_roof_hydro',
     buildingId: 'b_sw_2',
     name: 'Oak Rooftop Hydro & Garden',
-    subtitle: 'Rooftop Urban Farm · Local Partner',
+    subtitle: 'Rooftop Conservatory · Local Partner',
     archetype: 'pharmacy',
-    openAirOnly: true,
-    doorX: -31.8,
-    doorZ: 10.7,
-    doorFacing: Math.PI,
-    spawnOutX: -31.8,
-    spawnOutZ: 10.7,
-    roomWidth: 5.8,
-    roomDepth: 5.6,
+    isRooftop: true,
+    alwaysEnterable: true,
+    doorX: -31.18,
+    doorY: 6.66,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    spawnOutX: -30.15,
+    spawnOutY: 6.66,
+    spawnOutZ: 9.9,
+    roomWidth: 9.2,
+    roomDepth: 7.6,
     wallColor: '#1f3a2e',
     accentColor: '#10b981',
     floorStyle: 'tile',
@@ -541,16 +548,19 @@ export const VENUE_DEFS: VenueDef[] = [
     sourceId: 'biz_roof_lounge',
     buildingId: 'b_cs_1',
     name: 'Vinyl & Sky Rooftop Lounge',
-    subtitle: 'Rooftop Acoustic Patio · Local Partner',
+    subtitle: 'Rooftop Acoustic Studio · Local Partner',
     archetype: 'lounge',
-    openAirOnly: true,
-    doorX: -5.2,
-    doorZ: 10.7,
-    doorFacing: Math.PI,
-    spawnOutX: -5.2,
-    spawnOutZ: 10.7,
-    roomWidth: 6.0,
-    roomDepth: 5.6,
+    isRooftop: true,
+    alwaysEnterable: true,
+    doorX: -4.68,
+    doorY: 6.86,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    spawnOutX: -3.6,
+    spawnOutY: 6.86,
+    spawnOutZ: 9.9,
+    roomWidth: 9.2,
+    roomDepth: 7.6,
     wallColor: '#2e2545',
     accentColor: '#eab308',
     floorStyle: 'wood',
@@ -575,16 +585,19 @@ export const VENUE_DEFS: VenueDef[] = [
     sourceId: 'biz_roof_apothecary',
     buildingId: 'b_se_2',
     name: 'Commons Rooftop Apothecary',
-    subtitle: 'Rooftop Botanical Terrace · Local Partner',
+    subtitle: 'Rooftop Botanical Pavilion · Local Partner',
     archetype: 'pharmacy',
-    openAirOnly: true,
-    doorX: 33.0,
-    doorZ: 10.8,
-    doorFacing: Math.PI,
-    spawnOutX: 33.0,
-    spawnOutZ: 10.8,
-    roomWidth: 7.2,
-    roomDepth: 5.8,
+    isRooftop: true,
+    alwaysEnterable: true,
+    doorX: 33.32,
+    doorY: 7.46,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    spawnOutX: 34.4,
+    spawnOutY: 7.46,
+    spawnOutZ: 9.9,
+    roomWidth: 9.4,
+    roomDepth: 7.6,
     wallColor: '#263d35',
     accentColor: '#22c55e',
     floorStyle: 'wood',
@@ -610,16 +623,19 @@ export const VENUE_DEFS: VenueDef[] = [
     sourceId: 'biz_roof_skyexchange',
     buildingId: 'b_cn_4',
     name: 'Copper Kettle Sky Terrace',
-    subtitle: 'Rooftop Roastery & Bar · Deed Buyout',
+    subtitle: 'Rooftop Roastery Penthouse · Deed Buyout',
     archetype: 'bakery',
-    openAirOnly: true,
-    doorX: 5.5,
-    doorZ: -22.4,
-    doorFacing: 0,
-    spawnOutX: 5.5,
-    spawnOutZ: -22.4,
-    roomWidth: 6.0,
-    roomDepth: 6.0,
+    isRooftop: true,
+    alwaysEnterable: true,
+    doorX: 4.98,
+    doorY: 7.46,
+    doorZ: -21.45,
+    doorFacing: -Math.PI / 2,
+    spawnOutX: 3.9,
+    spawnOutY: 7.46,
+    spawnOutZ: -21.45,
+    roomWidth: 9.2,
+    roomDepth: 7.6,
     wallColor: '#402f25',
     accentColor: '#f59e0b',
     floorStyle: 'wood',
@@ -636,6 +652,44 @@ export const VENUE_DEFS: VenueDef[] = [
     },
     perkTitle: 'Skyline Espresso Draw',
     perkActionLabel: 'Collect Terrace Counter Draw',
+    perkType: 'ltc_bonus',
+  },
+  {
+    id: 'roof_tasha_coop',
+    sourceKind: 'tasha',
+    sourceId: 'tasha_coop',
+    buildingId: 'b_nw_5',
+    name: 'Oak Co-Op Roof Node House',
+    subtitle: 'Foundry Press Roof · ASIC Switchgear & LTC Pool',
+    archetype: 'bunker_ops',
+    isRooftop: true,
+    alwaysEnterable: true,
+    doorX: -41.18,
+    doorY: 7.86,
+    doorZ: -11.05,
+    doorFacing: Math.PI / 2,
+    spawnOutX: -40.1,
+    spawnOutY: 7.86,
+    spawnOutZ: -11.05,
+    roomWidth: 9.4,
+    roomDepth: 7.6,
+    wallColor: '#1f2b3a',
+    accentColor: '#38bdf8',
+    floorStyle: 'concrete',
+    npcName: 'Tasha',
+    npcRole: 'LTC Co-Op Lead',
+    npcLook: {
+      gender: 'female',
+      skinTone: '#9e623d',
+      hairOrHat: 'ponytail',
+      hairColor: '#0f172a',
+      eyeStyle: 'focused',
+      facialHair: 'none',
+      glasses: 'shades',
+      outfitColor: '#0284c7',
+    },
+    perkTitle: 'Co-Op Hash Pool Rebate',
+    perkActionLabel: 'Claim Rooftop Hash Dividend',
     perkType: 'ltc_bonus',
   },
 
@@ -954,7 +1008,7 @@ export const VENUE_DEFS: VenueDef[] = [
     doorX: -8.24,
     doorZ: -22.4,
     doorFacing: -Math.PI / 2,
-    spawnOutX: -9.65,
+    spawnOutX: -9.85,
     spawnOutZ: -22.4,
     roomWidth: 9.8,
     roomDepth: 8.4,
@@ -1262,6 +1316,9 @@ export function getVenueLevel(state: GameState, venue: VenueDef): number {
   if (venue.sourceKind === 'building') {
     return state.buildingUpgrades?.[venue.sourceId] ?? 0;
   }
+  if (venue.sourceKind === 'tasha') {
+    return state.tashaMining?.tier ?? 0;
+  }
   const id = venue.sourceId as CityUpgradeId;
   return state.civicLevels?.[id] ?? (state.cityUpgrades?.[id] ? 1 : 0);
 }
@@ -1272,6 +1329,9 @@ export function getVenueSourceInfo(venue: VenueDef) {
   }
   if (venue.sourceKind === 'building') {
     return BUILDING_RENOVATIONS.find((b) => b.buildingId === venue.sourceId) || null;
+  }
+  if (venue.sourceKind === 'tasha') {
+    return null;
   }
   return CITY_UPGRADES.find((u) => u.id === venue.sourceId) || null;
 }

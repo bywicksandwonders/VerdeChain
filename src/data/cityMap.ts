@@ -189,6 +189,34 @@ export interface CivicLotSpot {
   facing: number;
 }
 
+export interface RooftopStructureSpec {
+  id: string;
+  venueId: string;
+  buildingId: string;
+  title: string;
+  subtitle: string;
+  deckY: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+  doorX: number;
+  doorZ: number;
+  doorFacing: number;
+  accentColor: string;
+  roofTone: string;
+  wallTone: string;
+  style: 'conservatory' | 'studio' | 'apothecary' | 'skyexchange' | 'nodehouse';
+}
+
+export interface CityColliderState {
+  civicLevels?: Partial<Record<CityUpgradeId, number>>;
+  cityUpgrades?: Partial<Record<CityUpgradeId, boolean>>;
+  ownedBusinesses?: Partial<Record<CityBusinessId, { level: number }>>;
+  tashaMining?: { tier: number };
+}
+
 export const CITY_BOUNDS = {
   minX: -48,
   maxX: 48,
@@ -1633,38 +1661,265 @@ export const GREENWAY_FEATURE_COLLIDERS: AABBBox[] = [
   { minX: -28.65, maxX: -26.55, minZ: 18.62, maxZ: 18.92 },
 ];
 
-// Footprint colliders aligned to each civic landmark's main structure, benches, poles & parked emergency vehicles
-const CIVIC_LANDMARK_COLLIDERS: AABBBox[] = [
-  // newApartments towers & lobby podium
-  { minX: -41.0, maxX: -32.0, minZ: 27.1, maxZ: 31.8 },
-  // publicLibrary reading hall, porch benches & portico columns (West entrance steps at x=-2.5 stay clear!)
-  { minX: -2.2, maxX: 4.1, minZ: 17.0, maxZ: 22.25 },
-  { minX: -3.96, maxX: -3.24, minZ: 16.44, maxZ: 17.76 },
-  { minX: -3.96, maxX: -3.24, minZ: 21.44, maxZ: 22.76 },
-  { minX: -2.98, maxX: -2.52, minZ: 17.78, maxZ: 18.22 },
-  { minX: -2.98, maxX: -2.52, minZ: 18.83, maxZ: 19.27 },
-  { minX: -2.98, maxX: -2.52, minZ: 19.93, maxZ: 20.37 },
-  { minX: -2.98, maxX: -2.52, minZ: 20.98, maxZ: 21.42 },
-  // publicSchool main hall + STEM wing + portico + bleachers + flagpole + hoop post
-  { minX: -37.25, maxX: -28.05, minZ: -30.25, maxZ: -25.75 },
-  { minX: -35.0, maxX: -32.6, minZ: -25.8, maxZ: -25.0 },
-  { minX: -26.7, maxX: -25.7, minZ: -28.25, maxZ: -24.55 },
-  { minX: -36.32, maxX: -35.88, minZ: -25.12, maxZ: -24.68 },
-  { minX: -28.32, maxX: -27.88, minZ: -29.72, maxZ: -29.28 },
-  // policeStation precinct building + lamp posts + parked patrol cruisers
-  { minX: 26.65, maxX: 34.95, minZ: -29.05, maxZ: -24.18 },
-  { minX: 32.5, maxX: 34.7, minZ: -24.3, maxZ: -21.6 },
-  { minX: 26.65, maxX: 28.75, minZ: -24.25, maxZ: -21.6 },
-  { minX: 28.88, maxX: 29.32, minZ: -24.87, maxZ: -24.43 },
-  { minX: 32.28, maxX: 32.72, minZ: -24.87, maxZ: -24.43 },
-  // fireStation hall + hose tower + parked fire engine
-  { minX: 21.95, maxX: 29.75, minZ: 21.5, maxZ: 25.75 },
-  { minX: 22.4, maxX: 25.1, minZ: 20.0, maxZ: 21.55 },
-  // communityHospital main wing + solarium pier + parked ambulance
-  { minX: 35.35, maxX: 42.25, minZ: 20.7, maxZ: 25.95 },
-  { minX: 35.25, maxX: 35.95, minZ: 23.05, maxZ: 23.75 },
-  { minX: 39.85, maxX: 42.35, minZ: 19.55, maxZ: 21.05 },
+interface HeightAABBCollider {
+  box: AABBBox;
+  minY?: number;
+  maxY: number;
+}
+
+function getColliderCivicLevel(state: CityColliderState | undefined, id: CityUpgradeId): number {
+  if (!state) return 0;
+  return state.civicLevels?.[id] ?? (state.cityUpgrades?.[id] ? 1 : 0);
+}
+
+export const ROOFTOP_STRUCTURES: RooftopStructureSpec[] = [
+  {
+    id: 'roof_struct_hydro',
+    venueId: 'biz_roof_hydro',
+    buildingId: 'b_sw_2',
+    title: 'OAK CONSERVATORY',
+    subtitle: 'ROOFTOP HYDRO HOUSE',
+    deckY: 6.66,
+    minX: -34.2,
+    maxX: -31.2,
+    minZ: 8.4,
+    maxZ: 11.4,
+    height: 2.45,
+    doorX: -31.18,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    accentColor: '#22c55e',
+    roofTone: '#064e3b',
+    wallTone: '#d1fae5',
+    style: 'conservatory',
+  },
+  {
+    id: 'roof_struct_lounge',
+    venueId: 'biz_roof_lounge',
+    buildingId: 'b_cs_1',
+    title: 'SKYLINE VINYL CLUB',
+    subtitle: 'ACOUSTIC ROOF LOUNGE',
+    deckY: 6.86,
+    minX: -7.7,
+    maxX: -4.7,
+    minZ: 8.4,
+    maxZ: 11.4,
+    height: 2.5,
+    doorX: -4.68,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    accentColor: '#a855f7',
+    roofTone: '#2e1065',
+    wallTone: '#312e81',
+    style: 'studio',
+  },
+  {
+    id: 'roof_struct_apothecary',
+    venueId: 'biz_roof_apothecary',
+    buildingId: 'b_se_2',
+    title: 'BOTANICAL SUNROOM',
+    subtitle: 'ROOFTOP APOTHECARY',
+    deckY: 7.46,
+    minX: 29.9,
+    maxX: 33.3,
+    minZ: 8.4,
+    maxZ: 11.4,
+    height: 2.5,
+    doorX: 33.32,
+    doorZ: 9.9,
+    doorFacing: Math.PI / 2,
+    accentColor: '#14b8a6',
+    roofTone: '#134e4a',
+    wallTone: '#ccfbf1',
+    style: 'apothecary',
+  },
+  {
+    id: 'roof_struct_skyexchange',
+    venueId: 'biz_roof_skyexchange',
+    buildingId: 'b_cn_4',
+    title: 'KETTLE SKY PAVILION',
+    subtitle: 'PENTHOUSE EXCHANGE',
+    deckY: 7.46,
+    minX: 5.0,
+    maxX: 8.0,
+    minZ: -23.0,
+    maxZ: -19.9,
+    height: 2.5,
+    doorX: 4.98,
+    doorZ: -21.45,
+    doorFacing: -Math.PI / 2,
+    accentColor: '#f59e0b',
+    roofTone: '#451a03',
+    wallTone: '#fef3c7',
+    style: 'skyexchange',
+  },
+  {
+    id: 'roof_struct_tasha',
+    venueId: 'roof_tasha_coop',
+    buildingId: 'b_nw_5',
+    title: 'OAK HASH NODE HOUSE',
+    subtitle: 'CO-OP MINING ANNEX',
+    deckY: 7.86,
+    minX: -44.4,
+    maxX: -41.2,
+    minZ: -12.6,
+    maxZ: -9.5,
+    height: 2.45,
+    doorX: -41.18,
+    doorZ: -11.05,
+    doorFacing: Math.PI / 2,
+    accentColor: '#38bdf8',
+    roofTone: '#082f49',
+    wallTone: '#334155',
+    style: 'nodehouse',
+  },
 ];
+
+// Ground-level civic landmark colliders (used when civic lot >= Lv.1; fallback for static checks includes main footprints)
+const CIVIC_LANDMARK_HEIGHT_COLLIDERS: HeightAABBCollider[] = [
+  // newApartments towers & lobby podium
+  { box: { minX: -41.0, maxX: -32.0, minZ: 27.1, maxZ: 31.8 }, maxY: 11.0 },
+  // publicLibrary reading hall, porch benches & portico columns (West entrance steps at x=-2.5 stay clear!)
+  { box: { minX: -2.2, maxX: 4.1, minZ: 17.0, maxZ: 22.25 }, maxY: 7.8 },
+  { box: { minX: -3.96, maxX: -3.24, minZ: 16.44, maxZ: 17.76 }, maxY: 1.4 },
+  { box: { minX: -3.96, maxX: -3.24, minZ: 21.44, maxZ: 22.76 }, maxY: 1.4 },
+  { box: { minX: -2.98, maxX: -2.52, minZ: 17.78, maxZ: 18.22 }, maxY: 4.0 },
+  { box: { minX: -2.98, maxX: -2.52, minZ: 18.83, maxZ: 19.27 }, maxY: 4.0 },
+  { box: { minX: -2.98, maxX: -2.52, minZ: 19.93, maxZ: 20.37 }, maxY: 4.0 },
+  { box: { minX: -2.98, maxX: -2.52, minZ: 20.98, maxZ: 21.42 }, maxY: 4.0 },
+  // publicSchool main hall + STEM wing + portico + bleachers + flagpole + hoop post
+  { box: { minX: -37.25, maxX: -28.05, minZ: -30.25, maxZ: -25.75 }, maxY: 10.5 },
+  { box: { minX: -35.0, maxX: -32.6, minZ: -25.8, maxZ: -25.0 }, maxY: 3.0 },
+  { box: { minX: -26.7, maxX: -25.7, minZ: -28.25, maxZ: -24.55 }, maxY: 1.8 },
+  { box: { minX: -36.32, maxX: -35.88, minZ: -25.12, maxZ: -24.68 }, maxY: 4.6 },
+  { box: { minX: -28.32, maxX: -27.88, minZ: -29.72, maxZ: -29.28 }, maxY: 3.0 },
+  // policeStation precinct building + lamp posts + parked patrol cruisers
+  { box: { minX: 26.65, maxX: 34.95, minZ: -29.05, maxZ: -24.18 }, maxY: 8.2 },
+  { box: { minX: 32.5, maxX: 34.7, minZ: -24.3, maxZ: -21.6 }, maxY: 1.6 },
+  { box: { minX: 26.65, maxX: 28.75, minZ: -24.25, maxZ: -21.6 }, maxY: 1.6 },
+  { box: { minX: 28.88, maxX: 29.32, minZ: -24.87, maxZ: -24.43 }, maxY: 2.1 },
+  { box: { minX: 32.28, maxX: 32.72, minZ: -24.87, maxZ: -24.43 }, maxY: 2.1 },
+  // fireStation hall + hose tower + parked fire engine
+  { box: { minX: 21.95, maxX: 29.75, minZ: 21.5, maxZ: 25.75 }, maxY: 9.6 },
+  { box: { minX: 22.4, maxX: 25.1, minZ: 20.0, maxZ: 21.55 }, maxY: 1.9 },
+  // communityHospital main wing + solarium pier + parked ambulance
+  { box: { minX: 35.35, maxX: 42.25, minZ: 20.7, maxZ: 25.95 }, maxY: 10.2 },
+  { box: { minX: 35.25, maxX: 35.95, minZ: 23.05, maxZ: 23.75 }, maxY: 4.0 },
+  { box: { minX: 39.85, maxX: 42.35, minZ: 19.55, maxZ: 21.05 }, maxY: 1.6 },
+];
+
+const CIVIC_LANDMARK_COLLIDERS: AABBBox[] = CIVIC_LANDMARK_HEIGHT_COLLIDERS.map((c) => c.box);
+
+// Exact Lv.0 slum-lot & greenway-park colliders when a civic lot is at Lv.0 (matches buildSlumLotDecals in WorldEngine.ts)
+function getCivicSlumLotColliders(lot: CivicSlumLot): HeightAABBCollider[] {
+  const hw = lot.w / 2;
+  const hd = lot.d / 2;
+  const res: HeightAABBCollider[] = [];
+  // 4 steel perimeter posts on all slum lots
+  for (const px of [-hw + 0.4, hw - 0.4]) {
+    for (const pz of [-hd + 0.4, hd - 0.4]) {
+      res.push({
+        box: { minX: lot.x + px - 0.14, maxX: lot.x + px + 0.14, minZ: lot.z + pz - 0.14, maxZ: lot.z + pz + 0.14 },
+        maxY: 1.9,
+      });
+    }
+  }
+  if (lot.upgradeId === 'greenwayPark') {
+    for (const box of GREENWAY_FEATURE_COLLIDERS) {
+      res.push({ box, maxY: 3.1 });
+    }
+    return res;
+  }
+  if (lot.upgradeId === 'newApartments') {
+    // Shanty 1 & Shanty 2 + burn barrel + sign posts
+    res.push(
+      { box: { minX: lot.x - 3.85, maxX: lot.x - 0.15, minZ: lot.z - 2.85, maxZ: lot.z + 0.45 }, maxY: 2.6 },
+      { box: { minX: lot.x + 0.35, maxX: lot.x + 3.65, minZ: lot.z - 1.85, maxZ: lot.z + 1.25 }, maxY: 2.5 },
+      { box: { minX: lot.x + 1.25, maxX: lot.x + 1.95, minZ: lot.z - 2.55, maxZ: lot.z - 1.85 }, maxY: 1.2 }
+    );
+  } else {
+    const sw = lot.w * 0.72;
+    const sd = lot.d * 0.66;
+    const sh = lot.upgradeId === 'communityHospital' ? 4.0 : 3.5;
+    // Condemned brick/tin shell + rubble barrier + chemical drum
+    res.push(
+      { box: { minX: lot.x - sw / 2 - 0.1, maxX: lot.x + sw / 2 + 0.1, minZ: lot.z - sd / 2 - 0.1, maxZ: lot.z + sd / 2 + 0.1 }, maxY: sh },
+      { box: { minX: lot.x - sw * 0.2 - 1.22, maxX: lot.x - sw * 0.2 + 1.22, minZ: lot.z + sd / 2 + 0.66, maxZ: lot.z + sd / 2 + 1.14 }, maxY: 1.0 },
+      { box: { minX: lot.x + sw * 0.32 - 0.3, maxX: lot.x + sw * 0.32 + 0.3, minZ: lot.z + sd / 2 + 0.55, maxZ: lot.z + sd / 2 + 1.15 }, maxY: 1.1 }
+    );
+  }
+  return res;
+}
+
+function getCivicActiveHeightColliders(state: CityColliderState | undefined, feetY: number): AABBBox[] {
+  const out: AABBBox[] = [];
+  for (const lot of CIVIC_SLUM_LOTS) {
+    const lvl = getColliderCivicLevel(state, lot.upgradeId);
+    if (lvl <= 0) {
+      for (const c of getCivicSlumLotColliders(lot)) {
+        if (feetY < c.maxY - 0.1 && (c.minY === undefined || feetY >= c.minY)) {
+          out.push(c.box);
+        }
+      }
+      continue;
+    }
+
+    if (lot.upgradeId === 'greenwayPark') {
+      for (const box of GREENWAY_FEATURE_COLLIDERS) {
+        if (feetY < 3.1) out.push(box);
+      }
+      // East pergola only built at Lv.3, fountain/trees/benches at Lv.1, gazebo at Lv.2+
+      continue;
+    }
+
+    if (lot.upgradeId === 'newApartments') {
+      const hLimit = lvl >= 3 ? 11.0 : 8.2;
+      if (feetY < hLimit) out.push({ minX: -41.0, maxX: -32.0, minZ: 27.1, maxZ: 31.8 });
+    } else if (lot.upgradeId === 'publicLibrary') {
+      if (feetY < (lvl >= 3 ? 7.8 : 5.2)) out.push({ minX: -2.2, maxX: 4.1, minZ: 17.0, maxZ: 22.25 });
+      if (lvl >= 2 && feetY < 4.1) {
+        out.push(
+          { minX: -3.96, maxX: -3.24, minZ: 16.44, maxZ: 17.76 },
+          { minX: -3.96, maxX: -3.24, minZ: 21.44, maxZ: 22.76 },
+          { minX: -2.98, maxX: -2.52, minZ: 17.78, maxZ: 18.22 },
+          { minX: -2.98, maxX: -2.52, minZ: 18.83, maxZ: 19.27 },
+          { minX: -2.98, maxX: -2.52, minZ: 19.93, maxZ: 20.37 },
+          { minX: -2.98, maxX: -2.52, minZ: 20.98, maxZ: 21.42 }
+        );
+      }
+    } else if (lot.upgradeId === 'publicSchool') {
+      if (feetY < (lvl >= 3 ? 10.5 : 7.0)) out.push({ minX: -37.25, maxX: -28.05, minZ: -30.25, maxZ: -25.75 });
+      if (feetY < 3.0) {
+        out.push(
+          { minX: -35.0, maxX: -32.6, minZ: -25.8, maxZ: -25.0 },
+          { minX: -28.32, maxX: -27.88, minZ: -29.72, maxZ: -29.28 }
+        );
+      }
+      if (feetY < 4.6) out.push({ minX: -36.32, maxX: -35.88, minZ: -25.12, maxZ: -24.68 });
+      if (lvl >= 2 && feetY < 4.4) {
+        out.push({ minX: -26.7, maxX: -25.7, minZ: -28.25, maxZ: -24.55 });
+      }
+    } else if (lot.upgradeId === 'policeStation') {
+      if (feetY < (lvl >= 3 ? 8.2 : 6.0)) out.push({ minX: 26.65, maxX: 34.95, minZ: -29.05, maxZ: -24.18 });
+      if (feetY < 1.6) out.push({ minX: 32.5, maxX: 34.7, minZ: -24.3, maxZ: -21.6 });
+      if (lvl >= 2 && feetY < 1.6) out.push({ minX: 26.65, maxX: 28.75, minZ: -24.25, maxZ: -21.6 });
+      if (feetY < 2.1) {
+        out.push(
+          { minX: 28.88, maxX: 29.32, minZ: -24.87, maxZ: -24.43 },
+          { minX: 32.28, maxX: 32.72, minZ: -24.87, maxZ: -24.43 }
+        );
+      }
+    } else if (lot.upgradeId === 'fireStation') {
+      if (feetY < (lvl >= 2 ? 9.6 : 8.0)) out.push({ minX: 21.95, maxX: 29.75, minZ: 21.5, maxZ: 25.75 });
+      if (feetY < 1.9) out.push({ minX: 22.4, maxX: 25.1, minZ: 20.0, maxZ: 21.55 });
+    } else if (lot.upgradeId === 'communityHospital') {
+      if (feetY < (lvl >= 3 ? 10.2 : 7.6)) out.push({ minX: 35.35, maxX: 42.25, minZ: 20.7, maxZ: 25.95 });
+      if (lvl >= 2 && feetY < 4.0) out.push({ minX: 35.25, maxX: 35.95, minZ: 23.05, maxZ: 23.75 });
+      if (feetY < 1.6) out.push({ minX: 39.85, maxX: 42.35, minZ: 19.55, maxZ: 21.05 });
+    }
+  }
+  return out;
+}
 
 const STREET_PROP_COLLIDERS: AABBBox[] = [
   // Dumpsters (placed neatly in alleys clear of sidewalk walking lanes)
@@ -1815,10 +2070,54 @@ export const TASHA_MINING_SPOT: SpecialNpcSpot = {
 };
 
 export const TASHA_ROOF_RIG_SPOT = {
-  x: -41.6,
-  z: -10.5,
+  x: -42.5,
+  z: -8.65,
   y: 7.86,
 };
+
+// Brownstone stoops (two-step front porches + railings on 208 Maple & St. Jude Terrace)
+const BROWNSTONE_STOOP_COLLIDERS: AABBBox[] = [
+  { minX: -46.28, maxX: -44.12, minZ: 28.18, maxZ: 29.32 },
+  { minX: -9.3, maxX: -8.18, minZ: -23.48, maxZ: -21.32 },
+];
+
+// Ground-level NPC stands, crates, kiosks, and steel stair support columns
+const GROUND_PROP_AND_NPC_COLLIDERS: HeightAABBCollider[] = [
+  // Doctor Hash NPC + Mercy Clinic medical crate
+  { box: { minX: 36.88, maxX: 37.52, minZ: 18.98, maxZ: 19.62 }, maxY: 2.0 },
+  { box: { minX: 37.62, maxX: 38.28, minZ: 18.95, maxZ: 19.49 }, maxY: 1.5 },
+  // Tasha NPC + Co-Op ASIC kiosk
+  { box: { minX: -35.72, maxX: -35.08, minZ: 6.88, maxZ: 7.52 }, maxY: 2.0 },
+  { box: { minX: -36.52, maxX: -35.8, minZ: 6.88, maxZ: 7.36 }, maxY: 1.8 },
+  // Brownstone stoops
+  ...BROWNSTONE_STOOP_COLLIDERS.map((box) => ({ box, maxY: 1.6 })),
+];
+
+// Structural steel support columns beneath elevated landings & balconies
+const ELEVATED_DECK_POST_COLLIDERS: HeightAABBCollider[] = (() => {
+  const posts: HeightAABBCollider[] = [];
+  for (const surf of ELEVATED_DECK_SURFACES) {
+    if (surf.rampAxis || surf.isRooftopDeck) continue;
+    if (surf.id === 'b_cn_5_terrace_3f') {
+      const px = surf.maxX - 0.18;
+      const pz = surf.minZ + 0.18;
+      posts.push({
+        box: { minX: px - 0.11, maxX: px + 0.11, minZ: pz - 0.11, maxZ: pz + 0.11 },
+        maxY: surf.y - 0.48,
+      });
+    } else {
+      for (const px of [surf.minX + 0.16, surf.maxX - 0.16]) {
+        for (const pz of [surf.minZ + 0.16, surf.maxZ - 0.16]) {
+          posts.push({
+            box: { minX: px - 0.1, maxX: px + 0.1, minZ: pz - 0.1, maxZ: pz + 0.1 },
+            maxY: surf.y - 0.48,
+          });
+        }
+      }
+    }
+  }
+  return posts;
+})();
 
 const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
   ...CIVIC_LANDMARK_COLLIDERS,
@@ -1826,6 +2125,7 @@ const BASE_STATIC_CITY_COLLIDERS: AABBBox[] = [
   ...GREENWAY_FEATURE_COLLIDERS,
   ...STREET_PROP_COLLIDERS,
   ...ARMS_BOOTH_COLLIDERS,
+  ...BROWNSTONE_STOOP_COLLIDERS,
 ];
 
 export const CITY_COLLIDERS: AABBBox[] = [
@@ -1910,49 +2210,275 @@ export const CITY_COLLIDERS_3F: AABBBox[] = CITY_COLLIDERS_2F.map((box) => {
   return box;
 });
 
-export function getActiveCityColliders(feetY: number, includeCars = true): AABBBox[] {
-  if (feetY >= 1.55) {
-    const buildingBoxes: AABBBox[] = [];
-    for (const b of CITY_BUILDINGS) {
-      if (b.id === 'b_cn_5' && feetY >= 5.0) {
-        buildingBoxes.push({ minX: -5.22, maxX: 1.42, minZ: -35.12, maxZ: -29.28 });
-        continue;
+function getDynamicUpgradeGroundColliders(state: CityColliderState | undefined): AABBBox[] {
+  if (!state) return [];
+  const boxes: AABBBox[] = [];
+
+  // Solar LED streetlights (mirrors build/syncCityCivic tier1..3)
+  const lightsLvl = getColliderCivicLevel(state, 'streetlights');
+  if (lightsLvl > 0) {
+    const lamps: Array<[number, number]> = [
+      [-28.5, 4.6],
+      [28.5, -4.6],
+      [-1.5, 4.6],
+      [1.5, -4.6],
+      [-17.9, -16.5],
+      [17.9, 16.5],
+      ...(lightsLvl >= 2
+        ? ([
+            [-37.8, -4.55],
+            [37.8, 4.55],
+            [-10.1, 18.5],
+            [10.1, -18.5],
+          ] as Array<[number, number]>)
+        : []),
+      ...(lightsLvl >= 3
+        ? ([
+            [-17.9, 26.5],
+            [17.9, -26.5],
+            [-10.1, -28.0],
+            [10.1, 28.0],
+          ] as Array<[number, number]>)
+        : []),
+    ];
+    for (const [lx, lz] of lamps) {
+      boxes.push({ minX: lx - 0.16, maxX: lx + 0.16, minZ: lz - 0.16, maxZ: lz + 0.16 });
+    }
+  }
+
+  // Smart Transit Shelters (mirrors build/syncCityCivic tier1..3 back panel + seat/post + route sign)
+  const transitLvl = getColliderCivicLevel(state, 'transitShelters');
+  if (transitLvl > 0) {
+    const shelters: Array<[number, number, number]> = [
+      [-18.0, 14.2, Math.PI / 2],
+      [18.15, -22.4, -Math.PI / 2],
+      ...(transitLvl >= 2
+        ? ([
+            [-10.0, 15.6, -Math.PI / 2],
+            [10.0, -15.2, Math.PI / 2],
+          ] as Array<[number, number, number]>)
+        : []),
+      ...(transitLvl >= 3
+        ? ([
+            [-41.2, 4.65, Math.PI],
+            [36.2, -4.65, 0],
+          ] as Array<[number, number, number]>)
+        : []),
+    ];
+    for (const [sx, sz, rot] of shelters) {
+      // Transform back panel, bench seat, and glowing route sign post safely by rot
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
+      const corners = [
+        [-1.32, -0.52],
+        [1.45, -0.52],
+        [1.45, 0.38],
+        [-1.32, 0.38],
+      ];
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const [lx, lz] of corners) {
+        const wx = sx + lx * cos + lz * sin;
+        const wz = sz - lx * sin + lz * cos;
+        if (wx < minX) minX = wx;
+        if (wx > maxX) maxX = wx;
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
       }
-      if (b.h > feetY - 0.45) {
-        buildingBoxes.push({
-          minX: b.x - b.w / 2 - 0.02,
-          maxX: b.x + b.w / 2 + 0.02,
-          minZ: b.z - b.d / 2 - 0.02,
-          maxZ: b.z + b.d / 2 + 0.02,
+      boxes.push({ minX, maxX, minZ, maxZ });
+    }
+  }
+
+  return boxes;
+}
+
+export function getRooftopColliders(feetY: number, state?: CityColliderState): AABBBox[] {
+  if (feetY < 4.5) return [];
+  const boxes: AABBBox[] = [];
+
+  for (const st of ROOFTOP_STRUCTURES) {
+    if (feetY >= st.deckY - 1.6 && feetY <= st.deckY + st.height + 0.5) {
+      boxes.push({ minX: st.minX, maxX: st.maxX, minZ: st.minZ, maxZ: st.maxZ });
+    }
+  }
+
+  // Rooftop grant/deed pedestals & proprietor hosts (at CITY_BUSINESS_SPOTS where y !== undefined)
+  for (const spot of CITY_BUSINESS_SPOTS) {
+    if (spot.y === undefined || Math.abs(feetY - spot.y) > 1.8) continue;
+    // Pedestal sits at (spot.x, spot.z - 0.78), host NPC at (spot.x - 0.92, spot.z - 0.62)
+    boxes.push(
+      { minX: spot.x - 0.3, maxX: spot.x + 0.3, minZ: spot.z - 1.02, maxZ: spot.z - 0.54 },
+      { minX: spot.x - 1.24, maxX: spot.x - 0.6, minZ: spot.z - 0.94, maxZ: spot.z - 0.3 }
+    );
+
+    const level = state?.ownedBusinesses?.[spot.businessId]?.level ?? 0;
+    if (level <= 0) continue;
+
+    if (spot.businessId === 'biz_roof_hydro') {
+      // Planters neatly tucked along East edge leaving East promenade unobstructed
+      boxes.push({ minX: -29.88, maxX: -29.02, minZ: 8.15, maxZ: 9.25 });
+      if (level >= 2) {
+        boxes.push({ minX: -29.88, maxX: -29.02, minZ: 10.85, maxZ: 11.95 });
+      }
+    } else if (spot.businessId === 'biz_roof_lounge') {
+      // NE DJ booth + SE cafe tables tucked cleanly along East wall
+      boxes.push(
+        { minX: -3.78, maxX: -2.42, minZ: 8.18, maxZ: 8.92 },
+        { minX: -3.26, maxX: -2.54, minZ: 11.04, maxZ: 11.76 }
+      );
+      if (level >= 2) {
+        boxes.push({ minX: -3.26, maxX: -2.54, minZ: 9.54, maxZ: 10.26 });
+      }
+    } else if (spot.businessId === 'biz_roof_apothecary') {
+      // North apothecary counter + East drying racks
+      boxes.push(
+        { minX: 33.85, maxX: 35.25, minZ: 8.12, maxZ: 8.78 },
+        { minX: 35.48, maxX: 36.22, minZ: 9.58, maxZ: 10.62 }
+      );
+      if (level >= 2) {
+        boxes.push({ minX: 35.48, maxX: 36.22, minZ: 11.08, maxZ: 12.12 });
+      }
+    } else if (spot.businessId === 'biz_roof_skyexchange') {
+      // South ticker bar + West terrace cafe tables
+      boxes.push(
+        { minX: 3.18, maxX: 4.52, minZ: -20.36, maxZ: -19.72 },
+        { minX: 2.75, maxX: 3.55, minZ: -23.25, maxZ: -22.45 }
+      );
+      if (level >= 2) {
+        boxes.push({ minX: 2.75, maxX: 3.55, minZ: -21.25, maxZ: -20.45 });
+      }
+    }
+  }
+
+  // Tasha's Roof ASIC Array on Foundry Press (b_nw_5, deckY = 7.86)
+  const tashaTier = state?.tashaMining?.tier ?? 0;
+  if (tashaTier > 0 && Math.abs(feetY - 7.86) <= 1.8) {
+    const southRacks = [-44.0, -42.85, -41.7, -40.55];
+    const activeSouth = Math.min(4, tashaTier * 2);
+    for (let i = 0; i < activeSouth; i++) {
+      const rx = southRacks[i];
+      boxes.push({ minX: rx - 0.42, maxX: rx + 0.42, minZ: -8.55, maxZ: -7.95 });
+    }
+    if (tashaTier >= 3) {
+      // East wing racks + cryo cooler
+      boxes.push(
+        { minX: -39.25, maxX: -38.45, minZ: -8.65, maxZ: -7.95 },
+        { minX: -39.25, maxX: -38.45, minZ: -9.8, maxZ: -9.1 },
+        { minX: -44.32, maxX: -43.48, minZ: -13.15, maxZ: -12.66 }
+      );
+    }
+    if (tashaTier >= 4) {
+      boxes.push({ minX: -39.1, maxX: -38.55, minZ: -11.3, maxZ: -10.75 });
+    }
+  }
+
+  return boxes;
+}
+
+export function getActiveCityColliders(
+  feetY: number,
+  includeCars = true,
+  state?: CityColliderState
+): AABBBox[] {
+  const buildingBoxes: AABBBox[] = [];
+  const streetPad = feetY < 1.35 ? 0.25 : 0.04;
+
+  for (const b of CITY_BUILDINGS) {
+    if (b.id === 'b_cn_5' && feetY >= 5.0) {
+      if (b.h > feetY - 0.12) {
+        buildingBoxes.push({ minX: -5.22, maxX: 1.42, minZ: -35.12, maxZ: -29.28 });
+      }
+      continue;
+    }
+    if (b.h > feetY - 0.12) {
+      buildingBoxes.push({
+        minX: b.x - b.w / 2 - streetPad,
+        maxX: b.x + b.w / 2 + streetPad,
+        minZ: b.z - b.d / 2 - streetPad,
+        maxZ: b.z + b.d / 2 + streetPad,
+      });
+    }
+  }
+
+  const out: AABBBox[] = [
+    ...buildingBoxes,
+    ...getCivicActiveHeightColliders(state, feetY),
+    ...getRooftopColliders(feetY, state),
+    ...getElevatedGuardrailColliders(feetY),
+  ];
+
+  // Elevated support posts
+  for (const pc of ELEVATED_DECK_POST_COLLIDERS) {
+    if (feetY < pc.maxY) out.push(pc.box);
+  }
+
+  // Ground-height props, subway parapets, NPCs, signposts, trees, and dynamic civic infrastructure
+  if (feetY < 3.4) {
+    out.push(...SUBWAY_PARAPET_COLLIDERS, ...STREET_PROP_COLLIDERS, ...ARMS_BOOTH_COLLIDERS);
+    for (const c of GROUND_PROP_AND_NPC_COLLIDERS) {
+      if (feetY < c.maxY - 0.1) out.push(c.box);
+    }
+    for (const dSpot of DISTRIBUTOR_SPOTS) {
+      if (feetY < 2.0) {
+        out.push({
+          minX: dSpot.x - 0.28,
+          maxX: dSpot.x + 0.28,
+          minZ: dSpot.z - 0.28,
+          maxZ: dSpot.z + 0.28,
         });
       }
     }
-    return [
-      ...buildingBoxes,
-      ...BASE_STATIC_CITY_COLLIDERS,
-      ...(feetY < 2.35 ? FOUNDRY_FENCE_COLLIDERS : []),
-      ...getElevatedGuardrailColliders(feetY),
-    ];
+    for (const cSpot of CIVIC_LOT_SPOTS) {
+      if (feetY < 1.9) {
+        out.push({
+          minX: cSpot.x - 0.24,
+          maxX: cSpot.x + 0.24,
+          minZ: cSpot.z - 0.24,
+          maxZ: cSpot.z + 0.24,
+        });
+      }
+    }
+    for (const rSpot of BUILDING_RENOVATION_SPOTS) {
+      if (feetY < 1.9) {
+        const offX =
+          rSpot.buildingId === 'b_home_1'
+            ? 1.9
+            : rSpot.buildingId === 'b_sw_1'
+            ? 2.65
+            : rSpot.buildingId === 'b_nw_5' || rSpot.buildingId === 'b_ne_1' || rSpot.buildingId === 'b_se_1'
+            ? 0
+            : rSpot.buildingId === 'b_cn_2'
+            ? 2.45
+            : rSpot.buildingId === 'b_cs_2'
+            ? 0.55
+            : 1.45;
+        const cos = Math.cos(rSpot.facing);
+        const sin = Math.sin(rSpot.facing);
+        const lx = offX;
+        const lz = 0.18;
+        const wx = rSpot.facadeX + lx * cos + lz * sin;
+        const wz = rSpot.facadeZ - lx * sin + lz * cos;
+        const hw = rSpot.buildingId === 'b_home_1' ? 0.18 : Math.abs(cos) * 0.56 + Math.abs(sin) * 0.16;
+        const hd = rSpot.buildingId === 'b_home_1' ? 0.18 : Math.abs(sin) * 0.56 + Math.abs(cos) * 0.16;
+        out.push({ minX: wx - hw, maxX: wx + hw, minZ: wz - hd, maxZ: wz + hd });
+      }
+    }
+    out.push(...getDynamicUpgradeGroundColliders(state));
   }
-  if (!includeCars) {
-    return [
-      ...CITY_BUILDINGS.map((b) => ({
-        minX: b.x - b.w / 2 - 0.25,
-        maxX: b.x + b.w / 2 + 0.25,
-        minZ: b.z - b.d / 2 - 0.25,
-        maxZ: b.z + b.d / 2 + 0.25,
-      })),
-      ...BASE_STATIC_CITY_COLLIDERS,
-      ...FOUNDRY_FENCE_COLLIDERS,
-    ];
+
+  if (feetY < 2.35) {
+    out.push(...FOUNDRY_FENCE_COLLIDERS);
   }
-  return CITY_COLLIDERS;
+
+  if (includeCars && feetY < 1.45) {
+    out.push(...PARKED_CAR_COLLIDERS);
+  }
+
+  return out;
 }
 
-export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
-  ...CITY_COLLIDERS,
-  ...SUBWAY_FULL_PIT_COLLIDERS,
-];
 
 export const FACILITY_PORTALS: Record<GrowPropertyId, FacilityPortal> = {
   // Childhood Home + Tier 1 Starters
@@ -2137,32 +2663,32 @@ export const DISTRIBUTOR_SPOTS: DistributorSpot[] = [
   {
     distributorId: 'dist_dante',
     x: -28.25,
-    z: 6.1,
-    facing: 0.4,
+    z: 7.35,
+    facing: 0.2,
     shirtColor: '#f59e0b',
     spotName: 'West Corner Bodega Alley',
   },
   {
     distributorId: 'dist_vespera',
-    x: -37.0,
-    z: -6.4,
-    facing: 0.2,
+    x: -36.65,
+    z: -9.2,
+    facing: -Math.PI / 2,
     shirtColor: '#a855f7',
     spotName: 'Vespera Side Entrance',
   },
   {
     distributorId: 'dist_harbor',
-    x: 38.4,
-    z: -6.5,
-    facing: -0.4,
+    x: 37.95,
+    z: -9.4,
+    facing: Math.PI / 2,
     shirtColor: '#0284c7',
     spotName: 'Harbor Loading Dock',
   },
   {
     distributorId: 'dist_apex',
-    x: 38.0,
-    z: 6.1,
-    facing: 3.14,
+    x: 37.35,
+    z: 9.2,
+    facing: Math.PI / 2,
     shirtColor: '#10b981',
     spotName: 'Eastside Back Arcade',
   },
@@ -2286,44 +2812,44 @@ export const CITY_BUSINESS_SPOTS: CityBusinessSpot[] = [
     facing: Math.PI,
     accentColor: '#f43f5e',
   },
-  // Curated Rooftop Businesses (Local Grant & Buyout)
+  // Curated Rooftop Businesses (Permanent Rooftop Buildings & Grant Kiosks)
   {
     businessId: 'biz_roof_hydro',
-    x: -31.8,
-    z: 10.7,
+    x: -32.7,
+    z: 12.45,
     y: 6.66,
-    facadeX: -31.8,
-    facadeZ: 10.7,
+    facadeX: -32.7,
+    facadeZ: 11.4,
     facing: Math.PI,
     accentColor: '#22c55e',
   },
   {
     businessId: 'biz_roof_lounge',
-    x: -5.2,
-    z: 10.7,
+    x: -6.2,
+    z: 12.45,
     y: 6.86,
-    facadeX: -5.2,
-    facadeZ: 10.7,
+    facadeX: -6.2,
+    facadeZ: 11.4,
     facing: Math.PI,
     accentColor: '#a855f7',
   },
   {
     businessId: 'biz_roof_apothecary',
-    x: 33.0,
-    z: 10.8,
+    x: 31.6,
+    z: 12.5,
     y: 7.46,
-    facadeX: 33.0,
-    facadeZ: 10.8,
+    facadeX: 31.6,
+    facadeZ: 11.4,
     facing: Math.PI,
     accentColor: '#14b8a6',
   },
   {
     businessId: 'biz_roof_skyexchange',
-    x: 5.5,
-    z: -22.4,
+    x: 6.5,
+    z: -24.15,
     y: 7.46,
-    facadeX: 5.5,
-    facadeZ: -22.4,
+    facadeX: 6.5,
+    facadeZ: -23.0,
     facing: 0,
     accentColor: '#f59e0b',
   },
@@ -2334,28 +2860,35 @@ export const POLICE_PATROLS: PolicePatrolRoute[] = [
     id: 'cop_west_patrol',
     speed: 2.25,
     waypoints: [
-      { x: -38.0, z: -6.25 },
-      { x: -9.0, z: -6.25 },
-      { x: -9.0, z: 24.8 },
-      { x: -19.65, z: 24.8 },
-      { x: -19.65, z: 6.25 },
-      { x: -38.0, z: 6.25 },
+      { x: -38.8, z: -5.85 },
+      { x: -9.2, z: -5.85 },
+      { x: -9.2, z: 12.9 },
+      { x: -11.15, z: 13.8 },
+      { x: -11.15, z: 19.2 },
+      { x: -9.2, z: 19.8 },
+      { x: -9.2, z: 25.0 },
+      { x: -19.35, z: 25.0 },
+      { x: -19.35, z: 5.95 },
+      { x: -38.8, z: 5.95 },
     ],
   },
   {
     id: 'cop_east_patrol',
     speed: 2.15,
     waypoints: [
-      { x: 9.15, z: -24.8 },
-      { x: 19.6, z: -24.8 },
-      { x: 19.6, z: -15.2 },
-      { x: 18.45, z: -15.2 },
-      { x: 18.45, z: -6.25 },
-      { x: 38.0, z: -6.25 },
-      { x: 38.0, z: 6.25 },
-      { x: 9.0, z: 6.25 },
-      { x: 9.0, z: -18.5 },
-      { x: 9.15, z: -18.5 },
+      { x: 9.52, z: -26.5 },
+      { x: 16.85, z: -25.4 },
+      { x: 19.55, z: -25.4 },
+      { x: 19.55, z: -15.6 },
+      { x: 16.85, z: -15.0 },
+      { x: 16.85, z: -5.85 },
+      { x: 38.8, z: -5.85 },
+      { x: 38.8, z: 5.9 },
+      { x: 9.25, z: 5.9 },
+      { x: 8.72, z: -13.0 },
+      { x: 8.72, z: -15.6 },
+      { x: 9.15, z: -17.6 },
+      { x: 9.48, z: -19.6 },
     ],
   },
 ];
@@ -2512,8 +3045,8 @@ export const BUILDING_RENOVATION_SPOTS: BuildingRenovationSpot[] = [
   },
   {
     buildingId: 'b_cn_3',
-    x: -9.15,
-    z: -22.4,
+    x: -9.55,
+    z: -20.95,
     facadeX: -8.2,
     facadeZ: -22.4,
     facing: -Math.PI / 2,
@@ -2537,6 +3070,32 @@ export const CIVIC_LOT_SPOTS: CivicLotSpot[] = [
   { upgradeId: 'fireStation', x: 22.0, z: 19.6, facing: Math.PI },
   { upgradeId: 'communityHospital', x: 35.0, z: 19.4, facing: Math.PI },
 ];
+
+export const CITIZEN_AVOID_COLLIDERS: AABBBox[] = [
+  ...CITY_COLLIDERS,
+  ...SUBWAY_FULL_PIT_COLLIDERS,
+  ...GROUND_PROP_AND_NPC_COLLIDERS.map((c) => c.box),
+  ...ELEVATED_DECK_POST_COLLIDERS.map((c) => c.box),
+  ...DISTRIBUTOR_SPOTS.map((d) => ({
+    minX: d.x - 0.3,
+    maxX: d.x + 0.3,
+    minZ: d.z - 0.3,
+    maxZ: d.z + 0.3,
+  })),
+  ...CIVIC_LOT_SPOTS.map((c) => ({
+    minX: c.x - 0.26,
+    maxX: c.x + 0.26,
+    minZ: c.z - 0.26,
+    maxZ: c.z + 0.26,
+  })),
+];
+
+export function getCitizenAvoidColliders(state?: CityColliderState): AABBBox[] {
+  return [
+    ...getActiveCityColliders(0.09, true, state),
+    ...SUBWAY_FULL_PIT_COLLIDERS,
+  ];
+}
 
 export function resolveCircleCollisions(
   x: number,
@@ -2611,7 +3170,7 @@ export function isPointClearOfColliders(
   return true;
 }
 
-const STEER_OFFSETS = [0, 0.34, -0.34, 0.7, -0.7, 1.08, -1.08, 1.48, -1.48];
+const STEER_OFFSETS = [0, 0.3, -0.3, 0.62, -0.62, 0.96, -0.96, 1.32, -1.32, 1.72, -1.72];
 
 export function steerClearStep(
   x: number,
@@ -2633,9 +3192,10 @@ export function steerClearStep(
   }
 
   const baseAngle = Math.atan2(toX, toZ);
-  const probeNear = Math.min(0.68, Math.max(stepDist, distToTarget));
-  const probeFar = Math.min(1.45, Math.max(stepDist * 2.2, Math.min(distToTarget, 1.45)));
-  const avoidClearance = radius + 0.11;
+  const probeNear = Math.min(0.45, Math.max(stepDist, Math.min(distToTarget, 0.45)));
+  const probeMid = Math.min(0.95, Math.max(stepDist * 1.6, Math.min(distToTarget, 0.95)));
+  const probeFar = Math.min(1.65, Math.max(stepDist * 2.5, Math.min(distToTarget, 1.65)));
+  const avoidClearance = radius + 0.18;
 
   let bestScore = -Infinity;
   let bestAngle = baseAngle;
@@ -2650,15 +3210,20 @@ export function steerClearStep(
 
     const p1x = x + ux * probeNear;
     const p1z = z + uz * probeNear;
-    const p2x = x + ux * probeFar;
-    const p2z = z + uz * probeFar;
+    const p2x = x + ux * probeMid;
+    const p2z = z + uz * probeMid;
+    const p3x = x + ux * probeFar;
+    const p3z = z + uz * probeFar;
 
     const clearNear = isPointClearOfColliders(p1x, p1z, avoidClearance, colliders, bounds);
+    const clearMid =
+      probeMid <= probeNear + 0.05 ||
+      isPointClearOfColliders(p2x, p2z, radius + 0.14, colliders, bounds);
     const clearFar =
-      probeFar <= probeNear + 0.05 ||
-      isPointClearOfColliders(p2x, p2z, radius + 0.06, colliders, bounds);
+      probeFar <= probeMid + 0.05 ||
+      isPointClearOfColliders(p3x, p3z, radius + 0.1, colliders, bounds);
 
-    if (idx === 0 && (!clearNear || !clearFar)) {
+    if (idx === 0 && (!clearNear || !clearMid || !clearFar)) {
       straightBlocked = true;
     }
 
@@ -2670,28 +3235,28 @@ export function steerClearStep(
       if (d1 < minD) {
         dynPenalty += (minD - d1) * 4.5;
       }
-      if (probeFar > probeNear + 0.05) {
+      if (probeMid > probeNear + 0.05) {
         const d2 = Math.hypot(p2x - dc.x, p2z - dc.z);
         if (d2 < minD) {
-          dynPenalty += (minD - d2) * 2.0;
+          dynPenalty += (minD - d2) * 2.2;
         }
       }
     }
 
     const goalAlign = Math.cos(off);
     const score =
-      (clearNear ? 6.0 : -8.0) +
-      (clearFar ? 3.2 : -3.0) +
-      goalAlign * 2.4 -
-      Math.abs(off) * 0.45 -
+      (clearNear ? 6.0 : -9.0) +
+      (clearMid ? 4.2 : -5.5) +
+      (clearFar ? 2.8 : -2.6) +
+      goalAlign * 2.3 -
+      Math.abs(off) * 0.42 -
       dynPenalty;
 
     if (score > bestScore) {
       bestScore = score;
       bestAngle = ang;
     }
-    // Early exit when straight path is completely unobstructed
-    if (idx === 0 && clearNear && clearFar && dynPenalty === 0) {
+    if (idx === 0 && clearNear && clearMid && clearFar && dynPenalty === 0) {
       bestAngle = ang;
       break;
     }

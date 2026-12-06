@@ -4,11 +4,9 @@ import {
   AABBBox,
   ARMS_DEALER_SPOT,
   BUILDING_RENOVATION_SPOTS,
-  CITIZEN_AVOID_COLLIDERS,
   CITY_BOUNDS,
   CITY_BUILDINGS,
   CITY_BUSINESS_SPOTS,
-  CITY_COLLIDERS,
   CITY_COLLIDERS_3F,
   CityBuilding,
   CIVIC_LOT_SPOTS,
@@ -19,11 +17,14 @@ import {
   FACILITY_PORTALS,
   FOUNDRY_CHAIN_FENCES,
   getActiveCityColliders,
+  getCitizenAvoidColliders,
   getCityGroundElevation,
   isPointClearOfColliders,
   PARKED_CAR_SPECS,
   POLICE_PATROLS,
   resolveCircleCollisions,
+  ROOFTOP_STRUCTURES,
+  RooftopStructureSpec,
   steerClearStep,
   subtractRailGaps,
   SUBWAY_STATIONS,
@@ -336,32 +337,40 @@ export class WorldEngine {
   private introTargetU: number | null = null;
   private introSmoothedU = 0;
   private readonly introCamCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-40, 13.8, 34),
-    new THREE.Vector3(-23, 12.2, 22),
-    new THREE.Vector3(-25, 13.0, 2),
-    new THREE.Vector3(-34, 11.8, -22),
-    new THREE.Vector3(-12, 13.6, -24),
-    new THREE.Vector3(6, 13.2, -14),
-    new THREE.Vector3(34, 13.0, -10),
-    new THREE.Vector3(37, 12.4, 15),
-    new THREE.Vector3(18, 12.0, 26),
-    new THREE.Vector3(2, 12.2, 27),
-    new THREE.Vector3(-18, 10.6, 28),
-    new THREE.Vector3(-35.5, 5.2, 25.8),
+    new THREE.Vector3(-42.0, 15.5, 35.5),
+    new THREE.Vector3(-28.0, 14.8, 22.5),
+    new THREE.Vector3(-14.0, 14.8, 12.0),
+    new THREE.Vector3(-14.0, 14.8, -0.2),
+    new THREE.Vector3(-14.0, 15.8, -24.0),
+    new THREE.Vector3(-8.0, 18.5, -13.0),
+    new THREE.Vector3(14.0, 16.8, -12.0),
+    new THREE.Vector3(14.0, 16.8, -0.2),
+    new THREE.Vector3(34.0, 17.5, -0.2),
+    new THREE.Vector3(15.5, 17.2, 0.4),
+    new THREE.Vector3(14.0, 15.6, 14.5),
+    new THREE.Vector3(14.0, 18.2, 31.0),
+    new THREE.Vector3(0.0, 19.2, 27.0),
+    new THREE.Vector3(-14.0, 14.6, 25.0),
+    new THREE.Vector3(-27.5, 8.2, 25.2),
+    new THREE.Vector3(-36.2, 4.8, 25.2),
   ]);
   private readonly introLookCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-34, 2.2, 24),
-    new THREE.Vector3(-29, 2.2, 12),
-    new THREE.Vector3(-28, 2.5, -8),
-    new THREE.Vector3(-24, 2.5, -18),
-    new THREE.Vector3(0, 2.8, -15),
-    new THREE.Vector3(4, 2.5, -6),
-    new THREE.Vector3(32, 2.6, 8),
-    new THREE.Vector3(35, 2.4, 22),
-    new THREE.Vector3(2, 2.5, 19),
-    new THREE.Vector3(-12, 2.4, 14),
-    new THREE.Vector3(-30, 2.3, 25),
-    new THREE.Vector3(-45.2, 2.4, 29.8),
+    new THREE.Vector3(-34.0, 3.0, 24.0),
+    new THREE.Vector3(-25.0, 2.8, 16.0),
+    new THREE.Vector3(-25.0, 2.8, 8.0),
+    new THREE.Vector3(-28.0, 3.2, -6.0),
+    new THREE.Vector3(-26.0, 3.5, -18.0),
+    new THREE.Vector3(0.0, 3.8, -14.0),
+    new THREE.Vector3(14.0, 3.5, -6.0),
+    new THREE.Vector3(28.0, 3.5, -4.0),
+    new THREE.Vector3(31.0, 3.4, 10.0),
+    new THREE.Vector3(26.0, 3.2, 14.0),
+    new THREE.Vector3(24.0, 3.2, 20.0),
+    new THREE.Vector3(10.0, 3.2, 24.0),
+    new THREE.Vector3(0.0, 3.0, 20.0),
+    new THREE.Vector3(-20.0, 2.8, 20.0),
+    new THREE.Vector3(-33.0, 2.4, 24.8),
+    new THREE.Vector3(-45.2, 2.2, 29.2),
   ]);
 
   private get isCinematicCamera(): boolean {
@@ -2133,6 +2142,10 @@ export class WorldEngine {
         doorwayPanel.position.set(0, 0.94, 0.05);
         doorGlow.position.set(0, 2.04, 0.08);
         pGroup.add(arch, doorwayPanel);
+      } else if (portal.propertyId === 'prop_childhood_home') {
+        // Raised brownstone stoop entrance at y = 0.36; place ring cleanly in front of stoop stairs
+        doorGlow.position.set(0, 2.48, 0.14);
+        ring.position.set(0, 0.025, 1.52);
       } else {
         // Building portals share the architectural recessed door cleanly; mount proud neon header & sill step
         doorGlow.position.set(0, 2.28, 0.14);
@@ -2592,19 +2605,21 @@ export class WorldEngine {
       this.cityInteractables.push(cGroup);
     });
 
-    // 11. Walkable Venue Entrance Portals (all 23 enclosed storefronts, renovated buildings & civic landmarks)
+    // 11. Walkable Venue Entrance Portals (all enclosed storefronts, renovated buildings, civic landmarks & 5 rooftop structures)
     this.venuePortalGroups.clear();
     VENUE_DEFS.forEach((v) => {
       if (v.openAirOnly) return;
+      const portalY = v.doorY ?? 0;
       const vg = new THREE.Group();
-      vg.position.set(v.doorX, 0, v.doorZ);
+      vg.position.set(v.doorX, portalY, v.doorZ);
       vg.rotation.y = v.doorFacing;
-      vg.visible = false;
+      vg.visible = Boolean(v.alwaysEnterable);
       vg.userData.interact = {
         type: 'enter_venue',
         id: v.id,
         x: v.doorX,
         z: v.doorZ,
+        y: v.doorY,
         reach: 2.35,
       } as InteractMeta;
 
@@ -2613,19 +2628,31 @@ export class WorldEngine {
         new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide })
       );
       vRing.rotation.x = -Math.PI / 2;
-      vRing.position.set(0, 0.11, 0.85);
+      vRing.position.set(
+        0,
+        v.isRooftop ? 0.04 : 0.11,
+        v.id === 'b_cn_3' ? 1.52 : v.isRooftop ? 0.72 : 0.85
+      );
 
       const neon = new THREE.Mesh(
         new THREE.BoxGeometry(1.06, 0.1, 0.08),
         new THREE.MeshBasicMaterial({ color: v.accentColor })
       );
-      neon.position.set(0, 2.26, 0.14);
+      neon.position.set(
+        0,
+        v.id === 'b_cn_3' ? 2.48 : v.isRooftop ? 2.22 : 2.26,
+        v.isRooftop ? 0.12 : 0.14
+      );
 
       const threshold = new THREE.Mesh(
         new THREE.BoxGeometry(1.16, 0.05, 0.24),
         new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7 })
       );
-      threshold.position.set(0, 0.095, 0.16);
+      threshold.position.set(
+        0,
+        v.id === 'b_cn_3' ? 0.37 : v.isRooftop ? 0.025 : 0.095,
+        v.isRooftop ? 0.14 : 0.16
+      );
 
       const hit = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.2, 1.4), bizHitMat);
       hit.position.set(0, 1.1, 0.32);
@@ -3321,11 +3348,12 @@ export class WorldEngine {
         routeNodeIds = path;
         routeIndex = Math.min(path.length - 1, Math.max(1, Math.floor(path.length * (0.28 + (idx % 4) * 0.14))));
         const wp = CITY_SIDEWALK_NODES[path[routeIndex - 1]] || homeNode;
+        const citizenColliders = getCitizenAvoidColliders(this.latestState);
         const safeInit = resolveCircleCollisions(
           wp.x + ((idx % 3) - 1) * 0.24,
           wp.z + ((idx % 2) - 0.5) * 0.24,
           0.34,
-          CITIZEN_AVOID_COLLIDERS,
+          citizenColliders,
           CITY_BOUNDS
         );
         startX = safeInit.x;
@@ -3443,6 +3471,7 @@ export class WorldEngine {
     const savedCitizens = this.latestState.citizens || [];
     const simMult = Math.max(1, this.latestState.simSpeed || 1);
     const stepDt = dt * simMult;
+    const citizenColliders = getCitizenAvoidColliders(this.latestState);
 
     // Shared dynamic obstacle circles (moving traffic cars, player, patrolling cops, hitmen)
     const baseDynObstacles: Array<{ x: number; z: number; r: number }> = [];
@@ -3491,7 +3520,7 @@ export class WorldEngine {
               homeNode.x + ((i % 3) - 1) * 0.2,
               homeNode.z + ((i % 2) - 0.5) * 0.2,
               0.34,
-              CITIZEN_AVOID_COLLIDERS,
+              citizenColliders,
               CITY_BOUNDS
             );
             rt.x = safeStart.x;
@@ -3564,7 +3593,7 @@ export class WorldEngine {
               wp.x + rx * laneOffset,
               wp.z + rz * laneOffset,
               0.42,
-              CITIZEN_AVOID_COLLIDERS,
+              citizenColliders,
               CITY_BOUNDS
             )
           ) {
@@ -3575,7 +3604,7 @@ export class WorldEngine {
               wp.x - rx * laneOffset,
               wp.z - rz * laneOffset,
               0.42,
-              CITIZEN_AVOID_COLLIDERS,
+              citizenColliders,
               CITY_BOUNDS
             )
           ) {
@@ -3591,7 +3620,7 @@ export class WorldEngine {
             wp.x + candX,
             wp.z + candZ,
             0.4,
-            CITIZEN_AVOID_COLLIDERS,
+            citizenColliders,
             CITY_BOUNDS
           )
         ) {
@@ -3644,8 +3673,8 @@ export class WorldEngine {
           tx,
           tz,
           moveStep,
-          0.32,
-          CITIZEN_AVOID_COLLIDERS,
+          0.34,
+          citizenColliders,
           CITY_BOUNDS,
           rt.detourSign,
           dynCircles
@@ -3654,7 +3683,7 @@ export class WorldEngine {
         let nx = steered.x;
         let nz = steered.z;
 
-        // Soft personal-space repulsion so passersby never overlap bodies
+        // Soft personal-space repulsion (guarded so citizens never push each other toward walls)
         for (let j = 0; j < this.citizenRuntimes.length; j++) {
           if (j === i) continue;
           const other = this.citizenRuntimes[j];
@@ -3664,16 +3693,20 @@ export class WorldEngine {
           const oDist = Math.hypot(ox, oz);
           if (oDist > 0.001 && oDist < 0.85) {
             const push = Math.min(0.16, (0.85 - oDist) * 0.35);
-            nx += (ox / oDist) * push;
-            nz += (oz / oDist) * push;
+            const candX = nx + (ox / oDist) * push;
+            const candZ = nz + (oz / oDist) * push;
+            if (isPointClearOfColliders(candX, candZ, 0.36, citizenColliders, CITY_BOUNDS)) {
+              nx = candX;
+              nz = candZ;
+            }
           }
         }
 
         const resolved = resolveCircleCollisions(
           nx,
           nz,
-          0.32,
-          CITIZEN_AVOID_COLLIDERS,
+          0.34,
+          citizenColliders,
           CITY_BOUNDS
         );
         const moved = Math.hypot(resolved.x - rt.x, resolved.z - rt.z);
@@ -4126,11 +4159,14 @@ export class WorldEngine {
         break;
       }
       case 'industrial_sawtooth': {
-        for (const sx of [-b.w * 0.22, b.w * 0.22]) {
-          const ridge = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.32, 0.72, b.d * 0.78), trimMat);
-          ridge.position.set(sx, b.h + 0.48, 0);
-          ridge.rotation.z = 0.24;
-          bGroup.add(ridge);
+        const hasWalkableRoof = WorldEngine.ROOFTOP_TERRACE_IDS.has(b.id);
+        if (!hasWalkableRoof) {
+          for (const sx of [-b.w * 0.22, b.w * 0.22]) {
+            const ridge = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.32, 0.72, b.d * 0.78), trimMat);
+            ridge.position.set(sx, b.h + 0.48, 0);
+            ridge.rotation.z = 0.24;
+            bGroup.add(ridge);
+          }
         }
         if (b.id === 'b_nw_5') {
           addRecessedDoor(-1.35, 1.05, 2.15);
@@ -4148,9 +4184,11 @@ export class WorldEngine {
             addRecessedDoor(1.2, 1.05, 2.12, 3.15, false);
           }
         }
-        const smokeStack = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.1, 8), ironMat);
-        smokeStack.position.set(b.w * 0.3, b.h + 1.15, -b.d * 0.22);
-        bGroup.add(smokeStack);
+        if (!hasWalkableRoof) {
+          const smokeStack = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.1, 8), ironMat);
+          smokeStack.position.set(b.w * 0.3, b.h + 1.15, -b.d * 0.22);
+          bGroup.add(smokeStack);
+        }
         break;
       }
       case 'clocktower_gable': {
@@ -4211,31 +4249,32 @@ export class WorldEngine {
       }
       case 'brownstone_stoop': {
         const winOffX = Math.min(2.3, Math.max(1.55, faceSpan * 0.34));
-        const stepLower = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 1.45), stoneMat);
-        stepLower.position.set(0, 0.12, faceHalfDepth + 0.68);
-        const stoopBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.68, 1.05), stoneMat);
-        stoopBase.position.set(0, 0.34, faceHalfDepth + 0.48);
-        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 1.35), ironMat);
-        railL.position.set(-1.05, 0.84, faceHalfDepth + 0.62);
-        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 1.35), ironMat);
-        railR.position.set(1.05, 0.84, faceHalfDepth + 0.62);
-        const postL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), ironMat);
-        postL.position.set(-1.05, 0.88, faceHalfDepth + 1.24);
-        const postR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), ironMat);
-        postR.position.set(1.05, 0.88, faceHalfDepth + 1.24);
-        const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.82), trimMat);
-        porchCanopy.position.set(0, 2.38, faceHalfDepth + 0.42);
+        // Clean two-step brownstone stoop leading smoothly up to flush landing doorway (y = 0.36)
+        const stepLower = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.18, 0.68), stoneMat);
+        stepLower.position.set(0, 0.09, faceHalfDepth + 0.68);
+        const stoopLanding = new THREE.Mesh(new THREE.BoxGeometry(2.14, 0.36, 0.56), stoneMat);
+        stoopLanding.position.set(0, 0.18, faceHalfDepth + 0.26);
+        const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.92), ironMat);
+        railL.position.set(-1.02, 0.78, faceHalfDepth + 0.52);
+        const railR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.92), ironMat);
+        railR.position.set(1.02, 0.78, faceHalfDepth + 0.52);
+        const postL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.74, 0.11), ironMat);
+        postL.position.set(-1.02, 0.72, faceHalfDepth + 0.98);
+        const postR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.74, 0.11), ironMat);
+        postR.position.set(1.02, 0.72, faceHalfDepth + 0.98);
+        const porchCanopy = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.74), trimMat);
+        porchCanopy.position.set(0, 2.52, faceHalfDepth + 0.38);
         const warmBulb = new THREE.Mesh(
           new THREE.BoxGeometry(0.16, 0.22, 0.16),
           new THREE.MeshBasicMaterial({ color: '#fde68a' })
         );
-        warmBulb.position.set(-0.78, 2.02, faceHalfDepth + 0.12);
+        warmBulb.position.set(-0.78, 2.16, faceHalfDepth + 0.12);
         const isPlayerHome = b.id === 'b_home_1';
-        addRecessedDoor(0, 1.04, 2.05, 0.08, !isPlayerHome);
+        addRecessedDoor(0, 1.04, 2.02, 0.36, !isPlayerHome);
         for (const wx of [-winOffX, winOffX]) {
-          addRecessedWindow(frontGroup, wx, 1.48, faceHalfDepth + 0.02, 0.88, 1.18, 0, !isPlayerHome);
+          addRecessedWindow(frontGroup, wx, 1.54, faceHalfDepth + 0.02, 0.88, 1.18, 0, !isPlayerHome);
         }
-        frontGroup.add(stepLower, stoopBase, railL, railR, postL, postR, porchCanopy, warmBulb);
+        frontGroup.add(stepLower, stoopLanding, railL, railR, postL, postR, porchCanopy, warmBulb);
         break;
       }
       case 'bunker_concrete': {
@@ -5126,20 +5165,8 @@ export class WorldEngine {
     parapetAccent.position.set(offsetX, b.h + 0.02, 0);
     bv.skylineExtGroup.add(parapetAccent);
 
-    // Preserve walkable open rooftops on rooftop-venue & mining buildings
+    // Preserve walkable open rooftops & stairways on all 5 rooftop-venue / mining buildings
     if (WorldEngine.ROOFTOP_TERRACE_IDS.has(b.id)) {
-      if (level >= 2) {
-        const cornerGlowMat = new THREE.MeshBasicMaterial({ color: level >= 3 ? '#fef08a' : b.accentColor || '#38bdf8' });
-        for (const cx of [-topW / 2 + 0.22, topW / 2 - 0.22]) {
-          for (const cz of [-b.d / 2 + 0.22, b.d / 2 - 0.22]) {
-            const beaconPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.25, 0.12), trimMat);
-            beaconPost.position.set(offsetX + cx, b.h + 0.88, cz);
-            const lampCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.22), cornerGlowMat);
-            lampCap.position.set(offsetX + cx, b.h + 1.54, cz);
-            bv.skylineExtGroup.add(beaconPost, lampCap);
-          }
-        }
-      }
       return;
     }
 
@@ -5652,16 +5679,129 @@ export class WorldEngine {
     this.cityInteractables.push(tGroup);
   }
 
+  private buildRooftopStructure(spec: RooftopStructureSpec, level: number) {
+    const cx = (spec.minX + spec.maxX) / 2;
+    const cz = (spec.minZ + spec.maxZ) / 2;
+    const w = spec.maxX - spec.minX;
+    const d = spec.maxZ - spec.minZ;
+    const h = spec.height;
+
+    const g = new THREE.Group();
+    g.position.set(cx, spec.deckY, cz);
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: spec.wallTone,
+      roughness: spec.style === 'nodehouse' ? 0.55 : 0.72,
+      metalness: spec.style === 'nodehouse' ? 0.32 : 0.08,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: spec.roofTone,
+      roughness: 0.48,
+      metalness: 0.35,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.7,
+      roughness: 0.34,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: spec.style === 'conservatory' || spec.style === 'apothecary' ? '#a7f3d0' : '#bae6fd',
+      emissive: new THREE.Color(spec.accentColor),
+      emissiveIntensity: level > 0 ? 0.28 : 0.12,
+      roughness: 0.2,
+      metalness: 0.35,
+    });
+    const accentMat = new THREE.MeshBasicMaterial({ color: spec.accentColor });
+
+    // Grounded foundation plinth & main cabin enclosure matching exact ROOFTOP_STRUCTURES bounds
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.14, d + 0.12), steelMat);
+    plinth.position.y = 0.07;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.14, d), wallMat);
+    body.position.y = 0.14 + (h - 0.14) / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.18, d + 0.2), trimMat);
+    roofCap.position.y = h + 0.06;
+    const neonBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.08, d + 0.24), accentMat);
+    neonBand.position.y = h + 0.16;
+    g.add(plinth, body, roofCap, neonBand);
+
+    // Style-specific upper silhouette & framed windows
+    if (spec.style === 'conservatory' || spec.style === 'apothecary') {
+      const glassRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.78, 0.26, d * 0.78),
+        glassMat
+      );
+      glassRoof.position.y = h + 0.26;
+      const winBandFront = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, d * 0.56), glassMat);
+      winBandFront.position.set(spec.doorFacing > 0 ? -w / 2 - 0.01 : w / 2 + 0.01, 1.38, 0);
+      const winSideN = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 1.05, 0.06), glassMat);
+      winSideN.position.set(0, 1.38, -d / 2 - 0.01);
+      g.add(glassRoof, winBandFront, winSideN);
+    } else if (spec.style === 'studio') {
+      const monitorTop = new THREE.Mesh(new THREE.BoxGeometry(w * 0.64, 0.42, d * 0.64), steelMat);
+      monitorTop.position.y = h + 0.32;
+      const stripeW = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.08, d * 0.68), accentMat);
+      stripeW.position.y = h + 0.52;
+      const winSideS = new THREE.Mesh(new THREE.BoxGeometry(w * 0.56, 0.85, 0.06), glassMat);
+      winSideS.position.set(0, 1.48, d / 2 + 0.01);
+      g.add(monitorTop, stripeW, winSideS);
+    } else if (spec.style === 'skyexchange') {
+      const pentClerestory = new THREE.Mesh(new THREE.BoxGeometry(w * 0.7, 0.36, d * 0.7), glassMat);
+      pentClerestory.position.y = h + 0.3;
+      const crownCap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.76, 0.1, d * 0.76), trimMat);
+      crownCap.position.y = h + 0.52;
+      const southWin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 1.1, 0.06), glassMat);
+      southWin.position.set(0, 1.38, d / 2 + 0.01);
+      g.add(pentClerestory, crownCap, southWin);
+    } else {
+      // Oak Hash Node House: server louvers + roof intake vent
+      const intakeBox = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.38, 1.1), steelMat);
+      intakeBox.position.set(0.65, h + 0.32, 0.55);
+      const ventGlow = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), accentMat);
+      ventGlow.position.set(0.65, h + 0.52, 0.55);
+      const sideSlot = new THREE.Mesh(new THREE.BoxGeometry(w * 0.58, 0.48, 0.06), glassMat);
+      sideSlot.position.set(0, 1.55, d / 2 + 0.01);
+      g.add(intakeBox, ventGlow, sideSlot);
+    }
+
+    // Flush glowing doorway assembly oriented exactly at spec.doorX / spec.doorZ / spec.doorFacing
+    const doorGroup = new THREE.Group();
+    doorGroup.position.set(spec.doorX - cx, 0, spec.doorZ - cz);
+    doorGroup.rotation.y = spec.doorFacing;
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.16, 0.1), steelMat);
+    doorFrame.position.set(0, 1.08, 0.02);
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.98, 0.06), glassMat);
+    doorGlass.position.set(0, 1.04, 0.05);
+    const doorCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 0.48), trimMat);
+    doorCanopy.position.set(0, 2.24, 0.24);
+    const roofSign = this.createSignMesh(
+      spec.title,
+      level > 0 ? `${spec.subtitle} · LV.${level}` : `${spec.subtitle} · OPEN`,
+      2.35,
+      0.56,
+      '#0f172a',
+      '#f8fafc',
+      spec.accentColor
+    );
+    roofSign.position.set(0, h + 0.52, 0.14);
+    doorGroup.add(doorFrame, doorGlass, doorCanopy, roofSign);
+    g.add(doorGroup);
+
+    this.cityCivicGroup.add(g);
+  }
+
   private buildRooftopBusinessProps(
     businessId: CityBusinessId,
-    rx: number,
+    _rx: number,
     ry: number,
-    rz: number,
+    _rz: number,
     level: number,
     accentColor: string
   ) {
+    // Group positioned at world origin XZ so prop positions match getRooftopColliders() verbatim
     const g = new THREE.Group();
-    g.position.set(rx, ry, rz);
+    g.position.set(0, ry, 0);
 
     const woodMat = new THREE.MeshStandardMaterial({ map: this.textures.woodBench, roughness: 0.78 });
     const steelMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.7, roughness: 0.35 });
@@ -5669,45 +5809,36 @@ export class WorldEngine {
     const glowMat = new THREE.MeshBasicMaterial({ color: accentColor });
 
     if (businessId === 'biz_roof_hydro') {
-      const bedPositions = level >= 2 ? [-1.5, 1.5] : [-1.45];
-      for (const bx of bedPositions) {
-        for (const bz of [-1.25, 1.15]) {
-          const planter = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.56, 0.85), woodMat);
-          planter.position.set(bx, 0.28, bz);
-          const soil = new THREE.Mesh(
-            new THREE.BoxGeometry(1.38, 0.1, 0.72),
-            new THREE.MeshStandardMaterial({ color: '#3f2e21', roughness: 0.95 })
-          );
-          soil.position.set(bx, 0.54, bz);
-          const foliage = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.34, 0.58), leafMat);
-          foliage.position.set(bx, 0.76, bz);
-          g.add(planter, soil, foliage);
-        }
+      const zBeds = level >= 2 ? [8.7, 11.4] : [8.7];
+      for (const bz of zBeds) {
+        const planter = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 1.08), woodMat);
+        planter.position.set(-29.45, 0.28, bz);
+        const soil = new THREE.Mesh(
+          new THREE.BoxGeometry(0.7, 0.1, 0.94),
+          new THREE.MeshStandardMaterial({ color: '#3f2e21', roughness: 0.95 })
+        );
+        soil.position.set(-29.45, 0.54, bz);
+        const foliage = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.34, 0.8), leafMat);
+        foliage.position.set(-29.45, 0.76, bz);
+        g.add(planter, soil, foliage);
       }
       if (level >= 3) {
-        const trellis = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.12, 3.2), steelMat);
-        trellis.position.set(0, 2.25, 0);
-        for (const px of [-2.05, 2.05]) {
-          for (const pz of [-1.45, 1.45]) {
-            const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.25, 0.1), steelMat);
-            post.position.set(px, 1.12, pz);
-            g.add(post);
-          }
-        }
-        g.add(trellis);
+        const pergola = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 3.4), steelMat);
+        pergola.position.set(-29.45, 2.22, 10.05);
+        g.add(pergola);
       }
     } else if (businessId === 'biz_roof_lounge') {
       const deckMat = new THREE.MeshStandardMaterial({ color: '#312e81', roughness: 0.55 });
-      const booth = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.92, 0.72), steelMat);
-      booth.position.set(0, 0.46, -1.75);
-      const neonBar = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.08), glowMat);
-      neonBar.position.set(0, 0.96, -1.38);
-      const rug = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.04, 2.1), deckMat);
-      rug.position.set(0, 0.02, 0.45);
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.92, 0.72), steelMat);
+      booth.position.set(-3.1, 0.46, 8.55);
+      const neonBar = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.09, 0.08), glowMat);
+      neonBar.position.set(-3.1, 0.96, 8.91);
+      const rug = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.03, 2.2), deckMat);
+      rug.position.set(-3.1, 0.015, 10.7);
       g.add(booth, neonBar, rug);
-      const tables = level >= 2 ? [[-1.65, 0.85], [1.65, 0.85], [1.65, -0.75]] : [[-1.65, 0.85]];
+      const tables = level >= 2 ? [[-2.9, 11.4], [-2.9, 9.9]] : [[-2.9, 11.4]];
       for (const [tx, tz] of tables) {
-        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 10), woodMat);
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.06, 10), woodMat);
         tbl.position.set(tx, 0.72, tz);
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.7, 8), steelMat);
         leg.position.set(tx, 0.35, tz);
@@ -5720,37 +5851,36 @@ export class WorldEngine {
         opacity: 0.36,
         roughness: 0.2,
       });
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.92, 0.68), woodMat);
-      counter.position.set(1.2, 0.46, -1.45);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.92, 0.64), woodMat);
+      counter.position.set(34.55, 0.46, 8.45);
       g.add(counter);
-      const rackCount = level >= 2 ? 2 : 1;
-      for (let i = 0; i < rackCount; i++) {
-        const rxOff = -1.9 + i * 1.45;
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.55, 0.65), steelMat);
-        frame.position.set(rxOff, 0.78, -1.3);
-        const herbs = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 0.5), leafMat);
-        herbs.position.set(rxOff, 1.05, -1.3);
+      const rackZs = level >= 2 ? [10.1, 11.6] : [10.1];
+      for (const rzOff of rackZs) {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.55, 1.02), steelMat);
+        frame.position.set(35.85, 0.78, rzOff);
+        const herbs = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.86), leafMat);
+        herbs.position.set(35.85, 1.05, rzOff);
         g.add(frame, herbs);
       }
       if (level >= 3) {
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.08, 3.6), glassMat);
-        canopy.position.set(0, 2.35, 0);
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 3.6), glassMat);
+        canopy.position.set(34.9, 2.35, 10.25);
         g.add(canopy);
       }
     } else if (businessId === 'biz_roof_skyexchange') {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.94, 0.65), woodMat);
-      bar.position.set(0.8, 0.47, -1.65);
-      const ticker = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.42, 0.12), glowMat);
-      ticker.position.set(0.8, 1.45, -1.95);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.94, 0.62), woodMat);
+      bar.position.set(3.85, 0.47, -20.04);
+      const ticker = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.36, 0.1), glowMat);
+      ticker.position.set(3.85, 1.42, -19.72);
       g.add(bar, ticker);
-      const cafeSets = level >= 2 ? [[-1.4, 1.1], [1.4, 1.1]] : [[1.4, 1.1]];
+      const cafeSets = level >= 2 ? [[3.15, -22.85], [3.15, -20.85]] : [[3.15, -22.85]];
       for (const [tx, tz] of cafeSets) {
-        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.06, 10), woodMat);
+        const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 10), woodMat);
         tbl.position.set(tx, 0.74, tz);
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 2.1, 8), steelMat);
         pole.position.set(tx, 1.05, tz);
         const umbrella = new THREE.Mesh(
-          new THREE.ConeGeometry(1.05, 0.42, 8),
+          new THREE.ConeGeometry(0.95, 0.4, 8),
           new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.65 })
         );
         umbrella.position.set(tx, 2.15, tz);
@@ -5764,64 +5894,69 @@ export class WorldEngine {
   private buildTashaRoofMiningArray(tier: number) {
     if (tier <= 0) return;
     const g = new THREE.Group();
-    g.position.set(TASHA_ROOF_RIG_SPOT.x, TASHA_ROOF_RIG_SPOT.y, TASHA_ROOF_RIG_SPOT.z);
+    g.position.set(0, TASHA_ROOF_RIG_SPOT.y, 0);
 
     const chassisMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.32 });
     const fanMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.78, roughness: 0.25 });
     const solarMat = new THREE.MeshStandardMaterial({ color: '#0c4a6e', metalness: 0.55, roughness: 0.2 });
     const ledMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
 
-    const rackPositions: Array<[number, number]> = [
-      [-1.7, -0.75],
-      [-0.5, -0.75],
-      [0.7, -0.75],
-      [1.9, -0.75],
-      [-1.7, 1.15],
-      [-0.5, 1.15],
-      [0.7, 1.15],
-      [1.9, 1.15],
+    const southRacks: Array<[number, number]> = [
+      [-44.0, -8.25],
+      [-42.85, -8.25],
+      [-41.7, -8.25],
+      [-40.55, -8.25],
     ];
-    const rackCount = Math.min(8, tier * 2);
-    for (let i = 0; i < rackCount; i++) {
-      const [rx, rz] = rackPositions[i];
-      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.38, 0.64), chassisMat);
+    const activeSouth = Math.min(4, tier * 2);
+    for (let i = 0; i < activeSouth; i++) {
+      const [rx, rz] = southRacks[i];
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.38, 0.58), chassisMat);
       rack.position.set(rx, 0.69, rz);
       rack.castShadow = true;
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.04), ledMat);
-      strip.position.set(rx, 1.18, rz + 0.33);
-      const fan1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10), fanMat);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.04), ledMat);
+      strip.position.set(rx, 1.18, rz - 0.3);
+      const fan1 = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 10), fanMat);
       fan1.rotation.x = Math.PI / 2;
-      fan1.position.set(rx - 0.18, 0.68, rz + 0.33);
-      const fan2 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 10), fanMat);
+      fan1.position.set(rx - 0.17, 0.68, rz - 0.3);
+      const fan2 = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 10), fanMat);
       fan2.rotation.x = Math.PI / 2;
-      fan2.position.set(rx + 0.18, 0.68, rz + 0.33);
+      fan2.position.set(rx + 0.17, 0.68, rz - 0.3);
       g.add(rack, strip, fan1, fan2);
     }
 
     if (tier >= 2) {
-      const panelCount = Math.min(4, tier);
+      // Mount solar panels cleanly atop Oak Hash Node House roof (y = 2.55)
+      const panelCount = Math.min(3, tier);
       for (let p = 0; p < panelCount; p++) {
-        const px = -1.6 + p * 1.1;
-        const stand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.9, 0.1), chassisMat);
-        stand.position.set(px, 0.95, -1.85);
-        const solar = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.08, 1.3), solarMat);
-        solar.position.set(px, 1.98, -1.75);
-        solar.rotation.x = 0.34;
+        const px = -43.7 + p * 0.92;
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.08), chassisMat);
+        stand.position.set(px, 2.72, -11.05);
+        const solar = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 1.25), solarMat);
+        solar.position.set(px, 2.92, -11.05);
+        solar.rotation.x = 0.28;
         g.add(stand, solar);
       }
     }
 
     if (tier >= 3) {
-      const cooler = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.92, 0.82), fanMat);
-      cooler.position.set(-2.45, 0.46, 0.2);
+      for (const [rx, rz] of [[-38.85, -8.3], [-38.85, -9.45]]) {
+        const rack = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.38, 0.68), chassisMat);
+        rack.position.set(rx, 0.69, rz);
+        rack.castShadow = true;
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.56), ledMat);
+        strip.position.set(rx - 0.39, 1.18, rz);
+        g.add(rack, strip);
+      }
+      const cooler = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.92, 0.48), fanMat);
+      cooler.position.set(-43.9, 0.46, -12.9);
       g.add(cooler);
     }
 
     if (tier >= 4) {
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.4, 8), chassisMat);
-      mast.position.set(2.45, 1.2, 0.2);
+      mast.position.set(-38.82, 1.2, -11.02);
       const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), ledMat);
-      beacon.position.set(2.45, 2.55, 0.2);
+      beacon.position.set(-38.82, 2.55, -11.02);
       g.add(mast, beacon);
     }
 
@@ -5836,13 +5971,14 @@ export class WorldEngine {
     const rigSign = this.createSignMesh(
       `OAK CO-OP RIG · TIER ${tier}`,
       rigSub,
-      2.2,
-      0.58,
+      2.1,
+      0.52,
       '#082f49',
       '#e0f2fe',
       '#38bdf8'
     );
-    rigSign.position.set(0.1, 1.75, 2.15);
+    rigSign.position.set(-42.3, 1.72, -8.25);
+    rigSign.rotation.y = Math.PI;
     g.add(rigSign);
 
     this.cityCivicGroup.add(g);
@@ -5865,10 +6001,10 @@ export class WorldEngine {
 
     this.clearGroup(this.cityCivicGroup);
 
-    // Toggle enterable venue doorway portals based on owned/renovated Lv.1+ status
+    // Toggle enterable venue doorway portals (rooftop buildings are always enterable at Lv.0+)
     this.venuePortalGroups.forEach((vg, vid) => {
       const vDef = getVenueById(vid);
-      vg.visible = vDef ? getVenueLevel(state, vDef) >= 1 : false;
+      vg.visible = vDef ? (getVenueLevel(state, vDef) >= 1 || Boolean(vDef.alwaysEnterable)) : false;
     });
     if (this.parkPerkGroup) {
       const parkDef = getVenueById('greenwayPark');
@@ -6034,6 +6170,15 @@ export class WorldEngine {
       this.cityCivicGroup.add(storeGroup);
     });
 
+    // Permanent Rooftop Structures present at Lv.0+ across all 5 accessible roofs
+    for (const rSpec of ROOFTOP_STRUCTURES) {
+      const rLvl =
+        rSpec.venueId === 'roof_tasha_coop'
+          ? state.tashaMining?.tier ?? 0
+          : owned[rSpec.venueId as CityBusinessId]?.level ?? 0;
+      this.buildRooftopStructure(rSpec, rLvl);
+    }
+
     // Tasha's Foundry Press Roof Mining Rig (b_nw_5 roof)
     this.buildTashaRoofMiningArray(state.tashaMining?.tier ?? 0);
 
@@ -6164,8 +6309,8 @@ export class WorldEngine {
           : []),
         ...(transitLvl >= 3
           ? ([
-              [-41.2, 4.95, Math.PI],
-              [36.2, -4.95, 0],
+              [-41.2, 4.65, Math.PI],
+              [36.2, -4.65, 0],
             ] as Array<[number, number, number]>)
           : []),
       ];
@@ -6937,19 +7082,6 @@ export class WorldEngine {
         joist.position.set(0, h - 0.09, jz);
         this.interiorDynamicGroup.add(joist);
       }
-      // Ground-floor bulkhead door & multi-step wooden cellar stairs in corner
-      const bulkheadHatch = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.14, 1.48), trimDarkMat);
-      bulkheadHatch.position.set(-w / 2 + 0.72, h - 0.07, d / 2 - 0.88);
-      this.interiorDynamicGroup.add(bulkheadHatch);
-      for (let st = 0; st < 6; st++) {
-        const tread = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 0.24), timberMat);
-        tread.position.set(-w / 2 + 0.65, 0.26 + st * 0.38, d / 2 - 1.55 + st * 0.22);
-        this.interiorDynamicGroup.add(tread);
-      }
-      const railBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.65), conduitMat);
-      railBar.position.set(-w / 2 + 1.12, 1.68, d / 2 - 1.0);
-      railBar.rotation.x = -0.78;
-      this.interiorDynamicGroup.add(railBar);
     } else if (tierId === 'studio') {
       for (const wx of [-w * 0.24, w * 0.24]) {
         const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 0.08), trimDarkMat);
@@ -6967,6 +7099,12 @@ export class WorldEngine {
           const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, h, 0.18), conduitMat);
           col.position.set(colX, h / 2, colZ);
           this.interiorDynamicGroup.add(col);
+          this.interiorColliders.push({
+            minX: colX - 0.16,
+            maxX: colX + 0.16,
+            minZ: colZ - 0.16,
+            maxZ: colZ + 0.16,
+          });
         }
       }
       for (const tz of [-d * 0.25, d * 0.25]) {
@@ -7189,6 +7327,9 @@ export class WorldEngine {
       this.interiorBaysGroup.add(bayGroup);
       this.interiorInteractables.push(bayGroup);
       this.layoutPickables.push({ itemId: 'growZone', obj: bayGroup });
+      this.interiorColliders.push(
+        this.rotateLocalBox({ minX: -0.42, maxX: 0.42, minZ: -0.42, maxZ: 0.42 }, x, z, resolvedGrowPl.rot)
+      );
       this.growBayRuntimes.push({
         group: bayGroup,
         plantObj: null,
@@ -7685,11 +7826,17 @@ export class WorldEngine {
       const emp = state.employees[i];
       if (!emp) continue;
       if (emp.assignedBayIndex === -1) {
-        rt.targetX = Math.min(
-          this.interiorBounds.maxX - 0.3,
-          Math.max(this.interiorBounds.minX + 0.3, this.benchPos.x - 0.55 + (i % 2) * 0.75)
+        const rawX = this.benchPos.x - 0.55 + (i % 2) * 0.75;
+        const rawZ = this.benchPos.z + 1.05;
+        const safe = resolveCircleCollisions(
+          rawX,
+          rawZ,
+          0.28,
+          this.interiorColliders,
+          this.interiorBounds
         );
-        rt.targetZ = Math.min(this.interiorBounds.maxZ - 0.3, this.benchPos.z + 1.05);
+        rt.targetX = safe.x;
+        rt.targetZ = safe.z;
         rt.lookAtX = this.benchPos.x;
         rt.lookAtZ = this.benchPos.z;
       } else if (
@@ -7697,12 +7844,18 @@ export class WorldEngine {
         this.slotPositions[emp.assignedBayIndex]
       ) {
         const sp = this.slotPositions[emp.assignedBayIndex];
-        const side = i % 2 === 0 ? -0.58 : 0.58;
-        rt.targetX = Math.min(
-          this.interiorBounds.maxX - 0.3,
-          Math.max(this.interiorBounds.minX + 0.3, sp.x + side)
+        const side = i % 2 === 0 ? -0.78 : 0.78;
+        const rawX = sp.x + side;
+        const rawZ = sp.z + 0.65;
+        const safe = resolveCircleCollisions(
+          rawX,
+          rawZ,
+          0.28,
+          this.interiorColliders,
+          this.interiorBounds
         );
-        rt.targetZ = Math.min(this.interiorBounds.maxZ - 0.3, sp.z + 0.52);
+        rt.targetX = safe.x;
+        rt.targetZ = safe.z;
         rt.lookAtX = sp.x;
         rt.lookAtZ = sp.z;
       }
@@ -8276,7 +8429,7 @@ export class WorldEngine {
     }
     const boxes =
       this.activeZone === 'city'
-        ? getActiveCityColliders(this.playerY, true)
+        ? getActiveCityColliders(this.playerY, true, this.latestState)
         : this.activeZone === 'venue'
         ? this.venueColliders
         : this.interiorColliders;
@@ -8773,11 +8926,11 @@ export class WorldEngine {
       const v = getVenueById(String(meta.id));
       if (!v) return null;
       const lvl = getVenueLevel(this.latestState, v);
-      if (lvl <= 0) return null;
+      if (lvl <= 0 && !v.alwaysEnterable) return null;
       return {
         type: 'enter_venue',
         id: v.id,
-        actionText: `Enter ${v.name} (Lv.${lvl})`,
+        actionText: `Enter ${v.name}${lvl > 0 ? ` (Lv.${lvl})` : ' (Rooftop Deck)'}`,
         subText: inReach
           ? `Meet ${v.npcName} · ${v.perkTitle}`
           : `Walk closer (${dist.toFixed(1)}m) to step inside`,
@@ -9265,7 +9418,7 @@ export class WorldEngine {
       const includeCars = this.playerY < 0.52;
       const colliders =
         this.activeZone === 'city'
-          ? getActiveCityColliders(this.playerY, includeCars)
+          ? getActiveCityColliders(this.playerY, includeCars, this.latestState)
           : this.activeZone === 'venue'
           ? this.venueColliders
           : this.interiorColliders;
@@ -9300,7 +9453,7 @@ export class WorldEngine {
             curX,
             curZ,
             radius,
-            CITY_COLLIDERS,
+            getActiveCityColliders(this.playerY, true, this.latestState),
             bounds
           );
           const shiftedOutOfCar =
@@ -9546,7 +9699,7 @@ export class WorldEngine {
             target.z,
             stepDist,
             0.36,
-            CITIZEN_AVOID_COLLIDERS,
+            getCitizenAvoidColliders(this.latestState),
             CITY_BOUNDS,
             1,
             copDyn
@@ -10022,7 +10175,7 @@ export class WorldEngine {
         anchor.x + (i % 2 === 0 ? -0.9 : 0.9),
         anchor.z + (i > 1 ? 1.1 : -0.7),
         0.44,
-        CITIZEN_AVOID_COLLIDERS,
+        getCitizenAvoidColliders(this.latestState),
         CITY_BOUNDS
       );
 
@@ -10202,7 +10355,7 @@ export class WorldEngine {
           this.playerZ,
           step,
           0.42,
-          CITIZEN_AVOID_COLLIDERS,
+          getCitizenAvoidColliders(this.latestState),
           CITY_BOUNDS,
           hi % 2 === 0 ? 1 : -1,
           hitmanDyn
@@ -10704,17 +10857,19 @@ export class WorldEngine {
           }
         }
 
-        // Enterable renovated/owned building doorways
+        // Enterable renovated/owned building doorways & always-open rooftop structures
         for (const v of VENUE_DEFS) {
           if (v.openAirOnly) continue;
+          const portalY = v.doorY ?? 0;
+          if (Math.abs(this.playerY - portalY) > 1.9) continue;
           const lvl = getVenueLevel(this.latestState, v);
-          if (lvl <= 0) continue;
+          if (lvl <= 0 && !v.alwaysEnterable) continue;
           const d = Math.hypot(this.playerX - v.doorX, this.playerZ - v.doorZ);
-          if (d < 2.2 && d < bestDist) {
+          if (d < 2.25 && d < bestDist) {
             best = {
               type: 'enter_venue',
               id: v.id,
-              actionText: `Enter ${v.name} (Lv.${lvl})`,
+              actionText: `Enter ${v.name}${lvl > 0 ? ` (Lv.${lvl})` : ' (Rooftop Deck)'}`,
               subText: `Meet ${v.npcName} · ${v.perkTitle}`,
               hovered: false,
               inReach: true,

@@ -238,7 +238,9 @@ export const BuildingUpgradeModal: React.FC<BuildingUpgradeModalProps> = ({
 
             {(() => {
               const venue = getVenueById(businessId);
-              if (!isOwned || !venue || venue.openAirOnly || !onEnterVenue) return null;
+              if ((!isOwned && !venue?.alwaysEnterable) || !venue || venue.openAirOnly || !onEnterVenue) {
+                return null;
+              }
               return (
                 <button
                   type="button"

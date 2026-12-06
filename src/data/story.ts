@@ -1,4 +1,4 @@
-import { GameState, StoryChapterDef, StoryDispatchDef, StoryProgressState } from '../types/game';
+import type { GameState, StoryChapterDef, StoryDispatchDef, StoryProgressState } from '../types/game.ts';
 
 export const STORY_INTRO = {
   kicker: 'Homecoming Dossier · Oak & 4th District',

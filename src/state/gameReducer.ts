@@ -18,7 +18,13 @@ import {
   TIER_DEFAULT_PROPERTY,
   UPGRADE_CATALOG,
 } from '../data/catalog';
-import { CITY_BOUNDS, CITY_COLLIDERS, POLICE_PATROLS, resolveCircleCollisions } from '../data/cityMap';
+import {
+  CITY_BOUNDS,
+  CITY_COLLIDERS,
+  getActiveCityColliders,
+  POLICE_PATROLS,
+  resolveCircleCollisions,
+} from '../data/cityMap';
 import {
   getEffectiveCitizenBudget,
   INITIAL_CITIZENS,
@@ -796,8 +802,15 @@ export function hydrateGameState(raw: GameState): GameState {
     mergedUpgrades[key] = hydratedCivicLevels[key] > 0;
   }
 
+  const safeCityY = typeof raw.cityY === 'number' ? raw.cityY : 0.08;
   const safeCityPos = raw.cityPos
-    ? resolveCircleCollisions(raw.cityPos.x, raw.cityPos.z, 0.45, CITY_COLLIDERS, CITY_BOUNDS)
+    ? resolveCircleCollisions(
+        raw.cityPos.x,
+        raw.cityPos.z,
+        0.45,
+        getActiveCityColliders(safeCityY, true),
+        CITY_BOUNDS
+      )
     : { x: -24.5, z: 5.8 };
 
   const startupDone =
@@ -992,7 +1005,7 @@ export function hydrateGameState(raw: GameState): GameState {
     ...raw,
     activeZone: resolvedZone === 'interior' && !activeId ? 'city' : resolvedZone,
     cityPos: safeCityPos,
-    cityY: typeof raw.cityY === 'number' ? raw.cityY : 0.08,
+    cityY: safeCityY,
     interiorPos: activeId ? hydratedSites[activeId].interiorPos : { x: 0, z: 2.85 },
     activeVenueId: resolvedZone === 'venue' ? raw.activeVenueId || null : null,
     venuePos: raw.venuePos || { x: 0, z: 2.8 },
@@ -3886,7 +3899,7 @@ export function enterVenue(
     return { state, ok: false, message: `${venue.name} is an open-air plaza.` };
   }
   const lvl = getVenueLevel(state, venue);
-  if (lvl < 1) {
+  if (lvl < 1 && !venue.alwaysEnterable) {
     return {
       state,
       ok: false,
@@ -3902,7 +3915,10 @@ export function enterVenue(
       venuePos: { x: 0, z: spawnZ },
     },
     ok: true,
-    message: `Entered ${venue.name} (Lv.${lvl})`,
+    message:
+      lvl >= 1
+        ? `Entered ${venue.name} (Lv.${lvl})`
+        : `Entered ${venue.name} (Starter Deck — Upgrade inside)`,
   };
 }
 
@@ -3911,11 +3927,13 @@ export function exitVenue(state: GameState): GameState {
   const outPos = venue
     ? { x: venue.spawnOutX, z: venue.spawnOutZ }
     : state.cityPos;
+  const outY = venue?.spawnOutY ?? state.cityY ?? 0.09;
   return {
     ...state,
     activeZone: 'city',
     activeVenueId: null,
     cityPos: outPos,
+    cityY: outY,
   };
 }
 
@@ -3932,7 +3950,12 @@ export function claimVenuePerk(
     return {
       state,
       ok: false,
-      message: `Build or renovate ${venue.name} to Lv.1 first.`,
+      message:
+        venue.sourceKind === 'tasha'
+          ? 'Activate Oak Co-Op Mining Tier 1 at the terminal or with Tasha downstairs first.'
+          : venue.isRooftop
+          ? `Fund or renovate ${venue.name} to Lv.1 at the terminal first.`
+          : `Build or renovate ${venue.name} to Lv.1 first.`,
     };
   }
   const usedDay = state.venuePerkUsedDay?.[venue.id];

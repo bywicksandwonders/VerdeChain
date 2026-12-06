@@ -562,7 +562,8 @@ export default function App() {
             'city',
             venue?.spawnOutX ?? next.cityPos.x,
             venue?.spawnOutZ ?? next.cityPos.z,
-            venue?.doorFacing ?? 0
+            venue?.doorFacing ?? 0,
+            venue?.spawnOutY ?? next.cityY ?? 0.09
           );
           showToast(venue ? `Stepped out of ${venue.name}` : 'Stepped out onto city streets');
         } else if (prompt.type === 'venue_perk') {
@@ -582,6 +583,8 @@ export default function App() {
               setBuildingModalTarget({ kind: 'business', id: venue.sourceId as CityBusinessId });
             } else if (venue.sourceKind === 'civic') {
               setBuildingModalTarget({ kind: 'civic', id: venue.sourceId as CityUpgradeId });
+            } else if (venue.sourceKind === 'tasha') {
+              setTashaMiningOpen(true);
             } else {
               setBuildingModalTarget({ kind: 'building', id: venue.sourceId });
             }
